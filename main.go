@@ -1,0 +1,219 @@
+// Command MsgClient 是以 MQTT 为核心的开源多协议桌面消息客户端。
+package main
+
+import (
+	"embed"
+	"log"
+	"os"
+	"path/filepath"
+	"runtime"
+	"runtime/debug"
+	"time"
+
+	"github.com/wailsapp/wails/v3/pkg/application"
+
+	"github.com/wangli-dev/MsgClient/internal/app"
+)
+
+//go:embed all:frontend/dist
+var assets embed.FS
+
+// host 用桌面框架实现应用层需要的桌面能力。应用层本身不依赖桌面框架。
+type host struct {
+	app *application.App
+}
+
+// Emit 向界面发一个事件。
+func (h *host) Emit(name string, data any) {
+	h.app.Event.Emit(name, data)
+}
+
+// SaveDialog 弹出保存文件对话框，用户取消时返回空串。pattern 是文件类型过滤，例如 *.json。
+func (h *host) SaveDialog(title, filename, pattern string) (string, error) {
+	path, err := h.app.Dialog.SaveFileWithOptions(&application.SaveFileDialogOptions{
+		Title: title, Filename: filename, CanCreateDirectories: true,
+		Filters: []application.FileFilter{{DisplayName: fileTypeName(pattern), Pattern: pattern}},
+	}).PromptForSingleSelection()
+	if dialogCancelled(err) {
+		return "", nil
+	}
+	return path, err
+}
+
+// fileTypeName 给文件类型过滤起一个显示名，显示在保存对话框的文件类型下拉框里。
+func fileTypeName(pattern string) string {
+	switch pattern {
+	case "*.json":
+		return "JSON 文件"
+	case "*.jsonl":
+		return "JSON Lines 文件（每行一条记录）"
+	case "*.csv":
+		return "CSV 文件（可用 Excel 打开）"
+	case "*.txt":
+		return "文本文件"
+	}
+	return "所有文件"
+}
+
+// OpenDialog 弹出打开文件对话框，可以多选。用户取消时返回空。
+func (h *host) OpenDialog(title string) ([]string, error) {
+	paths, err := h.app.Dialog.OpenFileWithOptions(&application.OpenFileDialogOptions{
+		Title: title, CanChooseFiles: true,
+		Filters: []application.FileFilter{{DisplayName: "JSON 文件", Pattern: "*.json"}},
+	}).PromptForMultipleSelection()
+	if dialogCancelled(err) {
+		return nil, nil
+	}
+	return paths, err
+}
+
+// dialogCancelled 判断文件对话框返回的错误是不是“用户取消了”。
+// 取消是正常操作，不该当成错误报给界面。桌面框架把这个错误定义在它的内部包里，这里引用不到，只能按它的文字来认。
+func dialogCancelled(err error) bool {
+	return err != nil && err.Error() == "cancelled by user"
+}
+
+// ClipboardSetText 把文字放进剪贴板。
+func (h *host) ClipboardSetText(text string) {
+	h.app.Clipboard.SetText(text)
+}
+
+// ClipboardText 取出剪贴板里的文字。
+func (h *host) ClipboardText() (string, bool) {
+	return h.app.Clipboard.Text()
+}
+
+// main 是程序入口：创建应用层和桌面应用，打开主窗口。
+func main() {
+	dataDir, err := os.UserConfigDir()
+	if err != nil {
+		log.Fatal("找不到存放配置的目录: ", err)
+	}
+	suffix := e2eSuffix()
+	dir := filepath.Join(dataDir, "MsgClient"+suffix)
+	openCrashLog(dir)
+	h := &host{}
+	svc, err := app.New(h, dir)
+	if err != nil {
+		exitFatal(dir, "初始化失败", err)
+	}
+
+	wapp := application.New(application.Options{
+		Name:        "MsgClient",
+		Description: "以 MQTT 为核心的开源多协议桌面消息客户端",
+		Services:    []application.Service{application.NewService(svc)},
+		Assets: application.AssetOptions{
+			Handler: application.AssetFileServerFS(assets),
+		},
+		// 同一时间只运行一个实例，再点一次图标不会开出第二个窗口
+		SingleInstance: &application.SingleInstanceOptions{UniqueID: "io.github.wangli-dev.msgclient" + suffix},
+		Mac: application.MacOptions{
+			ApplicationShouldTerminateAfterLastWindowClosed: true,
+		},
+		Windows: application.WindowsOptions{
+			AdditionalBrowserArgs: devtoolsArgs(),
+		},
+		// 说明：界面进程（WebView2）空闲时就占约 200MB 私有内存，是内存的大头。
+		// 试过给它加关闭后台联网、组件更新、翻译等的启动参数，多次实测没有可重复的改善，所以不加。
+	})
+	h.app = wapp // 桌面应用创建好了，把引用交给桌面能力的实现
+
+	window := application.WebviewWindowOptions{
+		Title:            "MsgClient",
+		Width:            1280,
+		Height:           800,
+		MinWidth:         960,
+		MinHeight:        600,
+		URL:              "/",
+		BackgroundColour: application.NewRGB(24, 24, 27),
+		// Windows 和 Linux 上不显示系统标题栏，顶栏兼作标题栏：拖动顶栏移动窗口，右上角的窗口按钮由界面自己画。
+		// macOS 沿用下面的红黄绿按钮加透明标题栏，窗口按钮用系统自带的。
+		Frameless: runtime.GOOS != "darwin",
+		Mac: application.MacWindow{
+			InvisibleTitleBarHeight: 50,
+			Backdrop:                application.MacBackdropTranslucent,
+			TitleBar:                application.MacTitleBarHiddenInset,
+		},
+	}
+	// 恢复上次关闭时的窗口大小和位置
+	placeWindow(&window, svc.WindowLayout(), wapp.Screen.GetAll())
+	if svc.WindowLayout().Maximized {
+		window.StartState = application.WindowStateMaximised
+	}
+	// 带调试端口的验证版可以指定窗口位置，自动化验证时把窗口放到屏幕外；正式版这里是零值
+	if e2e := e2eWindowOptions(); e2e.X != 0 || e2e.Y != 0 {
+		window.X, window.Y = e2e.X, e2e.Y
+		window.InitialPosition = application.WindowXY
+	}
+	wapp.Window.NewWithOptions(window)
+
+	wapp.OnShutdown(svc.Shutdown)
+	if err := wapp.Run(); err != nil {
+		exitFatal(dir, "运行失败", err)
+	}
+}
+
+// placeWindow 按上次记住的布局设置窗口的大小和位置。大小不到最小尺寸，或者记下的位置已经不在任何一块屏幕上
+// （比如上次用着的显示器拔掉了），这一项就用默认值，免得窗口开在了屏幕外面找不到。
+// screens 是当前的屏幕，没有取到时不检查位置。
+func placeWindow(window *application.WebviewWindowOptions, lay app.Layout, screens []*application.Screen) {
+	if lay.WindowW >= window.MinWidth && lay.WindowH >= window.MinHeight {
+		window.Width, window.Height = lay.WindowW, lay.WindowH
+	}
+	// 没记过位置（第一次运行，或者一直开着最大化）就留在默认的屏幕正中间
+	if lay.WindowX == 0 && lay.WindowY == 0 {
+		return
+	}
+	if !onScreen(lay.WindowX, lay.WindowY, screens) {
+		return
+	}
+	window.X, window.Y = lay.WindowX, lay.WindowY
+	// 不写这一项时桌面框架一律把窗口放到屏幕正中间，上面设的位置不起作用
+	window.InitialPosition = application.WindowXY
+}
+
+// onScreen 判断窗口的左上角放在 (x, y) 时是不是落在某一块屏幕里面，并且离屏幕的右边和下边还留得出标题栏那么大的一块，
+// 拖得动窗口。最小化时 Windows 报的窗口位置是 (-32000, -32000)，也靠这一步挡掉。
+func onScreen(x, y int, screens []*application.Screen) bool {
+	if x <= -30000 || y <= -30000 {
+		return false
+	}
+	if len(screens) == 0 {
+		return true
+	}
+	for _, s := range screens {
+		if s != nil && x >= s.X && y >= s.Y && x+200 <= s.X+s.Size.Width && y+100 <= s.Y+s.Size.Height {
+			return true
+		}
+	}
+	return false
+}
+
+// openCrashLog 让程序崩溃时把现场写进数据目录的 crash.log。
+// 正式版是图形界面程序，没有控制台，崩溃时窗口直接消失，留一份记录才查得到原因。
+func openCrashLog(dir string) {
+	f := openLog(dir, "crash.log")
+	if f == nil {
+		return
+	}
+	_ = debug.SetCrashOutput(f, debug.CrashOptions{})
+}
+
+// exitFatal 记录启动或退出阶段的致命错误并退出，原因同 openCrashLog：没有控制台可以打印。
+func exitFatal(dir, msg string, err error) {
+	if f := openLog(dir, "error.log"); f != nil {
+		_, _ = f.WriteString(time.Now().Format("2006-01-02 15:04:05 ") + msg + ": " + err.Error() + "\n")
+		_ = f.Close()
+	}
+	log.Fatal(msg, ": ", err) // 从终端启动时还能在终端里看到
+}
+
+// openLog 在数据目录里打开或新建一个追加写的记录文件，打不开时返回 nil。
+func openLog(dir, name string) *os.File {
+	_ = os.MkdirAll(dir, 0o755)
+	f, err := os.OpenFile(filepath.Join(dir, name), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+	if err != nil {
+		return nil
+	}
+	return f
+}

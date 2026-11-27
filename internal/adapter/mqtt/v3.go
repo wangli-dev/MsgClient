@@ -1,0 +1,179 @@
+package mqtt
+
+import (
+	"context"
+	"crypto/tls"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/url"
+	"sync"
+	"time"
+
+	pahov3 "github.com/eclipse/paho.mqtt.golang"
+
+	"github.com/wangli-dev/MsgClient/internal/adapter"
+	"github.com/wangli-dev/MsgClient/internal/core"
+)
+
+const (
+	connectTimeout = 10 * time.Second // 建立连接的等待上限
+	opTimeout      = 10 * time.Second // 订阅、发送等单个操作的等待上限
+)
+
+// quietLogger 是交给经典库的记录器。
+// 这个库默认的记录器是“调试级别全开、输出丢弃”：每条消息的调试日志都会被完整格式化一遍再丢掉，
+// 实测白白消耗约三成的 CPU，所以必须显式换掉。它还会在正常断开时打错误日志，所以这里输出也丢弃。
+var quietLogger = slog.New(slog.NewTextHandler(io.Discard, &slog.HandlerOptions{Level: slog.LevelWarn}))
+
+// v3Session 是 MQTT 3.1.1 的会话，基于 Eclipse Paho 的经典库。
+type v3Session struct {
+	c    pahov3.Client
+	cfg  Config
+	ev   adapter.Events
+	mu   sync.Mutex
+	subs map[string]byte // 当前生效的订阅，重连后按它恢复
+}
+
+// dialV3 建立一条 MQTT 3.1.1 连接。
+func dialV3(ctx context.Context, cfg Config, ev adapter.Events) (adapter.Session, error) {
+	u, err := url.Parse(cfg.URL)
+	if err != nil {
+		return nil, fmt.Errorf("地址格式不对: %v", err)
+	}
+	tlsCfg, err := cfg.TLS.Build(u.Hostname())
+	if err != nil {
+		return nil, err
+	}
+	s := &v3Session{cfg: cfg, ev: ev, subs: make(map[string]byte)}
+	opts := pahov3.NewClientOptions().
+		AddBroker(cfg.URL).
+		SetClientID(cfg.ClientID).
+		SetKeepAlive(time.Duration(keepAlive(cfg.KeepAlive)) * time.Second).
+		SetCleanSession(cfg.CleanSession).
+		SetAutoReconnect(true).
+		SetConnectRetry(true).
+		SetConnectRetryInterval(2 * time.Second).
+		SetMaxReconnectInterval(30 * time.Second).
+		SetConnectTimeout(connectTimeout).
+		SetOrderMatters(true).
+		SetLogger(quietLogger).
+		SetCustomOpenConnectionFn(openBuffered).
+		SetDefaultPublishHandler(func(_ pahov3.Client, m pahov3.Message) {
+			ev.OnMessage(&core.Envelope{
+				Addr: m.Topic(), Payload: m.Payload(), QoS: m.Qos(), Retain: m.Retained(), RecvAt: time.Now(),
+			})
+		}).
+		SetOnConnectHandler(func(pahov3.Client) {
+			s.resubscribe()
+			ev.OnUp()
+		}).
+		SetConnectionLostHandler(func(_ pahov3.Client, err error) { ev.OnDown(err) })
+	if cfg.Username != "" || len(cfg.Password) > 0 {
+		opts = opts.SetUsername(cfg.Username).SetPassword(string(cfg.Password))
+	}
+	if isTLS(cfg.URL) && tlsCfg != nil {
+		opts = opts.SetTLSConfig(tlsCfg)
+	}
+	if isWebSocket(cfg.URL) && len(cfg.Headers) > 0 {
+		opts = opts.SetHTTPHeaders(toHeader(cfg.Headers))
+	}
+	s.c = pahov3.NewClient(opts)
+	tok := s.c.Connect()
+	if !tok.WaitTimeout(connectTimeout) {
+		s.c.Disconnect(0)
+		return nil, errors.New("连接超时")
+	}
+	if err := tok.Error(); err != nil {
+		return nil, fmt.Errorf("连接失败: %w", err)
+	}
+	go func() {
+		<-ctx.Done()
+		s.c.Disconnect(0)
+	}()
+	return s, nil
+}
+
+// resubscribe 在连接建立或重连后恢复全部订阅。
+func (s *v3Session) resubscribe() {
+	s.mu.Lock()
+	subs := make(map[string]byte, len(s.subs))
+	for f, q := range s.subs {
+		subs[f] = q
+	}
+	s.mu.Unlock()
+	if len(subs) == 0 {
+		return
+	}
+	tok := s.c.SubscribeMultiple(subs, nil)
+	tok.WaitTimeout(opTimeout)
+	if err := tok.Error(); err != nil {
+		s.ev.OnDown(fmt.Errorf("恢复订阅失败: %w", err))
+	}
+}
+
+// Subscribe 按过滤器订阅。先登记再发送，这样连接中断时发出的订阅也会在重连后补上。
+func (s *v3Session) Subscribe(filter string, qos byte) error {
+	s.mu.Lock()
+	s.subs[filter] = qos
+	s.mu.Unlock()
+	tok := s.c.Subscribe(filter, qos, nil)
+	if !tok.WaitTimeout(opTimeout) {
+		return errors.New("订阅超时，连接恢复后会自动重试")
+	}
+	return tok.Error()
+}
+
+// Unsubscribe 取消一个过滤器。
+func (s *v3Session) Unsubscribe(filter string) error {
+	s.mu.Lock()
+	delete(s.subs, filter)
+	s.mu.Unlock()
+	tok := s.c.Unsubscribe(filter)
+	if !tok.WaitTimeout(opTimeout) {
+		return errors.New("取消订阅超时")
+	}
+	return tok.Error()
+}
+
+// Publish 发出一条消息。
+func (s *v3Session) Publish(msg adapter.Outgoing) error {
+	tok := s.c.Publish(msg.Addr, msg.QoS, msg.Retain, msg.Payload)
+	if !tok.WaitTimeout(opTimeout) {
+		return errors.New("发送超时")
+	}
+	return tok.Error()
+}
+
+// Close 关闭连接。
+func (s *v3Session) Close() error {
+	s.c.Disconnect(250)
+	return nil
+}
+
+// keepAlive 把 0 修正为默认的 30 秒，有些 Broker 会拒绝心跳为 0 的连接。
+func keepAlive(v uint16) uint16 {
+	if v == 0 {
+		return 30
+	}
+	return v
+}
+
+// toHeader 把配置里的请求头转成 HTTP 请求头，键名按规范写成首字母大写的形式。
+func toHeader(headers map[string]string) http.Header {
+	h := make(http.Header, len(headers))
+	for k, v := range headers {
+		h.Set(k, v)
+	}
+	return h
+}
+
+// headerFn 把配置里的请求头转成 Paho 回调需要的形式，每次连接时返回同一份内容。
+func headerFn(headers map[string]string) func(*url.URL, *tls.Config) http.Header {
+	h := toHeader(headers)
+	return func(*url.URL, *tls.Config) http.Header { return h }
+}
+
+var _ adapter.Session = (*v3Session)(nil)

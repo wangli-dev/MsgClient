@@ -1,0 +1,638 @@
+package core
+
+import (
+	"container/heap"
+	"sort"
+	"time"
+)
+
+// StoreConfig 是一条连接的历史消息存储设置。
+type StoreConfig struct {
+	MaxMsgs     int   `json:"maxMsgs"`     // 总预算（条），主题太多时可以自动上调到 HardMaxMsgs
+	HardMaxMsgs int   `json:"hardMaxMsgs"` // 条数预算的硬上限
+	MaxBytes    int64 `json:"maxBytes"`    // 总预算（字节），严格遵守
+	Reserve     int   `json:"reserve"`     // 每个主题的保底条数
+	PerTopicMax int   `json:"perTopicMax"` // 每个主题的上限条数
+	MaxPayload  int   `json:"maxPayload"`  // 单条载荷保留的最大字节数，超出只留前一段
+	RecentSize  int   `json:"recentSize"`  // “最近消息”全局列表的长度
+}
+
+// DefaultStoreConfig 返回默认的存储设置。
+func DefaultStoreConfig() StoreConfig {
+	return StoreConfig{
+		MaxMsgs:     20000,
+		HardMaxMsgs: 100000,
+		MaxBytes:    64 << 20,
+		Reserve:     20,
+		PerTopicMax: 2000,
+		MaxPayload:  256 << 10,
+		RecentSize:  2000,
+	}
+}
+
+// Normalize 把零值和不合法的取值修正为默认值，并保证各上限之间的大小关系。
+func (c *StoreConfig) Normalize() {
+	d := DefaultStoreConfig()
+	if c.MaxMsgs <= 0 {
+		c.MaxMsgs = d.MaxMsgs
+	}
+	if c.HardMaxMsgs < c.MaxMsgs {
+		c.HardMaxMsgs = c.MaxMsgs * 4
+		if c.HardMaxMsgs < d.HardMaxMsgs {
+			c.HardMaxMsgs = d.HardMaxMsgs
+		}
+	}
+	if c.MaxBytes <= 0 {
+		c.MaxBytes = d.MaxBytes
+	}
+	if c.Reserve <= 0 {
+		c.Reserve = d.Reserve
+	}
+	if c.PerTopicMax <= 0 {
+		c.PerTopicMax = d.PerTopicMax
+	}
+	// 每主题上限不能低于保底，否则保底的名额放不下；也不能高于条数预算的硬上限。
+	// 补默认值要放在保底之后、这两条约束之前：否则 0 会被直接抬到保底数，上限就只剩保底那么大。
+	if c.PerTopicMax < c.Reserve {
+		c.PerTopicMax = c.Reserve
+	}
+	if c.PerTopicMax > c.HardMaxMsgs {
+		c.PerTopicMax = c.HardMaxMsgs
+	}
+	if c.MaxPayload <= 0 {
+		c.MaxPayload = d.MaxPayload
+	}
+	if c.MaxPayload > 1<<30 {
+		c.MaxPayload = 1 << 30
+	}
+	if c.RecentSize <= 0 {
+		c.RecentSize = d.RecentSize
+	}
+}
+
+// Stored 是存进历史的一条消息。
+type Stored struct {
+	Seq       uint64    // 存储内的流水号，单调递增，界面用它来增量拉取
+	Topic     string    // 完整地址
+	RecvAt    time.Time // 到达时间
+	QoS       byte
+	Retain    bool
+	Size      int    // 载荷的原始字节数
+	Payload   []byte // 实际保留的载荷，可能被截断
+	Truncated bool   // 载荷是否被截断
+	Binary    bool   // 发送方是否声明为二进制数据
+	Format    string // 粗略判断的格式：json、xml、text、binary
+	Preview   string // 缩略内容
+	Latency   int64  // 从发送到到达经过的毫秒数，没有配置发送时间字段或算不出来时为 -1
+
+	refs int // 还被几个环形缓冲区引用，归零时从流水号索引里移除
+}
+
+// StoreStats 是存储的使用情况，发给界面显示。
+type StoreStats struct {
+	UsedMsgs    int64  `json:"usedMsgs"`
+	UsedBytes   int64  `json:"usedBytes"`
+	BudgetMsgs  int    `json:"budgetMsgs"`
+	HardMaxMsgs int    `json:"hardMaxMsgs"`
+	MaxBytes    int64  `json:"maxBytes"`
+	Topics      int    `json:"topics"`
+	Raised      bool   `json:"raised"`    // 条数预算是否已被自动上调
+	ByteDrops   uint64 `json:"byteDrops"` // 因字节预算不足而没能进入历史的消息数
+	RecentKept  int    `json:"recentKept"`
+}
+
+// Store 是一条连接的历史消息存储，按“保底 + 共享池”在各主题之间公平分配名额。
+//
+// 规则：
+//   - 每个主题保底保留最近 Reserve 条，别的主题抢不走。
+//   - 活跃主题可以从共享池继续扩容，最多到 PerTopicMax 条；共享池不够时从占得最多的主题那里收。
+//   - 环形替换只在主题内部进行，高频主题只淘汰自己的旧消息。
+//   - 条数预算是软的：主题多到保底放不下时自动上调，到 HardMaxMsgs 后新主题只保证保留最新一条。
+//   - 字节预算是硬的：字节用尽时先从占字节最多的主题那里腾，腾不出来就只替换自己的旧消息或放弃入库。
+type Store struct {
+	cfg    StoreConfig
+	budget int // 当前生效的条数预算
+
+	usedMsgs  int64
+	usedBytes int64
+	seq       uint64
+	byteDrops uint64
+	raised    bool
+
+	topics  map[uint64]*topicRing
+	limits  limitHeap
+	buckets map[int]map[*topicRing]struct{} // 按占用字节数的量级分组，找“占字节最多的主题”时用
+
+	bySeq   map[uint64]*Stored
+	recent  []*Stored
+	recHead int
+	recLen  int
+}
+
+// topicRing 是一个主题的环形缓冲区。
+type topicRing struct {
+	node    *Node
+	base    int // 保底条数
+	limit   int // 当前允许保留的上限
+	buf     []*Stored
+	head    int // 最旧一条的位置
+	count   int
+	bytes   int64
+	bucket  int // 当前所在的字节量级分组
+	heapIdx int // 在上限堆里的位置
+}
+
+// limitHeap 是按上限排列的大顶堆，用来找“占得最多的主题”。
+type limitHeap struct {
+	items []*topicRing
+}
+
+func (h *limitHeap) Len() int { return len(h.items) }
+func (h *limitHeap) Less(i, j int) bool {
+	return h.items[i].limit > h.items[j].limit
+}
+func (h *limitHeap) Swap(i, j int) {
+	a, b := h.items[i], h.items[j]
+	h.items[i], h.items[j] = b, a
+	a.heapIdx, b.heapIdx = j, i
+}
+func (h *limitHeap) Push(x any) {
+	r := x.(*topicRing)
+	r.heapIdx = len(h.items)
+	h.items = append(h.items, r)
+}
+func (h *limitHeap) Pop() any {
+	n := len(h.items)
+	r := h.items[n-1]
+	h.items[n-1] = nil
+	h.items = h.items[:n-1]
+	return r
+}
+
+// NewStore 按给定的设置创建历史存储。
+func NewStore(cfg StoreConfig) *Store {
+	cfg.Normalize()
+	s := &Store{
+		cfg:     cfg,
+		budget:  cfg.MaxMsgs,
+		topics:  make(map[uint64]*topicRing),
+		buckets: make(map[int]map[*topicRing]struct{}),
+		bySeq:   make(map[uint64]*Stored),
+	}
+	heap.Init(&s.limits)
+	if cfg.RecentSize > 0 {
+		s.recent = make([]*Stored, cfg.RecentSize)
+	}
+	return s
+}
+
+// Config 返回生效的存储设置。
+func (s *Store) Config() StoreConfig {
+	return s.cfg
+}
+
+// bucketKey 把字节数映射到量级分组，同一组内的主题占用相差不到两倍。
+func bucketKey(b int64) int {
+	k := 0
+	for b > 0 {
+		b >>= 1
+		k++
+	}
+	return k
+}
+
+// setBucket 把主题移到与它当前占用量对应的分组。
+func (s *Store) setBucket(r *topicRing, k int) {
+	if r.bucket == k {
+		return
+	}
+	if old := s.buckets[r.bucket]; old != nil {
+		delete(old, r)
+	}
+	r.bucket = k
+	set := s.buckets[k]
+	if set == nil {
+		set = make(map[*topicRing]struct{})
+		s.buckets[k] = set
+	}
+	set[r] = struct{}{}
+}
+
+// addBytes 记录一个主题增加的占用字节。
+func (s *Store) addBytes(r *topicRing, n int64) {
+	r.bytes += n
+	s.usedBytes += n
+	s.setBucket(r, bucketKey(r.bytes))
+}
+
+// release 把一条消息的引用数减一，没人引用时从流水号索引里移除。
+func (s *Store) release(st *Stored) {
+	st.refs--
+	if st.refs <= 0 {
+		delete(s.bySeq, st.Seq)
+	}
+}
+
+// dropOldest 淘汰一个主题最旧的一条消息。
+func (s *Store) dropOldest(r *topicRing) {
+	st := r.buf[r.head]
+	r.buf[r.head] = nil
+	r.head = (r.head + 1) % len(r.buf)
+	r.count--
+	s.addBytes(r, -int64(len(st.Payload)))
+	s.usedMsgs--
+	s.release(st)
+}
+
+// append 往一个主题的环形缓冲区末尾放入一条消息，调用方要保证还有空位。
+func (s *Store) append(r *topicRing, st *Stored) {
+	if r.count == len(r.buf) {
+		nb := make([]*Stored, r.limit)
+		for i := 0; i < r.count; i++ {
+			nb[i] = r.buf[(r.head+i)%len(r.buf)]
+		}
+		r.buf = nb
+		r.head = 0
+	}
+	r.buf[(r.head+r.count)%len(r.buf)] = st
+	r.count++
+	s.addBytes(r, int64(len(st.Payload)))
+	s.usedMsgs++
+	st.refs++
+}
+
+// newRing 为第一次收到消息的主题建立环形缓冲区。
+func (s *Store) newRing(leaf *Node) *topicRing {
+	base := s.cfg.Reserve
+	if s.usedMsgs >= int64(s.budget) {
+		if s.budget < s.cfg.HardMaxMsgs {
+			// 保底名额放不下了：先把预算往上调，不动已有主题的历史
+			s.budget += s.cfg.Reserve
+			if s.budget > s.cfg.HardMaxMsgs {
+				s.budget = s.cfg.HardMaxMsgs
+			}
+			s.raised = true
+		} else {
+			// 预算已经到顶：新主题只保证保留最新一条
+			base = 1
+		}
+	}
+	r := &topicRing{node: leaf, base: base, limit: base}
+	s.topics[leaf.ID] = r
+	heap.Push(&s.limits, r)
+	return r
+}
+
+// richest 返回占得最多、且高于保底的主题。排除 exclude 自己；没有可让名额的主题时返回 nil。
+func (s *Store) richest(exclude *topicRing) *topicRing {
+	if s.limits.Len() == 0 {
+		return nil
+	}
+	top := s.limits.items[0]
+	if top == exclude || top.limit <= top.base {
+		return nil
+	}
+	return top
+}
+
+// takeSlot 为一个已满的主题争取一个新名额：预算还有余量就直接用，否则从占得最多的主题那里收一个。
+func (s *Store) takeSlot(r *topicRing) bool {
+	if s.usedMsgs < int64(s.budget) {
+		return true
+	}
+	v := s.richest(r)
+	if v == nil {
+		return false
+	}
+	v.limit--
+	if v.count > v.limit {
+		s.dropOldest(v)
+	}
+	heap.Fix(&s.limits, v.heapIdx)
+	return true
+}
+
+// richestBytes 返回占字节最多、且高于保底的主题，排除 exclude 自己；找不到返回 nil。
+func (s *Store) richestBytes(exclude *topicRing) *topicRing {
+	best := -1
+	for k := range s.buckets {
+		if k > best {
+			best = k
+		}
+	}
+	for k := best; k > 0; k-- {
+		set := s.buckets[k]
+		if len(set) == 0 {
+			continue
+		}
+		for r := range set {
+			if r != exclude && r.count > r.base {
+				return r
+			}
+		}
+	}
+	return nil
+}
+
+// freeBytes 从占字节最多的主题那里腾空间，直到空余字节不少于 need。need 不大于 0 时直接返回 true。
+func (s *Store) freeBytes(exclude *topicRing, need int64) bool {
+	for s.cfg.MaxBytes-s.usedBytes < need {
+		v := s.richestBytes(exclude)
+		if v == nil {
+			return false
+		}
+		s.dropOldest(v)
+	}
+	return true
+}
+
+// overwriteOrSkip 在拿不到新名额时处理一条消息：主题里已有消息就替换自己最旧的一条，否则放弃入库。
+// 返回消息是否进了历史。
+func (s *Store) overwriteOrSkip(r *topicRing, st *Stored) bool {
+	if r.count == 0 {
+		s.byteDrops++
+		return false
+	}
+	old := int64(len(r.buf[r.head].Payload))
+	if !s.freeBytes(r, int64(len(st.Payload))-old) {
+		s.byteDrops++
+		return false
+	}
+	s.dropOldest(r)
+	s.append(r, st)
+	return true
+}
+
+// push 把一条消息放进某个主题的环形缓冲区，按保底和共享池的规则决定是扩容、替换还是放弃。
+// 返回消息是否进了该主题的历史。
+func (s *Store) push(r *topicRing, st *Stored) bool {
+	want := int64(len(st.Payload))
+	if s.usedBytes+want > s.cfg.MaxBytes && !s.freeBytes(r, want) {
+		return s.overwriteOrSkip(r, st)
+	}
+	if r.count >= r.limit {
+		if r.limit >= s.cfg.PerTopicMax || !s.takeSlot(r) {
+			return s.overwriteOrSkip(r, st)
+		}
+		r.limit++
+		heap.Fix(&s.limits, r.heapIdx)
+	}
+	s.append(r, st)
+	return true
+}
+
+// pushRecent 把一条消息放进“最近消息”全局列表。
+func (s *Store) pushRecent(st *Stored) {
+	if len(s.recent) == 0 {
+		return
+	}
+	if s.recLen == len(s.recent) {
+		s.release(s.recent[s.recHead])
+		s.recent[s.recHead] = nil
+		s.recHead = (s.recHead + 1) % len(s.recent)
+		s.recLen--
+	}
+	s.recent[(s.recHead+s.recLen)%len(s.recent)] = st
+	s.recLen++
+	st.refs++
+}
+
+// Add 把一条消息写入历史。leaf 是它在主题树里的末级节点，preview 和 format 是预先算好的缩略内容和格式，
+// latency 是从发送到到达经过的毫秒数，算不出来时传 -1。
+// 返回消息是否进入了该主题的历史；因字节预算不足没能进入的消息，仍可能出现在“最近消息”列表里。
+func (s *Store) Add(env *Envelope, leaf *Node, preview, format string, latency int64) bool {
+	r := s.topics[leaf.ID]
+	if r == nil {
+		r = s.newRing(leaf)
+	}
+	payload := env.Payload
+	truncated := false
+	if len(payload) > s.cfg.MaxPayload {
+		// 截断时拷贝前一段，避免为了保留几个字节而占住整个大载荷
+		payload = append(make([]byte, 0, s.cfg.MaxPayload), payload[:s.cfg.MaxPayload]...)
+		truncated = true
+	}
+	s.seq++
+	st := &Stored{
+		Seq: s.seq, Topic: env.Addr, RecvAt: env.RecvAt, QoS: env.QoS, Retain: env.Retain,
+		Size: len(env.Payload), Payload: payload, Truncated: truncated, Binary: env.Binary,
+		Preview: preview, Format: format, Latency: latency,
+	}
+	kept := s.push(r, st)
+	s.pushRecent(st)
+	if st.refs > 0 {
+		s.bySeq[st.Seq] = st
+	}
+	return kept
+}
+
+// ring 按末级节点编号取主题的环形缓冲区，没有返回 nil。
+func (s *Store) ring(nodeID uint64) *topicRing {
+	return s.topics[nodeID]
+}
+
+// seqHeap 是按流水号排列的小顶堆，堆顶是已经选中的消息里最旧的一条。
+type seqHeap struct {
+	items []*Stored
+}
+
+func (h *seqHeap) Len() int           { return len(h.items) }
+func (h *seqHeap) Less(i, j int) bool { return h.items[i].Seq < h.items[j].Seq }
+func (h *seqHeap) Swap(i, j int)      { h.items[i], h.items[j] = h.items[j], h.items[i] }
+func (h *seqHeap) Push(x any)         { h.items = append(h.items, x.(*Stored)) }
+func (h *seqHeap) Pop() any {
+	n := len(h.items)
+	x := h.items[n-1]
+	h.items[n-1] = nil
+	h.items = h.items[:n-1]
+	return x
+}
+
+// at 返回环形缓冲区里第 i 条消息。i 从 0（最旧）数到 count-1（最新）。
+func (r *topicRing) at(i int) *Stored {
+	return r.buf[(r.head+i)%len(r.buf)]
+}
+
+// Newest 返回若干节点名下历史里最新的最多 limit 条，按流水号从旧到新。nodeIDs 是末级节点的编号。
+// 主题多、历史长时代价也只和 limit 成正比：每个主题从最新往旧走，遇到已经排不进前 limit 名的就停。
+// 调用方要已经持有读锁。
+func (s *Store) Newest(nodeIDs []uint64, limit int) []*Stored {
+	if limit <= 0 {
+		return nil
+	}
+	h := &seqHeap{}
+	for _, id := range nodeIDs {
+		r := s.topics[id]
+		if r == nil {
+			continue
+		}
+		for i := r.count - 1; i >= 0; i-- {
+			st := r.at(i)
+			if h.Len() == limit && h.items[0].Seq >= st.Seq {
+				break // 这个主题更早的消息都排不进来了
+			}
+			heap.Push(h, st)
+			if h.Len() > limit {
+				heap.Pop(h)
+			}
+		}
+	}
+	out := make([]*Stored, h.Len())
+	for i := range out {
+		out[i] = heap.Pop(h).(*Stored) // 小顶堆依次弹出最旧的，所以结果从旧到新
+	}
+	return out
+}
+
+// All 返回若干节点名下全部历史合并后的结果，按流水号从旧到新。nodeIDs 是末级节点的编号。
+// 调用方要已经持有读锁。
+func (s *Store) All(nodeIDs []uint64) []*Stored {
+	n := 0
+	for _, id := range nodeIDs {
+		if r := s.topics[id]; r != nil {
+			n += r.count
+		}
+	}
+	out := make([]*Stored, 0, n)
+	for _, id := range nodeIDs {
+		r := s.topics[id]
+		if r == nil {
+			continue
+		}
+		for i := 0; i < r.count; i++ {
+			out = append(out, r.at(i))
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Seq < out[j].Seq })
+	return out
+}
+
+// List 返回一个主题最近的最多 limit 条历史，按时间从旧到新。
+func (s *Store) List(nodeID uint64, limit int) []*Stored {
+	r := s.topics[nodeID]
+	if r == nil || limit <= 0 {
+		return nil
+	}
+	n := r.count
+	if n > limit {
+		n = limit
+	}
+	out := make([]*Stored, n)
+	for i := 0; i < n; i++ {
+		out[i] = r.buf[(r.head+r.count-n+i)%len(r.buf)]
+	}
+	return out
+}
+
+// After 返回一个主题里流水号大于 afterSeq 的消息，按时间从旧到新，最多 limit 条。
+// 消息太多时返回其中最早的 limit 条，调用方接着用最后一条的流水号继续拉取，不会漏掉中间的。
+func (s *Store) After(nodeID uint64, afterSeq uint64, limit int) []*Stored {
+	r := s.topics[nodeID]
+	if r == nil || limit <= 0 {
+		return nil
+	}
+	// 环形缓冲区里的流水号单调递增，二分找出第一条大于 afterSeq 的消息
+	lo, hi := 0, r.count
+	for lo < hi {
+		mid := int(uint(lo+hi) >> 1)
+		if r.buf[(r.head+mid)%len(r.buf)].Seq > afterSeq {
+			hi = mid
+		} else {
+			lo = mid + 1
+		}
+	}
+	n := r.count - lo
+	if n > limit {
+		n = limit
+	}
+	out := make([]*Stored, n)
+	for i := 0; i < n; i++ {
+		out[i] = r.buf[(r.head+lo+i)%len(r.buf)]
+	}
+	return out
+}
+
+// Prev 返回一条消息在它自己主题里的前一条，也就是同一个环形缓冲区里排在它前面的消息。
+// 这是该主题最早的一条，或者这条消息已经不在主题的历史里时返回 nil。调用方要已经持有读锁。
+func (s *Store) Prev(nodeID, seq uint64) *Stored {
+	r := s.topics[nodeID]
+	if r == nil || r.count == 0 {
+		return nil
+	}
+	// 环形缓冲区里的流水号单调递增，二分找出这条消息的位置
+	lo, hi := 0, r.count
+	for lo < hi {
+		mid := int(uint(lo+hi) >> 1)
+		if r.at(mid).Seq < seq {
+			lo = mid + 1
+		} else {
+			hi = mid
+		}
+	}
+	if lo >= r.count || r.at(lo).Seq != seq || lo == 0 {
+		return nil
+	}
+	return r.at(lo - 1)
+}
+
+// AfterMany 返回若干节点名下历史里流水号大于 afterSeq 的消息，按流水号从旧到新，最多 limit 条。
+// 用来在界面上显示一个父主题及其所有下级的消息。消息太多时和 After 一样返回其中最早的 limit 条，
+// 调用方接着用最后一条的流水号拉取，不会漏掉中间的。调用方要已经持有读锁。
+func (s *Store) AfterMany(nodeIDs []uint64, afterSeq uint64, limit int) []*Stored {
+	if limit <= 0 {
+		return nil
+	}
+	var out []*Stored
+	for _, id := range nodeIDs {
+		out = append(out, s.After(id, afterSeq, limit)...)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Seq < out[j].Seq })
+	if len(out) > limit {
+		out = out[:limit]
+	}
+	return out
+}
+
+// Get 按流水号取一条消息，找不到返回 nil。
+func (s *Store) Get(seq uint64) *Stored {
+	return s.bySeq[seq]
+}
+
+// Recent 返回“最近消息”全局列表里最新的最多 limit 条，按时间从旧到新。
+func (s *Store) Recent(limit int) []*Stored {
+	if len(s.recent) == 0 || limit <= 0 {
+		return nil
+	}
+	n := s.recLen
+	if n > limit {
+		n = limit
+	}
+	out := make([]*Stored, n)
+	for i := 0; i < n; i++ {
+		out[i] = s.recent[(s.recHead+s.recLen-n+i)%len(s.recent)]
+	}
+	return out
+}
+
+// Stats 返回存储的使用情况。
+func (s *Store) Stats() StoreStats {
+	return StoreStats{
+		UsedMsgs: s.usedMsgs, UsedBytes: s.usedBytes, BudgetMsgs: s.budget, HardMaxMsgs: s.cfg.HardMaxMsgs,
+		MaxBytes: s.cfg.MaxBytes, Topics: len(s.topics), Raised: s.raised, ByteDrops: s.byteDrops, RecentKept: s.recLen,
+	}
+}
+
+// Clear 清空全部历史消息。
+func (s *Store) Clear() {
+	s.topics = make(map[uint64]*topicRing)
+	s.limits.items = nil
+	s.buckets = make(map[int]map[*topicRing]struct{})
+	s.bySeq = make(map[uint64]*Stored)
+	s.usedMsgs, s.usedBytes = 0, 0
+	s.raised = false
+	for i := range s.recent {
+		s.recent[i] = nil
+	}
+	s.recHead, s.recLen = 0, 0
+	s.budget = s.cfg.MaxMsgs
+}

@@ -1,0 +1,13 @@
+[Desktop Entry]
+Version=1.0
+Name=MsgClient
+Comment=以 MQTT 为核心的开源多协议桌面消息客户端
+# The Exec line includes %u to pass the URL to the application
+Exec=/usr/local/bin/MsgClient %u
+Terminal=false
+Type=Application
+Icon=MsgClient
+Categories=Utility;
+StartupWMClass=MsgClient
+
+ 

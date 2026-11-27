@@ -1,0 +1,791 @@
+package app
+
+import (
+	"context"
+	"encoding/base64"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/wangli-dev/MsgClient/internal/adapter"
+	"github.com/wangli-dev/MsgClient/internal/adapter/mqtt"
+	"github.com/wangli-dev/MsgClient/internal/adapter/ws"
+	"github.com/wangli-dev/MsgClient/internal/core"
+)
+
+// errNoConnection 表示找不到指定编号的连接。
+var errNoConnection = errors.New("连接不存在")
+
+const (
+	defaultPage   = 500                // 消息列表一次最多返回的条数
+	testTotalWait = 20 * time.Second   // 连接列表上一条测试的总时限
+	statPoints    = 300                // 字段统计里每个数值字段最多保留的图表点数
+	unlimited     = int(^uint(0) >> 1) // 表示不限制数量
+)
+
+// MessageInfo 是发给界面的消息摘要，不含载荷内容。
+type MessageInfo struct {
+	Seq       uint64 `json:"seq"`       // 流水号，界面用它增量拉取
+	Topic     string `json:"topic"`     // 完整主题
+	RecvAt    int64  `json:"recvAt"`    // 到达时间，毫秒时间戳
+	QoS       byte   `json:"qos"`       // 服务质量等级
+	Retain    bool   `json:"retain"`    // 是否为保留消息
+	Binary    bool   `json:"binary"`    // 发送方是否声明为二进制
+	Size      int    `json:"size"`      // 载荷的原始字节数
+	Truncated bool   `json:"truncated"` // 载荷是否因超过上限被截断
+	Format    string `json:"format"`    // 粗略判断的格式：json、xml、text、binary
+	Preview   string `json:"preview"`   // 缩略内容
+	Latency   int64  `json:"latency"`   // 从发送到到达经过的毫秒数，算不出来时为 -1
+}
+
+// MessagePage 是一批消息，以及其中最后一条的流水号。
+type MessagePage struct {
+	Items   []MessageInfo `json:"items"`
+	LastSeq uint64        `json:"lastSeq"` // 本批最后一条的流水号，没有消息时等于请求时的 afterSeq
+}
+
+// MessageDetail 是一条消息的摘要加完整载荷。
+type MessageDetail struct {
+	Info    MessageInfo `json:"info"`
+	Payload []byte      `json:"payload"` // 载荷的原始字节，超过存储上限时只有前一段
+}
+
+// TreeSummary 是主题树的规模。
+type TreeSummary struct {
+	Leaves uint32 `json:"leaves"` // 有消息的末级主题数
+	Total  uint64 `json:"total"`  // 收到的消息总数
+}
+
+// SessionStats 是一个会话的运行数据，界面用它显示速率、丢弃和存储占用。
+type SessionStats struct {
+	Info          SessionInfo        `json:"info"`
+	Pipe          core.PipelineStats `json:"pipe"`
+	Store         core.StoreStats    `json:"store"`
+	Leaves        uint32             `json:"leaves"`
+	Total         uint64             `json:"total"`
+	FilterProblem string             `json:"filterProblem"` // 采集过滤里写错的项，没有时为空
+	TreeStats     bool               `json:"treeStats"`     // 各主题的频率和数量统计是否开着
+}
+
+// TestEvent 是连接列表上一条测试结束的事件。
+type TestEvent struct {
+	ConnID string              `json:"connId"`
+	Report adapter.ProbeReport `json:"report"`
+}
+
+// App 是绑定给界面的服务，界面的所有操作都经过这里的导出方法。
+type App struct {
+	host    Host
+	store   *Store
+	history *History
+
+	mu       sync.Mutex
+	sessions map[string]*session           // 已打开的会话，按连接编号
+	opening  map[string]bool               // 正在建立连接的，避免同一条连接重复打开
+	testing  map[string]context.CancelFunc // 正在进行的连接列表测试，按连接编号
+}
+
+// New 创建应用层。host 提供桌面能力，dataDir 是数据目录。
+func New(host Host, dataDir string) (*App, error) {
+	store, err := OpenStore(dataDir)
+	if err != nil {
+		return nil, err
+	}
+	history, err := OpenHistory(dataDir)
+	if err != nil {
+		return nil, err
+	}
+	return &App{
+		host: host, store: store, history: history,
+		sessions: make(map[string]*session), opening: make(map[string]bool), testing: make(map[string]context.CancelFunc),
+	}, nil
+}
+
+// emit 向界面发事件。
+func (a *App) emit(name string, data any) {
+	if a.host != nil {
+		a.host.Emit(name, data)
+	}
+}
+
+// ---------- 连接配置 ----------
+
+// ListConnections 返回全部保存的连接。
+func (a *App) ListConnections() []Connection {
+	return a.store.List()
+}
+
+// SaveConnection 新增或修改一个连接。password 不为空时存进系统钥匙串，为空时保持原来的密码不变。
+func (a *App) SaveConnection(conn Connection, password string) error {
+	conn.ID = strings.TrimSpace(conn.ID)
+	if conn.ID == "" {
+		conn.ID = newID(6)
+	}
+	conn.Name = strings.TrimSpace(conn.Name)
+	if conn.Name == "" {
+		return fmt.Errorf("请填写连接名称")
+	}
+	if conn.Protocol == "" {
+		conn.Protocol = ProtocolMQTT
+	}
+	switch conn.Protocol {
+	case ProtocolMQTT:
+		if _, _, err := mqtt.ParseBroker(conn.MQTT.Broker); err != nil {
+			return err
+		}
+	case ProtocolWS:
+		if _, _, err := ws.ParseURL(conn.WS.URL); err != nil {
+			return err
+		}
+	default:
+		return fmt.Errorf("未知的协议 %q", conn.Protocol)
+	}
+	// 采集过滤里的正则和条件表达式在保存时就检查，写错了不让保存，免得连上之后才发现这一项没有生效
+	if problem := conn.Filter.Compile().Problem(); problem != "" {
+		return errors.New(problem)
+	}
+	if password != "" {
+		if err := a.store.SetPassword(conn.ID, password); err != nil {
+			return err
+		}
+	}
+	// 上次测试的结果属于服务端，以已有的为准
+	if old, ok := a.store.Get(conn.ID); ok {
+		conn.LastTest = old.LastTest
+	} else {
+		conn.LastTest = nil
+	}
+	if err := a.store.Put(conn); err != nil {
+		return err
+	}
+	// 连接正开着时，延迟字段立即生效，不用重新连接
+	if s, err := a.session(conn.ID); err == nil {
+		s.pipe.SetLatencyField(conn.LatencyField)
+	}
+	return nil
+}
+
+// ClearPassword 删除一个连接保存的密码。
+func (a *App) ClearPassword(id string) error {
+	if err := a.store.SetPassword(id, ""); err != nil {
+		return err
+	}
+	conn, _ := a.store.Get(id)
+	conn.HasPassword = false
+	return a.store.Put(conn)
+}
+
+// DeleteConnection 删除一个连接，连同它保存的密码和发送历史；连接是打开着的就先断开。
+func (a *App) DeleteConnection(id string) error {
+	a.mu.Lock()
+	s := a.sessions[id]
+	delete(a.sessions, id)
+	a.mu.Unlock()
+	if s != nil {
+		s.close()
+	}
+	if err := a.store.Remove(id); err != nil {
+		return err
+	}
+	a.history.Clear(id)
+	return nil
+}
+
+// DuplicateConnection 复制一个连接，返回带着新编号的副本。保存过的密码也会被复制。
+func (a *App) DuplicateConnection(id string) (Connection, error) {
+	src, ok := a.store.Get(id)
+	if !ok {
+		return Connection{}, fmt.Errorf("连接不存在")
+	}
+	src.ID = newID(6)
+	src.Name += " 副本"
+	src.LastTest = nil
+	if pw := a.store.Password(id); pw != "" {
+		if err := a.store.SetPassword(src.ID, pw); err != nil {
+			return Connection{}, err
+		}
+	}
+	err := a.store.Put(src)
+	return src, err
+}
+
+// ---------- 连接测试 ----------
+
+// TestConnection 用界面上还没保存的参数做一次只读的连接测试，返回每一步的结果。
+// conn 是连接参数，password 是这次测试要用的密码。
+func (a *App) TestConnection(conn Connection, password string) adapter.ProbeReport {
+	return probeConnection(context.Background(), conn, password)
+}
+
+// ToggleTestConnection 在连接列表上测试一个已保存的连接。同一条连接正在测试时再调用一次是取消。
+// 开始和结束分别通过 connection:teststart 和 connection:test 事件告诉界面。
+func (a *App) ToggleTestConnection(id string) error {
+	a.mu.Lock()
+	if cancel, running := a.testing[id]; running {
+		delete(a.testing, id)
+		a.mu.Unlock()
+		cancel()
+		return nil
+	}
+	ctx, cancel, begun := a.beginTestLocked(id)
+	a.mu.Unlock()
+	if !begun {
+		return nil
+	}
+	a.emit("connection:teststart", id)
+	conn, found := a.store.Get(id)
+	if !found {
+		a.dropTest(id)
+		cancel()
+		return errNoConnection
+	}
+	go a.runTest(id, ctx, conn, a.store.Password(id))
+	return nil
+}
+
+// beginTestLocked 为一条连接登记一次进行中的测试，返回它的上下文和取消函数。这条连接已经在测试时返回 false。
+// 调用方要已经加锁，并且在解锁之后发出 connection:teststart 事件。
+func (a *App) beginTestLocked(id string) (context.Context, context.CancelFunc, bool) {
+	if _, running := a.testing[id]; running {
+		return nil, nil, false
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	a.testing[id] = cancel
+	return ctx, cancel, true
+}
+
+// dropTest 撤掉一次测试的登记。
+func (a *App) dropTest(id string) {
+	a.mu.Lock()
+	delete(a.testing, id)
+	a.mu.Unlock()
+}
+
+// runTest 在后台测完一条连接：登记结果并发出 connection:test 事件。
+func (a *App) runTest(id string, ctx context.Context, conn Connection, password string) {
+	ctx, done := context.WithTimeout(ctx, testTotalWait)
+	defer done()
+	rep := probeConnection(ctx, conn, password)
+	// 到了总时限不算取消：那种情况沿用探测自己给出的超时原因
+	cancelled := ctx.Err() != nil && !errors.Is(context.Cause(ctx), context.DeadlineExceeded)
+	a.dropTest(id)
+	if cancelled {
+		rep.OK = false
+		rep.Message = "测试已取消"
+	} else if fresh, ok := a.store.Get(id); ok {
+		// 写结果前重新取一遍：测试期间用户可能改过这个连接，不能用测试前的旧参数把它覆盖回去
+		fresh.LastTest = &TestRecord{OK: rep.OK, Message: rep.Message, At: time.Now().UnixMilli(), Millis: rep.Millis}
+		_ = a.store.Put(fresh)
+	}
+	a.emit("connection:test", TestEvent{ConnID: id, Report: rep})
+}
+
+// probeConnection 按协议做一次连接测试。
+func probeConnection(ctx context.Context, c Connection, password string) adapter.ProbeReport {
+	if c.Protocol == ProtocolWS {
+		return ws.Probe(ctx, ws.Config{URL: c.WS.URL, Headers: kvMap(c.WS.Headers), Subprotocols: c.WS.Subprotocols, TLS: c.WS.TLS})
+	}
+	cfg, err := mqttConfig(c, password)
+	if err != nil {
+		return adapter.ProbeReport{OK: false, Message: err.Error()}
+	}
+	return mqtt.Probe(ctx, cfg)
+}
+
+// ---------- 设置 ----------
+
+// GetSettings 返回全局设置。
+func (a *App) GetSettings() Settings {
+	return a.store.Settings()
+}
+
+// SaveSettings 保存全局设置。
+func (a *App) SaveSettings(st Settings) error {
+	return a.store.SaveSettings(st)
+}
+
+// ClipboardSetText 把文字放进剪贴板。
+func (a *App) ClipboardSetText(text string) {
+	if a.host != nil {
+		a.host.ClipboardSetText(text)
+	}
+}
+
+// ---------- 会话 ----------
+
+// Connect 打开一个连接。连接已经打开时只返回它的当前状态；被用户断开过时就地重新连接，主题树和历史消息都保留。
+func (a *App) Connect(id string) (SessionInfo, error) {
+	a.mu.Lock()
+	if s := a.sessions[id]; s != nil {
+		a.mu.Unlock()
+		if !s.closed() {
+			return s.info(), nil
+		}
+		if err := a.redial(id, s); err != nil {
+			return SessionInfo{}, err
+		}
+		return s.info(), nil
+	}
+	if a.opening[id] {
+		a.mu.Unlock()
+		return SessionInfo{ConnID: id, State: StateConnecting}, nil
+	}
+	a.opening[id] = true
+	a.mu.Unlock()
+	defer func() {
+		a.mu.Lock()
+		delete(a.opening, id)
+		a.mu.Unlock()
+	}()
+	conn, ok := a.store.Get(id)
+	if !ok {
+		return SessionInfo{}, fmt.Errorf("连接不存在")
+	}
+	s, err := a.newSession(conn, a.store.Password(id))
+	if err != nil {
+		return SessionInfo{}, fmt.Errorf("连接失败: %w", err)
+	}
+	a.mu.Lock()
+	a.sessions[id] = s
+	a.mu.Unlock()
+	return s.info(), nil
+}
+
+// Disconnect 断开一个连接。主题树和历史消息保留，关掉页签时才释放。
+func (a *App) Disconnect(id string) error {
+	a.mu.Lock()
+	s := a.sessions[id]
+	a.mu.Unlock()
+	if s == nil {
+		return fmt.Errorf("这个连接没有打开")
+	}
+	s.close()
+	return nil
+}
+
+// ReleaseSession 断开连接并释放它的全部数据，对应界面上关掉页签。
+func (a *App) ReleaseSession(id string) {
+	a.mu.Lock()
+	s := a.sessions[id]
+	delete(a.sessions, id)
+	a.mu.Unlock()
+	if s != nil {
+		s.close()
+	}
+}
+
+// SessionState 返回一个会话的当前状态；没打开时返回已断开。
+func (a *App) SessionState(id string) SessionInfo {
+	a.mu.Lock()
+	s := a.sessions[id]
+	a.mu.Unlock()
+	if s == nil {
+		return SessionInfo{ConnID: id, State: StateDisconnected}
+	}
+	return s.info()
+}
+
+// Shutdown 关闭全部会话，程序退出前调用。
+func (a *App) Shutdown() {
+	a.mu.Lock()
+	all := make([]*session, 0, len(a.sessions))
+	for id, s := range a.sessions {
+		all = append(all, s)
+		delete(a.sessions, id)
+	}
+	for id, cancel := range a.testing {
+		cancel()
+		delete(a.testing, id)
+	}
+	a.mu.Unlock()
+	for _, s := range all {
+		s.close()
+	}
+}
+
+// session 取一个打开着的会话。
+func (a *App) session(id string) (*session, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	s := a.sessions[id]
+	if s == nil {
+		return nil, fmt.Errorf("这个连接没有打开")
+	}
+	return s, nil
+}
+
+// Subscribe 订阅一个过滤器，并把它记进这个连接的订阅列表，下次连接时自动恢复。
+func (a *App) Subscribe(id, filter string, qos byte) error {
+	filter = strings.TrimSpace(filter)
+	if filter == "" {
+		return fmt.Errorf("主题过滤器不能为空")
+	}
+	s, err := a.session(id)
+	if err != nil {
+		return err
+	}
+	conn, _ := a.store.Get(id)
+	found := false
+	for i := range conn.Subscriptions {
+		if conn.Subscriptions[i].Filter == filter {
+			conn.Subscriptions[i].QoS = qos
+			found = true
+		}
+	}
+	if !found {
+		conn.Subscriptions = append(conn.Subscriptions, Subscription{Filter: filter, QoS: qos})
+	}
+	if err := a.store.Put(conn); err != nil {
+		return err
+	}
+	sess, ok := s.get()
+	if !ok {
+		return fmt.Errorf("连接还没有建立")
+	}
+	return sess.Subscribe(filter, qos)
+}
+
+// Unsubscribe 取消一个过滤器，并从订阅列表里去掉。
+func (a *App) Unsubscribe(id, filter string) error {
+	s, err := a.session(id)
+	if err != nil {
+		return err
+	}
+	conn, _ := a.store.Get(id)
+	// 另建一个切片，不要在取出来的副本上原地过滤，那会改到存储里切片的底层数组
+	kept := make([]Subscription, 0, len(conn.Subscriptions))
+	for _, sub := range conn.Subscriptions {
+		if sub.Filter != filter {
+			kept = append(kept, sub)
+		}
+	}
+	conn.Subscriptions = kept
+	if err := a.store.Put(conn); err != nil {
+		return err
+	}
+	sess, ok := s.get()
+	if !ok {
+		return fmt.Errorf("连接还没有建立")
+	}
+	return sess.Unsubscribe(filter)
+}
+
+// Publish 发出一条消息，并把这次发送记进历史。发送失败不返回错误，而是记在结果的 error 字段里。
+func (a *App) Publish(id string, req PublishRequest) (PublishRecord, error) {
+	req.Topic = strings.TrimSpace(req.Topic)
+	if req.Topic == "" {
+		return PublishRecord{}, fmt.Errorf("主题不能为空")
+	}
+	if req.Encoding == "" {
+		req.Encoding = "utf8"
+	}
+	payload, err := decodePayload(req.Payload, req.Encoding)
+	if err != nil {
+		return PublishRecord{}, err
+	}
+	s, err := a.session(id)
+	if err != nil {
+		return PublishRecord{}, err
+	}
+	sess, ok := s.get()
+	if !ok {
+		return PublishRecord{}, fmt.Errorf("连接还没有建立")
+	}
+	start := time.Now()
+	pubErr := sess.Publish(adapter.Outgoing{
+		Addr: req.Topic, Payload: payload, QoS: req.QoS, Retain: req.Retain, Binary: req.Binary,
+	})
+	rec := PublishRecord{
+		ConnID: id, Time: start.UnixMilli(),
+		Topic: req.Topic, Payload: req.Payload, Encoding: req.Encoding, Format: req.Format,
+		QoS: req.QoS, Retain: req.Retain, Binary: req.Binary,
+		Millis: time.Since(start).Milliseconds(),
+	}
+	if pubErr != nil {
+		rec.Error = pubErr.Error()
+	} else if s.conn.Protocol == ProtocolWS {
+		// 通用 WebSocket 收不到自己发出去的帧，这里把发出去的内容也放进主题树，方便对照
+		s.pipe.Push(&core.Envelope{Addr: ws.Outbound, Payload: payload, Binary: req.Binary, RecvAt: start})
+	}
+	return a.history.Add(rec), nil
+}
+
+// decodePayload 按界面指定的编码把文本还原成字节。
+func decodePayload(text, encoding string) ([]byte, error) {
+	switch encoding {
+	case "", "utf8":
+		return []byte(text), nil
+	case "base64":
+		b, err := base64.StdEncoding.DecodeString(strings.TrimSpace(text))
+		if err != nil {
+			return nil, fmt.Errorf("内容不是合法的 Base64: %v", err)
+		}
+		return b, nil
+	case "hex":
+		b, err := hex.DecodeString(strings.TrimSpace(text))
+		if err != nil {
+			return nil, fmt.Errorf("内容不是合法的十六进制: %v", err)
+		}
+		return b, nil
+	}
+	return nil, fmt.Errorf("未知的编码 %q", encoding)
+}
+
+// SetFilter 更新一个连接的采集过滤条件，立即生效。
+func (a *App) SetFilter(id string, f core.CaptureFilter) error {
+	s, err := a.session(id)
+	if err != nil {
+		return err
+	}
+	conn, _ := a.store.Get(id)
+	conn.Filter = f
+	if err := a.store.Put(conn); err != nil {
+		return err
+	}
+	s.pipe.SetFilter(&f)
+	if problem := s.pipe.FilterProblem(); problem != "" {
+		return fmt.Errorf("%s，这一项没有生效，其余条件已经生效", problem)
+	}
+	return nil
+}
+
+// ClearMessages 清空一个连接的主题树和收到的历史消息，发送历史不受影响。
+func (a *App) ClearMessages(id string) error {
+	s, err := a.session(id)
+	if err != nil {
+		return err
+	}
+	s.pipe.Read(func(t *core.Tree, st *core.Store) {
+		st.Clear()
+		t.Reset()
+	})
+	s.mu.Lock()
+	s.watched = make(map[uint64]watchInfo)
+	s.mu.Unlock()
+	return nil
+}
+
+// ---------- 主题树 ----------
+
+// TreeSummary 返回主题树的规模。
+func (a *App) TreeSummary(id string) (TreeSummary, error) {
+	s, err := a.session(id)
+	if err != nil {
+		return TreeSummary{}, err
+	}
+	var out TreeSummary
+	s.pipe.Read(func(t *core.Tree, _ *core.Store) {
+		out.Leaves, out.Total = t.Leaves(), t.Root().Total
+	})
+	return out, nil
+}
+
+// TreeChildren 返回一个节点的直接子节点，并把它们登记为“正在显示”，之后由 TreeUpdates 提供刷新。
+// parent 是节点编号，根节点是 0。
+func (a *App) TreeChildren(id string, parent uint64) ([]core.NodeInfo, error) {
+	s, err := a.session(id)
+	if err != nil {
+		return nil, err
+	}
+	hideSys := a.store.Settings().HideSysTopics && parent == 0
+	var out, watched []core.NodeInfo
+	s.pipe.Read(func(t *core.Tree, _ *core.Store) {
+		for _, n := range t.Children(parent) {
+			if hideSys && strings.HasPrefix(n.Name, "$") {
+				continue
+			}
+			out = append(out, n)
+		}
+		// 父节点自己也要盯着：之后它下面新冒出子节点，是靠它摘要里的子节点数变化来发现的
+		if n := t.Node(parent); n != nil {
+			watched = append(watched, t.Info(n))
+		}
+	})
+	s.watch(append(watched, out...))
+	return out, nil
+}
+
+// TreeUpdates 返回正在显示的节点里自上次以来有变化的那些。
+func (a *App) TreeUpdates(id string) ([]core.NodeInfo, error) {
+	s, err := a.session(id)
+	if err != nil {
+		return nil, err
+	}
+	return s.updated(), nil
+}
+
+// TreeUnwatch 告诉服务端一批节点不再显示，之后不为它们准备刷新数据。
+func (a *App) TreeUnwatch(id string, ids []uint64) {
+	if s, err := a.session(id); err == nil {
+		s.unwatch(ids)
+	}
+}
+
+// TreeSearch 在整棵树里按关键字查找主题，不区分英文字母大小写。limit 是返回上限。
+func (a *App) TreeSearch(id string, query string, limit int) ([]core.NodeInfo, error) {
+	s, err := a.session(id)
+	if err != nil {
+		return nil, err
+	}
+	if limit <= 0 {
+		limit = 500
+	}
+	hideSys := a.store.Settings().HideSysTopics
+	var out []core.NodeInfo
+	s.pipe.Read(func(t *core.Tree, _ *core.Store) {
+		for _, n := range t.Search(query, limit*2) {
+			if hideSys && strings.HasPrefix(n.Full, "$") {
+				continue
+			}
+			out = append(out, n)
+			if len(out) >= limit {
+				break
+			}
+		}
+	})
+	return out, nil
+}
+
+// ---------- 消息 ----------
+
+// toInfo 把存储里的一条消息整理成发给界面的摘要。
+func toInfo(m *core.Stored) MessageInfo {
+	return MessageInfo{
+		Seq: m.Seq, Topic: m.Topic, RecvAt: m.RecvAt.UnixMilli(), QoS: m.QoS, Retain: m.Retain,
+		Binary: m.Binary, Size: m.Size, Truncated: m.Truncated, Format: m.Format, Preview: m.Preview, Latency: m.Latency,
+	}
+}
+
+func toInfos(list []*core.Stored) []MessageInfo {
+	out := make([]MessageInfo, len(list))
+	for i, m := range list {
+		out[i] = toInfo(m)
+	}
+	return out
+}
+
+// ListMessages 返回一个节点名下（含它所有下级）最近的最多 limit 条历史，按时间从旧到新。node 是节点编号。
+// 选中的是父主题时，它下面各个子主题的消息会合在一起。
+func (a *App) ListMessages(id string, node uint64, limit int) ([]MessageInfo, error) {
+	s, err := a.session(id)
+	if err != nil {
+		return nil, err
+	}
+	if limit <= 0 || limit > defaultPage {
+		limit = defaultPage
+	}
+	var out []MessageInfo
+	s.pipe.Read(func(t *core.Tree, st *core.Store) { out = toInfos(st.Newest(t.LeafIDs(node), limit)) })
+	return out, nil
+}
+
+// MessagesAfter 返回一个主题里流水号大于 afterSeq 的消息，按时间从旧到新，最多一批。
+// 返回值里的 lastSeq 供下次接着拉取。node 是末级节点的编号。
+func (a *App) MessagesAfter(id string, node uint64, afterSeq uint64, limit int) (MessagePage, error) {
+	s, err := a.session(id)
+	if err != nil {
+		return MessagePage{}, err
+	}
+	if limit <= 0 || limit > defaultPage {
+		limit = defaultPage
+	}
+	page := MessagePage{LastSeq: afterSeq, Items: []MessageInfo{}}
+	s.pipe.Read(func(t *core.Tree, st *core.Store) {
+		list := st.AfterMany(t.LeafIDs(node), afterSeq, limit)
+		page.Items = toInfos(list)
+		if len(list) > 0 {
+			page.LastSeq = list[len(list)-1].Seq
+		}
+	})
+	return page, nil
+}
+
+// MessagePayload 取一条消息的完整载荷。消息已经被淘汰时返回错误。
+func (a *App) MessagePayload(id string, seq uint64) (MessageDetail, error) {
+	s, err := a.session(id)
+	if err != nil {
+		return MessageDetail{}, err
+	}
+	var out MessageDetail
+	found := false
+	s.pipe.Read(func(_ *core.Tree, st *core.Store) {
+		if m := st.Get(seq); m != nil {
+			out, found = MessageDetail{Info: toInfo(m), Payload: m.Payload}, true
+		}
+	})
+	if !found {
+		return MessageDetail{}, fmt.Errorf("这条消息已经被淘汰出历史")
+	}
+	return out, nil
+}
+
+// RecentMessages 返回“最近消息”列表里最新的最多 limit 条，按时间从旧到新。
+func (a *App) RecentMessages(id string, limit int) ([]MessageInfo, error) {
+	s, err := a.session(id)
+	if err != nil {
+		return nil, err
+	}
+	if limit <= 0 || limit > defaultPage {
+		limit = defaultPage
+	}
+	var out []MessageInfo
+	s.pipe.Read(func(_ *core.Tree, st *core.Store) { out = toInfos(st.Recent(limit)) })
+	return out, nil
+}
+
+// SessionStats 返回一个会话的运行数据。
+func (a *App) SessionStats(id string) (SessionStats, error) {
+	s, err := a.session(id)
+	if err != nil {
+		return SessionStats{}, err
+	}
+	out := SessionStats{Info: s.info(), Pipe: s.pipe.Stats(), FilterProblem: s.pipe.FilterProblem(), TreeStats: s.pipe.StatsOn()}
+	s.pipe.Read(func(t *core.Tree, st *core.Store) {
+		out.Store = st.Stats()
+		out.Leaves, out.Total = t.Leaves(), t.Root().Total
+	})
+	return out, nil
+}
+
+// TopicStats 统计一个节点名下（含所有下级）历史消息里的 JSON 字段，最多统计最新的 core.StatMaxMessages 条。
+// node 是节点编号，0 表示整个连接。
+func (a *App) TopicStats(id string, node uint64) (core.TopicStats, error) {
+	s, err := a.session(id)
+	if err != nil {
+		return core.TopicStats{}, err
+	}
+	// 统计在只读锁外面做，不耽误后台往主题树和历史里写新消息。取到的是消息指针的新切片，
+	// 消息内容在存储里不会被原地修改，淘汰只是撤掉引用。
+	var msgs []*core.Stored
+	s.pipe.Read(func(t *core.Tree, st *core.Store) { msgs = st.Newest(t.LeafIDs(node), core.StatMaxMessages) })
+	return core.Analyze(msgs, statPoints), nil
+}
+
+// ---------- 发送历史 ----------
+
+// ListHistory 返回一个连接最近的 limit 条发送记录，最新的在前。limit 不大于 0 表示全部。
+func (a *App) ListHistory(id string, limit int) []PublishRecord {
+	return a.history.List(id, limit)
+}
+
+// ToggleHistoryStar 切换一条发送记录的收藏状态，收藏的记录不会被淘汰，可以当作模板反复使用。
+func (a *App) ToggleHistoryStar(id string, seq int64) (PublishRecord, error) {
+	rec, ok := a.history.ToggleStar(id, seq)
+	if !ok {
+		return PublishRecord{}, fmt.Errorf("这条记录不存在")
+	}
+	return rec, nil
+}
+
+// DeleteHistoryItem 删除一条发送记录。
+func (a *App) DeleteHistoryItem(id string, seq int64) {
+	a.history.Delete(id, seq)
+}
+
+// ClearHistoryItems 清空一个连接的发送历史。
+func (a *App) ClearHistoryItems(id string) {
+	a.history.Clear(id)
+}
