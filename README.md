@@ -3,6 +3,8 @@
 以 MQTT 为核心的开源多协议桌面消息客户端，支持 Windows、macOS、Linux。
 
 > “MQTT”只用来描述所支持的协议。本项目与 OASIS、Eclipse 基金会、Apache 软件基金会均无关联。
+>
+> 代码托管在 [GitHub](https://github.com/wangli-dev/MsgClient)，[Gitee](https://gitee.com/AlroyCode/msgclient) 是镜像。问题和建议请提到 GitHub。
 
 ## 功能
 
