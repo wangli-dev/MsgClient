@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/wangli-dev/MsgClient/internal/adapter"
+	"github.com/wangli-dev/MsgClient/internal/adapter/kafka"
 	"github.com/wangli-dev/MsgClient/internal/adapter/mqtt"
 	"github.com/wangli-dev/MsgClient/internal/adapter/ws"
 	"github.com/wangli-dev/MsgClient/internal/core"
@@ -28,17 +29,19 @@ const (
 
 // MessageInfo 是发给界面的消息摘要，不含载荷内容。
 type MessageInfo struct {
-	Seq       uint64 `json:"seq"`       // 流水号，界面用它增量拉取
-	Topic     string `json:"topic"`     // 完整主题
-	RecvAt    int64  `json:"recvAt"`    // 到达时间，毫秒时间戳
-	QoS       byte   `json:"qos"`       // 服务质量等级
-	Retain    bool   `json:"retain"`    // 是否为保留消息
-	Binary    bool   `json:"binary"`    // 发送方是否声明为二进制
-	Size      int    `json:"size"`      // 载荷的原始字节数
-	Truncated bool   `json:"truncated"` // 载荷是否因超过上限被截断
-	Format    string `json:"format"`    // 粗略判断的格式：json、xml、text、binary
-	Preview   string `json:"preview"`   // 缩略内容
-	Latency   int64  `json:"latency"`   // 从发送到到达经过的毫秒数，算不出来时为 -1
+	Seq       uint64 `json:"seq"`           // 流水号，界面用它增量拉取
+	Topic     string `json:"topic"`         // 完整主题
+	RecvAt    int64  `json:"recvAt"`        // 到达时间，毫秒时间戳
+	QoS       byte   `json:"qos"`           // 服务质量等级
+	Retain    bool   `json:"retain"`        // 是否为保留消息
+	Binary    bool   `json:"binary"`        // 发送方是否声明为二进制
+	Size      int    `json:"size"`          // 载荷的原始字节数
+	Truncated bool   `json:"truncated"`     // 载荷是否因超过上限被截断
+	Out       bool   `json:"out"`           // 是不是本程序发出去的消息
+	Key       string `json:"key,omitempty"` // 消息的键，协议有这个概念时才有（Kafka）
+	Format    string `json:"format"`        // 粗略判断的格式：json、xml、text、binary
+	Preview   string `json:"preview"`       // 缩略内容
+	Latency   int64  `json:"latency"`       // 从发送到到达经过的毫秒数，算不出来时为 -1
 }
 
 // MessagePage 是一批消息，以及其中最后一条的流水号。
@@ -67,7 +70,7 @@ type SessionStats struct {
 	Leaves        uint32             `json:"leaves"`
 	Total         uint64             `json:"total"`
 	FilterProblem string             `json:"filterProblem"` // 采集过滤里写错的项，没有时为空
-	TreeStats     bool               `json:"treeStats"`     // 各主题的频率和数量统计是否开着
+	TreeRates     bool               `json:"treeRates"`     // 各主题的频率统计是否开着
 }
 
 // TestEvent 是连接列表上一条测试结束的事件。
@@ -86,6 +89,7 @@ type App struct {
 	sessions map[string]*session           // 已打开的会话，按连接编号
 	opening  map[string]bool               // 正在建立连接的，避免同一条连接重复打开
 	testing  map[string]context.CancelFunc // 正在进行的连接列表测试，按连接编号
+	records  map[string]*recordRun         // 各个连接的录制，正在进行的和上一次的结果，按连接编号
 }
 
 // New 创建应用层。host 提供桌面能力，dataDir 是数据目录。
@@ -101,6 +105,7 @@ func New(host Host, dataDir string) (*App, error) {
 	return &App{
 		host: host, store: store, history: history,
 		sessions: make(map[string]*session), opening: make(map[string]bool), testing: make(map[string]context.CancelFunc),
+		records: make(map[string]*recordRun),
 	}, nil
 }
 
@@ -138,6 +143,10 @@ func (a *App) SaveConnection(conn Connection, password string) error {
 		}
 	case ProtocolWS:
 		if _, _, err := ws.ParseURL(conn.WS.URL); err != nil {
+			return err
+		}
+	case ProtocolKafka:
+		if _, err := kafka.ParseBrokers(conn.Kafka.Brokers); err != nil {
 			return err
 		}
 	default:
@@ -187,6 +196,7 @@ func (a *App) DeleteConnection(id string) error {
 	if s != nil {
 		s.close()
 	}
+	a.dropRecord(id)
 	if err := a.store.Remove(id); err != nil {
 		return err
 	}
@@ -208,11 +218,31 @@ func (a *App) DuplicateConnection(id string) (Connection, error) {
 			return Connection{}, err
 		}
 	}
+	// 管理接口的密码也在钥匙串里，跟着一起复制
+	if secret := a.store.APISecret(id); secret != "" {
+		if err := a.store.SetAPISecret(src.ID, secret); err != nil {
+			return Connection{}, err
+		}
+	}
 	err := a.store.Put(src)
 	return src, err
 }
 
 // ---------- 连接测试 ----------
+
+// KafkaTopics 取 Broker 上全部的主题，给界面挑选要消费的主题用。conn 里只要 Kafka 那部分的参数填好，密码是这次要用的。
+// 只读：不加入任何消费组。
+func (a *App) KafkaTopics(conn Connection, password string) ([]KafkaTopic, error) {
+	got, err := kafka.Metadata(context.Background(), kafkaConfig(conn, password))
+	if err != nil {
+		return nil, err
+	}
+	out := make([]KafkaTopic, len(got))
+	for i, t := range got {
+		out[i] = KafkaTopic{Name: t.Name, Partitions: t.Partitions}
+	}
+	return out, nil
+}
 
 // TestConnection 用界面上还没保存的参数做一次只读的连接测试，返回每一步的结果。
 // conn 是连接参数，password 是这次测试要用的密码。
@@ -285,8 +315,11 @@ func (a *App) runTest(id string, ctx context.Context, conn Connection, password 
 
 // probeConnection 按协议做一次连接测试。
 func probeConnection(ctx context.Context, c Connection, password string) adapter.ProbeReport {
-	if c.Protocol == ProtocolWS {
+	switch c.Protocol {
+	case ProtocolWS:
 		return ws.Probe(ctx, ws.Config{URL: c.WS.URL, Headers: kvMap(c.WS.Headers), Subprotocols: c.WS.Subprotocols, TLS: c.WS.TLS})
+	case ProtocolKafka:
+		return kafka.Probe(ctx, kafkaConfig(c, password))
 	}
 	cfg, err := mqttConfig(c, password)
 	if err != nil {
@@ -375,6 +408,7 @@ func (a *App) ReleaseSession(id string) {
 	if s != nil {
 		s.close()
 	}
+	a.dropRecord(id)
 }
 
 // SessionState 返回一个会话的当前状态；没打开时返回已断开。
@@ -474,11 +508,9 @@ func (a *App) Unsubscribe(id, filter string) error {
 }
 
 // Publish 发出一条消息，并把这次发送记进历史。发送失败不返回错误，而是记在结果的 error 字段里。
+// 通用 WebSocket 没有主题，req.Topic 可以是空的。
 func (a *App) Publish(id string, req PublishRequest) (PublishRecord, error) {
 	req.Topic = strings.TrimSpace(req.Topic)
-	if req.Topic == "" {
-		return PublishRecord{}, fmt.Errorf("主题不能为空")
-	}
 	if req.Encoding == "" {
 		req.Encoding = "utf8"
 	}
@@ -490,25 +522,40 @@ func (a *App) Publish(id string, req PublishRequest) (PublishRecord, error) {
 	if err != nil {
 		return PublishRecord{}, err
 	}
+	if req.Topic == "" && s.conn.Protocol == ProtocolWS {
+		// 只有通用 WebSocket 没有主题；Kafka 发往一个主题，别的协议发往一个主题过滤器
+	} else if req.Topic == "" {
+		return PublishRecord{}, fmt.Errorf("主题不能为空")
+	}
 	sess, ok := s.get()
 	if !ok {
 		return PublishRecord{}, fmt.Errorf("连接还没有建立")
 	}
 	start := time.Now()
 	pubErr := sess.Publish(adapter.Outgoing{
-		Addr: req.Topic, Payload: payload, QoS: req.QoS, Retain: req.Retain, Binary: req.Binary,
+		Addr: req.Topic, Key: req.Key, Payload: payload, QoS: req.QoS, Retain: req.Retain, Binary: req.Binary,
 	})
 	rec := PublishRecord{
 		ConnID: id, Time: start.UnixMilli(),
 		Topic: req.Topic, Payload: req.Payload, Encoding: req.Encoding, Format: req.Format,
-		QoS: req.QoS, Retain: req.Retain, Binary: req.Binary,
+		QoS: req.QoS, Retain: req.Retain, Binary: req.Binary, Key: req.Key,
 		Millis: time.Since(start).Milliseconds(),
 	}
 	if pubErr != nil {
 		rec.Error = pubErr.Error()
-	} else if s.conn.Protocol == ProtocolWS {
-		// 通用 WebSocket 收不到自己发出去的帧，这里把发出去的内容也放进主题树，方便对照
-		s.pipe.Push(&core.Envelope{Addr: ws.Outbound, Payload: payload, Binary: req.Binary, RecvAt: start})
+	} else if s.conn.Protocol == ProtocolKafka {
+		// Kafka 的适配器自己会把发出去的这条交上来：只有它知道这条消息落在了哪个分区
+	} else {
+		// 发出去的这条也放进主题树和历史，方向记成发出：发完马上能在主题下面看到它，消息列表里也能只看发出去的。
+		// 订阅刚好覆盖了这个主题时，Broker 还会把这条消息送回来一次，那一次是收到的。
+		// 录制开着的话，管道处理到它时会交给录制器，不用在这里另外交一次。
+		out := &core.Envelope{Addr: req.Topic, Payload: payload, QoS: req.QoS, Binary: req.Binary, Out: true, RecvAt: start}
+		if s.conn.Protocol == ProtocolWS {
+			// 通用 WebSocket 没有主题，也收不到自己发出去的帧，发出去的内容统一记在 out 下面，方便对照
+			out.Addr = ws.Outbound
+		}
+		// 保留标志不带上去：往一个主题发空的保留消息是为了清除保留，树上不该因此把它标成保留消息
+		s.pipe.Push(out)
 	}
 	return a.history.Add(rec), nil
 }
@@ -558,10 +605,11 @@ func (a *App) ClearMessages(id string) error {
 	if err != nil {
 		return err
 	}
-	s.pipe.Read(func(t *core.Tree, st *core.Store) {
+	s.pipe.Write(func(t *core.Tree, st *core.Store) {
 		st.Clear()
 		t.Reset()
 	})
+	// 树整个换掉了，原来盯着的那批节点编号都不作数了
 	s.mu.Lock()
 	s.watched = make(map[uint64]watchInfo)
 	s.mu.Unlock()
@@ -655,7 +703,7 @@ func (a *App) TreeSearch(id string, query string, limit int) ([]core.NodeInfo, e
 func toInfo(m *core.Stored) MessageInfo {
 	return MessageInfo{
 		Seq: m.Seq, Topic: m.Topic, RecvAt: m.RecvAt.UnixMilli(), QoS: m.QoS, Retain: m.Retain,
-		Binary: m.Binary, Size: m.Size, Truncated: m.Truncated, Format: m.Format, Preview: m.Preview, Latency: m.Latency,
+		Binary: m.Binary, Size: m.Size, Truncated: m.Truncated, Out: m.Out, Key: m.Key, Format: m.Format, Preview: m.Preview, Latency: m.Latency,
 	}
 }
 
@@ -742,26 +790,12 @@ func (a *App) SessionStats(id string) (SessionStats, error) {
 	if err != nil {
 		return SessionStats{}, err
 	}
-	out := SessionStats{Info: s.info(), Pipe: s.pipe.Stats(), FilterProblem: s.pipe.FilterProblem(), TreeStats: s.pipe.StatsOn()}
+	out := SessionStats{Info: s.info(), Pipe: s.pipe.Stats(), FilterProblem: s.pipe.FilterProblem(), TreeRates: s.pipe.RatesOn()}
 	s.pipe.Read(func(t *core.Tree, st *core.Store) {
 		out.Store = st.Stats()
 		out.Leaves, out.Total = t.Leaves(), t.Root().Total
 	})
 	return out, nil
-}
-
-// TopicStats 统计一个节点名下（含所有下级）历史消息里的 JSON 字段，最多统计最新的 core.StatMaxMessages 条。
-// node 是节点编号，0 表示整个连接。
-func (a *App) TopicStats(id string, node uint64) (core.TopicStats, error) {
-	s, err := a.session(id)
-	if err != nil {
-		return core.TopicStats{}, err
-	}
-	// 统计在只读锁外面做，不耽误后台往主题树和历史里写新消息。取到的是消息指针的新切片，
-	// 消息内容在存储里不会被原地修改，淘汰只是撤掉引用。
-	var msgs []*core.Stored
-	s.pipe.Read(func(t *core.Tree, st *core.Store) { msgs = st.Newest(t.LeafIDs(node), core.StatMaxMessages) })
-	return core.Analyze(msgs, statPoints), nil
 }
 
 // ---------- 发送历史 ----------

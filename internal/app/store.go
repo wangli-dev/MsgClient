@@ -26,6 +26,43 @@ type fileData struct {
 	Groups      []string     `json:"groups"` // 自定义分组的名字，按出现的先后
 }
 
+// settingsV1 是第四轮之前的设置里和主题树统计有关的项，只用来把旧配置迁移过来。
+// 旧版只有一个 treeStats 开关，管数量和频率两样；新版拆成了 treeCounts 和 treeRates 两个。
+type settingsV1 struct {
+	Settings struct {
+		TreeStats  *bool `json:"treeStats"`  // 旧的统计开关
+		TreeCounts *bool `json:"treeCounts"` // 新的数量开关，旧配置里没有这一项
+	} `json:"settings"`
+}
+
+// migrateSettings 把旧配置里的设置迁移到现在的写法。raw 是配置文件的原始内容。
+func migrateSettings(raw []byte, st *Settings) {
+	var old settingsV1
+	if json.Unmarshal(raw, &old) != nil {
+		return
+	}
+	oldSt := old.Settings
+	// 从没记过数量开关（旧配置）：数量默认显示；旧版开着统计的话频率也跟着开
+	if oldSt.TreeCounts == nil {
+		st.TreeCounts = DefaultSettings().TreeCounts
+	}
+	if oldSt.TreeStats != nil && *oldSt.TreeStats {
+		st.TreeRates = true
+	}
+}
+
+// normalizeSettings 把设置里不合法的取值修正为默认值。
+func normalizeSettings(st *Settings) {
+	d := DefaultSettings()
+	if st.UiRefreshMs <= 0 {
+		st.UiRefreshMs = d.UiRefreshMs
+	}
+	if st.DetailDepth <= 0 || st.DetailDepth > 20 {
+		st.DetailDepth = d.DetailDepth
+	}
+	st.Store.Normalize()
+}
+
 // Store 把连接列表和设置保存到本地文件，密码存系统钥匙串。
 // 所有方法可以并发调用。
 type Store struct {
@@ -56,16 +93,20 @@ func OpenStore(dir string) (*Store, error) {
 	}
 	if data.Settings == (Settings{}) {
 		data.Settings = DefaultSettings()
+	} else {
+		migrateSettings(raw, &data.Settings)
 	}
-	if data.Settings.UiRefreshMs <= 0 {
-		data.Settings.UiRefreshMs = DefaultSettings().UiRefreshMs
-	}
-	data.Settings.Store.Normalize()
+	normalizeSettings(&data.Settings)
 	for i := range data.Connections {
 		normalize(&data.Connections[i])
 	}
 	s.data = data
 	return s, nil
+}
+
+// Dir 返回数据目录。
+func (s *Store) Dir() string {
+	return filepath.Dir(s.path)
 }
 
 // normalize 补齐一个连接里的默认值。
@@ -80,6 +121,63 @@ func normalize(c *Connection) {
 	if c.Subscriptions == nil {
 		c.Subscriptions = []Subscription{}
 	}
+	if c.Pins == nil {
+		c.Pins = []string{}
+	}
+}
+
+// TogglePin 收藏或者取消收藏一个连接的主题。topic 是完整的主题。返回收藏之后的状态，true 表示已收藏。
+func (s *Store) TogglePin(id, topic string) (bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	pinned := false
+	for i := range s.data.Connections {
+		c := &s.data.Connections[i]
+		if c.ID != id {
+			continue
+		}
+		kept := make([]string, 0, len(c.Pins)+1)
+		for _, p := range c.Pins {
+			if p != topic {
+				kept = append(kept, p)
+			}
+		}
+		if len(kept) == len(c.Pins) {
+			kept = append(kept, topic)
+			pinned = true
+		}
+		c.Pins = kept
+		return pinned, s.saveLocked()
+	}
+	return false, fmt.Errorf("连接不存在")
+}
+
+// SetBrokerAPI 保存一个连接的管理接口设置。
+func (s *Store) SetBrokerAPI(id string, api BrokerAPI) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for i := range s.data.Connections {
+		if s.data.Connections[i].ID == id {
+			s.data.Connections[i].MQTT.API = &api
+			return s.saveLocked()
+		}
+	}
+	return fmt.Errorf("连接不存在")
+}
+
+// ClearBrokerAPI 删除一个连接的管理接口设置和它保存的密码。
+func (s *Store) ClearBrokerAPI(id string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for i := range s.data.Connections {
+		if s.data.Connections[i].ID == id {
+			s.data.Connections[i].MQTT.API = nil
+		}
+	}
+	if err := keyring.Delete(keyringService, brokerAPIKey(id)); err != nil && !errors.Is(err, keyring.ErrNotFound) {
+		return err
+	}
+	return s.saveLocked()
 }
 
 // List 返回全部连接的副本，已保存密码的连接会标出来。
@@ -140,6 +238,7 @@ func (s *Store) Remove(id string) error {
 	}
 	s.data.Connections = kept
 	_ = keyring.Delete(keyringService, passwordKey(id))
+	_ = keyring.Delete(keyringService, brokerAPIKey(id))
 	return s.saveLocked()
 }
 
@@ -259,10 +358,7 @@ func (s *Store) Settings() Settings {
 func (s *Store) SaveSettings(st Settings) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if st.UiRefreshMs <= 0 {
-		st.UiRefreshMs = DefaultSettings().UiRefreshMs
-	}
-	st.Store.Normalize()
+	normalizeSettings(&st)
 	s.data.Settings = st
 	return s.saveLocked()
 }
@@ -300,6 +396,34 @@ func (s *Store) hasPassword(id string) bool {
 // passwordKey 生成一个连接在钥匙串里的条目名。
 func passwordKey(id string) string {
 	return "connection:" + id
+}
+
+// brokerAPIKey 生成一个连接的管理接口密码在钥匙串里的条目名。
+func brokerAPIKey(id string) string {
+	return "brokerapi:" + id
+}
+
+// APISecret 取出一个连接保存的管理接口密码，没有或取不到时返回空串。
+func (s *Store) APISecret(id string) string {
+	secret, err := keyring.Get(keyringService, brokerAPIKey(id))
+	if err != nil {
+		return ""
+	}
+	return secret
+}
+
+// SetAPISecret 把管理接口的密码存进系统钥匙串。密码为空时删除已保存的。
+func (s *Store) SetAPISecret(id, secret string) error {
+	if secret == "" {
+		if err := keyring.Delete(keyringService, brokerAPIKey(id)); err != nil && !errors.Is(err, keyring.ErrNotFound) {
+			return err
+		}
+		return nil
+	}
+	if err := keyring.Set(keyringService, brokerAPIKey(id), secret); err != nil {
+		return fmt.Errorf("系统钥匙串不可用，密码没有保存: %w", err)
+	}
+	return nil
 }
 
 // saveLocked 把配置写回文件。调用方要已经加锁。

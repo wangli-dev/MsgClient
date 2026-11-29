@@ -20,10 +20,15 @@ type Node struct {
 	Total  uint64 // 本节点及所有下级的消息数
 	Leaves uint32 // 本节点及下级中有消息的末级主题数
 
-	Preview  string    // 最新一条消息的缩略内容
-	LastAt   time.Time // 最新一条消息的到达时间
-	LastSize int       // 最新一条消息的字节数
-	Retain   bool      // 最新一条是否为保留消息
+	Preview  string    // 发到本节点地址的最新一条消息的缩略内容
+	LastAt   time.Time // 发到本节点地址的最新一条消息的到达时间
+	LastSize int       // 这条消息的字节数
+	Retain   bool      // 这条消息是否为保留消息
+
+	// last 是这个节点名下（含所有下级）最新一条消息所在的末级节点，自己就是末级时指向自己；没有消息时为空。
+	// 只存一个指针而不把缩略内容复制到沿途每个节点上：接收路径上每条消息只多存一次指针，不增加内存分配。
+	last    *Node
+	lastSeq uint64 // 名下最新一条消息在历史里的流水号，没有消息时为 0
 
 	children childSet
 
@@ -42,10 +47,12 @@ type NodeInfo struct {
 	Total    uint64  `json:"total"`
 	Leaves   uint32  `json:"leaves"`
 	Rate     float64 `json:"rate"`
-	Preview  string  `json:"preview"`
-	LastAt   int64   `json:"lastAt"` // 到达时间，毫秒时间戳，0 表示还没有消息
+	Preview  string  `json:"preview"` // 名下最新一条消息的缩略内容，含所有下级
+	LastAt   int64   `json:"lastAt"`  // 最新一条消息的到达时间，毫秒时间戳，0 表示还没有消息
 	LastSize int     `json:"lastSize"`
 	Retain   bool    `json:"retain"`
+	LastFull string  `json:"lastFull"` // 最新一条消息的完整主题；就是本节点自己的消息时为空串
+	LastSeq  uint64  `json:"lastSeq"`  // 最新一条消息的流水号，没有消息时为 0；界面用它取内容和变化摘要
 	Children int     `json:"children"` // 直接子节点数
 	Mod      uint32  `json:"mod"`      // 修订号，每次变化加一，界面用它判断节点是否需要刷新
 }
@@ -146,10 +153,11 @@ func (t *Tree) newNode(name, full string, parent *Node) *Node {
 	return n
 }
 
-// Add 把一条消息计入主题树：路径上每个节点的总数加一，末级节点另外记下自己的数量和缩略内容。
+// Add 把一条消息计入主题树：路径上每个节点的总数加一，末级节点另外记下自己的数量。
 // 地址用 / 分级。返回末级节点。
-// 参数 addr 是消息地址，retain 是保留标志，size 是消息字节数，preview 是缩略内容，at 是到达时间。
-func (t *Tree) Add(addr string, retain bool, size int, preview string, at time.Time) *Node {
+// addr 是消息地址，retain 是保留标志，size 是消息字节数，preview 是缩略内容，at 是到达时间，
+// seq 是这条消息在历史里的流水号，沿途的节点都记下它，界面据此显示“主题下的最新消息”。
+func (t *Tree) Add(addr string, retain bool, size int, preview string, at time.Time, seq uint64) *Node {
 	// 根节点不代表任何一级，但它的总数记整棵树收到的消息数。
 	// 修订号也要加一：界面盯着根节点，靠它的子节点数变化来发现新冒出来的顶层主题。
 	t.root.Total++
@@ -188,7 +196,89 @@ func (t *Tree) Add(addr string, retain bool, size int, preview string, at time.T
 	n.LastAt = at
 	n.LastSize = size
 	n.Retain = retain
+	// 消息是按到达的先后处理的，这一条就是它沿途每个节点名下最新的一条。
+	// 父节点也跟着记，这样主题树里没有自己消息的父节点下面同样能显示最新一条消息。
+	for p := n; p != nil; p = p.Parent {
+		p.last, p.lastSeq = n, seq
+	}
 	return n
+}
+
+// Touch 让一个地址出现在树上，但不记任何消息：它的计数是 0，也没有最新消息。
+// 用在结构和消息分开来的协议上，例如 Kafka 的主题和分区在建连时就都知道了，不用等到第一条消息才冒出来。
+// 返回末级的节点，地址为空时返回 nil。调用方要已经持有写锁。
+func (t *Tree) Touch(addr string) *Node {
+	if addr == "" {
+		return nil
+	}
+	// 根节点的修订号加一，界面盯着它来发现新冒出来的顶层主题
+	t.root.Mod++
+	n := t.root
+	a := 0
+	for {
+		b := strings.IndexByte(addr[a:], '/')
+		if b < 0 {
+			b = len(addr)
+		} else {
+			b += a
+		}
+		c := n.children.find(addr, a, b)
+		if c == nil {
+			c = t.newNode(addr[a:b], addr[:b], n)
+			n.children.add(c)
+			t.touch(c)
+		}
+		n = c
+		if b == len(addr) {
+			break
+		}
+		a = b + 1
+	}
+	return n
+}
+
+// ClearBranch 清掉一个节点及其所有下级的消息数据：各级的计数归零、最新消息清空，上级的总数相应减去。
+// 节点的编号和位置都不变。id 是节点编号。
+func (t *Tree) ClearBranch(id uint64) {
+	start := t.byID[id]
+	if start == nil {
+		return
+	}
+	branchTotal, branchLeaves := start.Total, start.Leaves
+	var nodes []*Node
+	var walk func(n *Node)
+	walk = func(n *Node) {
+		nodes = append(nodes, n)
+		n.children.each(walk)
+	}
+	walk(start)
+	inBranch := make(map[*Node]bool, len(nodes))
+	for _, n := range nodes {
+		inBranch[n] = true
+		n.Total, n.Own, n.Leaves = 0, 0, 0
+		n.Preview, n.LastAt, n.LastSize, n.Retain = "", time.Time{}, 0, false
+		n.last, n.lastSeq = nil, 0
+		n.rate, n.rateBase = 0, 0
+		n.Mod++
+	}
+	// 这些节点本统计周期内变化过，还留在活跃列表里；去掉它们，免得下个周期按清零后的数算出负的速率
+	keep := t.active[:0]
+	for _, n := range t.active {
+		if !inBranch[n] {
+			keep = append(keep, n)
+		}
+	}
+	clear(t.active[len(keep):])
+	t.active = keep
+	t.leaves -= branchLeaves
+	for p := start.Parent; p != nil; p = p.Parent {
+		p.Total -= branchTotal
+		p.Leaves -= branchLeaves
+		if p.last != nil && inBranch[p.last] {
+			p.last, p.lastSeq = nil, 0
+		}
+		p.Mod++
+	}
 }
 
 // touch 记录节点在本统计周期内变化过。
@@ -286,17 +376,23 @@ func (t *Tree) LeafIDs(id uint64) []uint64 {
 	return out
 }
 
-// Info 把节点整理成发给界面的摘要。
+// Info 把节点整理成发给界面的摘要。最新一条消息指的是它名下（含所有下级）最新的那条：
+// 父节点自己没有消息时，显示的是它下级里最新的那条。
 func (t *Tree) Info(n *Node) NodeInfo {
-	var last int64
-	if !n.LastAt.IsZero() {
-		last = n.LastAt.UnixMilli()
-	}
-	return NodeInfo{
+	out := NodeInfo{
 		ID: n.ID, Name: n.Name, Full: n.Full, Own: n.Own, Total: n.Total, Leaves: n.Leaves,
-		Rate: n.rate, Preview: n.Preview, LastAt: last, LastSize: n.LastSize, Retain: n.Retain,
-		Children: n.children.count(), Mod: n.Mod,
+		Rate: n.rate, Children: n.children.count(), Mod: n.Mod,
 	}
+	if m := n.last; m != nil {
+		if !m.LastAt.IsZero() {
+			out.LastAt = m.LastAt.UnixMilli()
+		}
+		out.Preview, out.LastSize, out.Retain, out.LastSeq = m.Preview, m.LastSize, m.Retain, m.lastSeq
+		if m != n {
+			out.LastFull = m.Full
+		}
+	}
+	return out
 }
 
 // Children 返回某个节点的直接子节点，按名称排序。根节点的编号是 0。

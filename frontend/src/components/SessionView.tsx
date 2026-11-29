@@ -1,68 +1,136 @@
-// 会话页面：一个打开的连接对应一页。上面一行工具栏，下面从左到右是主题树、消息列表、详情或统计加发布表单。
-// 各块的宽度、高度都记在上次的布局里，拖中间的分隔条可以调。
-import { useCallback, useEffect, useRef, useState, type CSSProperties } from 'react'
-import { errMsg, svc } from '../api'
+// 会话页面：一个打开的连接对应一页。内容从左到右按“连接 → 主题 → 消息 → 详情（统计）”的顺序排开，而且可以同时开着：
+// 最左边一条竖向的图标栏管着它们的开和关。连接、主题、消息是从左边抽出来的三个抽屉；最右边一列放详情、统计、客户端和录制，
+// 发布在它下面；这一列关着的时候，那里显示这条连接的概览。
+// 哪一列开着、多宽都记着。抽屉是推开内容的，互相不遮挡。窗口不够宽、四列放不下时让位的是连接抽屉：它先收起来，
+// 需要时从图标栏叫出来，浮在主题抽屉上面，选完连接自己收回；窗口拉宽、放得下了，它自动回到并排的位置。
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { clamp, errMsg, svc } from '../api'
 import { fmtBytes, fmtNum, fmtRate } from '../format'
-import { useStore } from '../store'
+import { defaultUi, useStore, type MainPane } from '../store'
 import { useTree } from '../tree'
-import { LAYOUT_DEFAULTS, panelSize, type MessageInfo, type NodeInfo, type SessionStats } from '../types'
+import { LAYOUT_DEFAULTS, LAYOUT_LIMITS, panelSize, type MessageDetail, type NodeInfo, type SessionStats } from '../types'
+import { ClientsPanel } from './ClientsPanel'
+import { ConnectionList } from './ConnectionList'
 import { ExportDialog } from './ExportDialog'
 import { FilterDialog } from './FilterDialog'
 import { Icon } from './Icon'
-import { MessageDetail } from './MessageDetail'
+import { MessageDetail as DetailPanel } from './MessageDetail'
 import { MessageList } from './MessageList'
+import { Overview } from './Overview'
 import { PublishPanel } from './PublishPanel'
+import { RecordPanel } from './RecordPanel'
 import { StatsPanel } from './StatsPanel'
 import { TopicTree } from './TopicTree'
-import { Button, IconButton, Menu, SegTabs, StateBadge } from './ui'
+import { Drawer, IconButton, Menu, SegTabs, StateBadge } from './ui'
 
-/** 右栏上半部分显示的内容。 */
-type Pane = 'detail' | 'stats'
+/** 抽屉和旁边的内容之间留的间隙，单位像素。 */
+const GAP = 8
+/** 右边一列最窄留多宽。再窄下去详情和发布就排不开了，所以四列放不下时先让连接抽屉浮起来。 */
+const MAIN_MIN = 400
+/** 窗口不够宽时，三个抽屉各自最多占整个宽度的多少。 */
+const SHARE = { conn: 0.2, tree: 0.3, messages: 0.4 }
 
-/** SessionView 显示一个连接的主题树、消息和发布表单。 */
+/** SessionView 显示一个打开的连接：左边的几个抽屉和右边的详情。 */
 export function SessionView({ connId }: { connId: string }) {
   const conn = useStore((s) => s.connections.find((c) => c.id === connId))
   const pushedInfo = useStore((s) => s.sessionStates[connId])
   const refresh = useStore((s) => s.refreshConnections)
   const toast = useStore((s) => s.toast)
   const saveLayout = useStore((s) => s.saveLayout)
+  const setUi = useStore((s) => s.setUi)
   const layout = useStore((s) => s.settings?.layout)
-  const defaultStats = useStore((s) => s.settings?.treeStats ?? false)
+  const refreshMs = useStore((s) => s.settings?.uiRefreshMs ?? 250)
+  const defaultRates = useStore((s) => s.settings?.treeRates ?? false)
   const model = useTree(connId)
+  const ui = useStore((s) => s.sessionUi[connId] ?? defaultUi(s.settings?.layout))
   const [stats, setStats] = useState<SessionStats | null>(null)
-  const [selectedSeq, setSelectedSeq] = useState(0)
-  const [listItems, setListItems] = useState<MessageInfo[]>([])
+  // 详情跟着的那条最新消息，概览和详情共用
+  const [latest, setLatest] = useState<MessageDetail | null>(null)
+  // 用户在消息列表里点了一条消息时，详情停在它上面
+  const [pinnedSeq, setPinnedSeq] = useState(0)
   const [filterOpen, setFilterOpen] = useState(false)
   const [quickSub, setQuickSub] = useState('')
-  // 订阅列表、延迟设置的弹出层是否打开
+  // 订阅列表的弹出层是否打开
   const [subsOpen, setSubsOpen] = useState(false)
-  const [latencyOpen, setLatencyOpen] = useState(false)
-  const [latencyDraft, setLatencyDraft] = useState('')
   const barRef = useRef<HTMLDivElement>(null)
-  const lowerRef = useRef<HTMLDivElement>(null)
-  const [pane, setPane] = useState<Pane>('detail')
-  // 发布表单是否展开。切到统计时先收起它，把高度让给统计；需要发消息时再展开
-  const [publishOpen, setPublishOpen] = useState(true)
+  const bodyRef = useRef<HTMLDivElement>(null)
+  const [bodyW, setBodyW] = useState(0)
+  // 窗口不够宽、连接抽屉并排放不下时，用户是不是把它叫出来了（浮在主题抽屉上面）
+  const [connOverlay, setConnOverlay] = useState(false)
   // 要导出的范围；node 是主题树里选中的节点，决定“当前主题”导出哪一段
   const [exporting, setExporting] = useState<{ scope: 'topic' | 'recent'; node: NodeInfo | null } | null>(null)
   // 发给发布面板的指令：填主题，必要时连内容一起填。text 为空串表示只填主题、不动内容。
   const [reuse, setReuse] = useState<{ seq: number; topic: string; text?: string; format?: string } | null>(null)
   const reuseSeq = useRef(0)
+  // 带着范围打开录制、带着字段打开统计时用的两个“指令”
+  const [recordPreset, setRecordPreset] = useState<{ filter: string; nonce: number } | null>(null)
+  const [statWant, setStatWant] = useState<{ path: string; nonce: number } | null>(null)
+  const presetSeq = useRef(0)
+  const lastSeq = useRef(0)
 
-  const treeW = panelSize(layout?.tree, LAYOUT_DEFAULTS.tree, 220, 640)
-  const msgW = panelSize(layout?.messages, LAYOUT_DEFAULTS.messages, 280, 720)
-  const publishH = panelSize(layout?.publish, LAYOUT_DEFAULTS.publish, 140, 1200)
+  const publishH = panelSize(layout?.publish, LAYOUT_DEFAULTS.publish, LAYOUT_LIMITS.publish[0], LAYOUT_LIMITS.publish[1])
+  const savedConn = panelSize(layout?.sidebar, LAYOUT_DEFAULTS.sidebar, LAYOUT_LIMITS.sidebar[0], LAYOUT_LIMITS.sidebar[1])
+  const savedTree = panelSize(layout?.tree, LAYOUT_DEFAULTS.tree, LAYOUT_LIMITS.tree[0], LAYOUT_LIMITS.tree[1])
+  const savedMsg = panelSize(layout?.messages, LAYOUT_DEFAULTS.messages, LAYOUT_LIMITS.messages[0], LAYOUT_LIMITS.messages[1])
+
+  // 四列并排。窗口不够宽时各个抽屉按比例收窄，右边一列至少留下 MAIN_MIN
+  let connW = savedConn
+  let treeW = savedTree
+  let msgW = savedMsg
+  // 连接抽屉能不能和别的三列并排放下。放不下时它不占宽度，需要时从图标栏叫出来
+  let connFits = true
+  if (bodyW > 0) {
+    connW = Math.max(LAYOUT_LIMITS.sidebar[0], Math.min(savedConn, Math.round(bodyW * SHARE.conn)))
+    treeW = Math.max(LAYOUT_LIMITS.tree[0], Math.min(savedTree, Math.round(bodyW * SHARE.tree)))
+    msgW = Math.max(LAYOUT_LIMITS.messages[0], Math.min(savedMsg, Math.round(bodyW * SHARE.messages)))
+    const width = (open: boolean, size: number) => (open ? size + GAP : 0)
+    connFits = bodyW - width(true, connW) - width(ui.tree, treeW) - width(ui.messages, msgW) >= MAIN_MIN
+    const lack = width(ui.tree, treeW) + width(ui.messages, msgW) + MAIN_MIN - bodyW
+    if (!connFits && lack > 0) {
+      // 主题和消息抽屉按同样的比例收窄，各自不低于最小宽度
+      const k = Math.max(0, 1 - lack / (width(ui.tree, treeW) + width(ui.messages, msgW)))
+      if (ui.tree) treeW = Math.max(LAYOUT_LIMITS.tree[0], Math.round(treeW * k))
+      if (ui.messages) msgW = Math.max(LAYOUT_LIMITS.messages[0], Math.round(msgW * k))
+    }
+  }
+  const connFloats = !connFits
+  const connOpen = connFits ? ui.conn : connOverlay
+
+  // 浮着的连接抽屉等到窗口变宽、放得下了，就回到并排的位置上
+  useEffect(() => {
+    if (bodyW > 0 && connFits && connOverlay) {
+      setConnOverlay(false)
+      setUi(connId, { conn: true })
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [connFits])
 
   // 连接成功的事件和连接请求的返回值几乎同时到达，后到的返回值里可能还是“连接中”。
   // 每秒轮询到的状态总是最新的，所以有轮询结果时以它为准。
   const info = stats?.info ?? pushedInfo ?? { connId, state: 'connecting', error: '' }
   const state = info.state
   const live = state === 'connected' || state === 'reconnecting'
-  // 各主题的频率统计是否开着。以桌面端报回来的为准，还没报回来时用设置里的默认值
-  const statsOn = stats?.treeStats ?? defaultStats
+  // 各主题的消息数是不是显示，是个纯界面上的开关；频率是不是显示以桌面端报回来的为准，还没报回来时用设置里的默认值
+  const counts = useStore((s) => s.settings?.treeCounts ?? true)
+  const rates = stats?.treeRates ?? defaultRates
+
+  /** 量一下会话区域有多宽，抽屉的宽度上限跟着变。 */
+  useEffect(() => {
+    const el = bodyRef.current
+    if (!el) return
+    const ro = new ResizeObserver((entries) => setBodyW(Math.floor(entries[0].contentRect.width)))
+    ro.observe(el)
+    return () => ro.disconnect()
+  }, [])
+
+  // 第一次打开时给这个会话建一条界面状态
+  useEffect(() => {
+    setUi(connId, {})
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [connId])
 
   // 每秒取一次运行数据，显示速率和存储占用。
-  // 断开、切换统计这类动作做完时会自己取一份最新的（见 refreshStats）；在那之前发出去的轮询结果已经过时，不能盖回去
+  // 断开、切换频率统计这类动作做完时会自己取一份最新的（见 refreshStats）；在那之前发出去的轮询结果已经过时，不能盖回去
   const epoch = useRef(0)
   useEffect(() => {
     let stopped = false
@@ -93,20 +161,85 @@ export function SessionView({ connId }: { connId: string }) {
     }
   }
 
-  // 点到弹出层外面就收起它。触发弹出层的按钮自己不算，否则点一下按钮会先关再开
+  // 是不是在录制：图标栏上“录制”的图标有个红点。录制页开始或停止时会马上更新它；录制页没开着的时候靠这里每两秒问一次兜底
+  // （录制器自己停下来，例如文件到了上限，只有桌面端知道）
+  const recording = useStore((s) => s.recording[connId] ?? false)
   useEffect(() => {
-    if (!subsOpen && !latencyOpen) return
+    let stopped = false
+    const tick = async () => {
+      try {
+        const st = await svc.RecordState(connId)
+        if (!stopped) useStore.getState().markRecording(connId, !!st?.on)
+      } catch {
+        // 连接关闭了
+      }
+    }
+    void tick()
+    const timer = window.setInterval(() => void tick(), 2000)
+    return () => {
+      stopped = true
+      window.clearInterval(timer)
+    }
+  }, [connId])
+
+  // 点到订阅弹出层外面就收起它。触发弹出层的按钮自己不算，否则点一下按钮会先关再开
+  useEffect(() => {
+    if (!subsOpen) return
     const close = (e: MouseEvent) => {
       const t = e.target as HTMLElement
       if (t.closest('[data-pop-toggle]')) return
-      if (barRef.current && !barRef.current.querySelector('.popover')?.contains(t)) {
-        setSubsOpen(false)
-        setLatencyOpen(false)
-      }
+      if (barRef.current && !barRef.current.querySelector('.popover')?.contains(t)) setSubsOpen(false)
     }
     document.addEventListener('mousedown', close)
     return () => document.removeEventListener('mousedown', close)
-  }, [subsOpen, latencyOpen])
+  }, [subsOpen])
+
+  // Ctrl+F 把焦点送到主题抽屉的过滤框上，抽屉没开就先打开
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => {
+      if (!(e.ctrlKey || e.metaKey) || e.key.toLowerCase() !== 'f') return
+      const tag = ((e.target as HTMLElement).tagName ?? '').toLowerCase()
+      // 已经在输入框里的时候，留给浏览器自己处理
+      if (tag === 'input' || tag === 'textarea') return
+      e.preventDefault()
+      useStore.getState().setUi(connId, { tree: true })
+      window.setTimeout(() => document.getElementById('tree-filter')?.focus(), 80)
+    }
+    document.addEventListener('keydown', key)
+    return () => document.removeEventListener('keydown', key)
+  }, [connId])
+
+  const selected = model.selected ? (model.nodes.get(model.selected) ?? null) : null
+  const nodeId = selected?.id ?? 0
+
+  // 详情和概览跟着选中主题名下最新的一条消息走，定时去取。手上那条还是最新的时桌面端只回一个很小的应答
+  useEffect(() => {
+    let stopped = false
+    let running = false
+    lastSeq.current = 0
+    setLatest(null)
+    const tick = async () => {
+      if (running || stopped) return
+      running = true
+      try {
+        const d = await svc.LatestMessage(connId, nodeId, lastSeq.current)
+        if (!stopped && d && d.info && d.info.seq > 0) {
+          lastSeq.current = d.info.seq
+          setLatest(d)
+        }
+      } catch {
+        // 连接关闭了
+      } finally {
+        running = false
+      }
+    }
+    void tick()
+    const timer = window.setInterval(() => void tick(), Math.max(refreshMs, 250))
+    return () => {
+      stopped = true
+      window.clearInterval(timer)
+    }
+  }, [connId, nodeId, refreshMs])
 
   const subscribe = async (filter: string) => {
     const f = filter.trim()
@@ -134,7 +267,31 @@ export function SessionView({ connId }: { connId: string }) {
     try {
       await svc.ClearMessages(connId)
       model.reset()
-      setSelectedSeq(0)
+      setPinnedSeq(0)
+    } catch (e) {
+      toast(errMsg(e), 'error')
+    }
+  }
+
+  const clearBranch = async (node: NodeInfo) => {
+    const what = node.children > 0 ? `“${node.full || '(根)'}”这个分支` : `主题“${node.full}”`
+    if (!window.confirm(`清空${what}的消息？计数归零，历史消息丢掉，主题本身还留着。`)) return
+    try {
+      await svc.ClearBranch(connId, node.id)
+      setPinnedSeq(0)
+      toast(`已经清空${what}的消息`)
+    } catch (e) {
+      toast(errMsg(e), 'error')
+    }
+  }
+
+  /** 清除一个主题上的保留消息：往它发一条内容为空的保留消息。这是协议规定的做法，发之前一定让用户确认。 */
+  const clearRetain = async (topic: string) => {
+    if (!window.confirm(`往主题\n${topic}\n发一条内容为空的保留消息？发出去之后，Broker 就不再把这个主题的保留消息发给新连上来的客户端了。`)) return
+    try {
+      const rec = await svc.Publish(connId, { topic, payload: '', encoding: 'utf8', format: 'text', qos: 0, retain: true, binary: false })
+      if (rec.error) toast(`清除失败：${rec.error}`, 'error')
+      else toast('已经发出清除保留消息的请求')
     } catch (e) {
       toast(errMsg(e), 'error')
     }
@@ -150,50 +307,83 @@ export function SessionView({ connId }: { connId: string }) {
     }
   }
 
-  /** 打开或关闭各主题的频率和数量统计。关着的时候桌面端不为它们花力气。 */
-  const toggleStats = async () => {
-    const next = !statsOn
-    try {
-      await svc.SetTreeStats(connId, next)
-      // 桌面端把它记成了以后新打开的连接的默认值，界面上的设置跟着改
-      useStore.setState((s) => (s.settings ? { settings: { ...s.settings, treeStats: next } } : {}))
-      await refreshStats()
-    } catch (e) {
-      toast(errMsg(e), 'error')
-    }
-  }
-
-  const saveLatency = async () => {
-    const field = latencyDraft.trim()
-    try {
-      await svc.SetLatencyField(connId, field)
-      await refresh()
-      setLatencyOpen(false)
-      toast(field ? `按载荷里的 ${field} 计算延迟` : '已停止计算延迟')
-    } catch (e) {
-      toast(errMsg(e), 'error')
-    }
-  }
-
   // 主题树和消息列表只在各自的参数变了的时候才重画，工具栏上每秒刷新的数字不影响它们
-  const onTreeSelect = useCallback(() => setSelectedSeq(0), [])
+  /** 在主题树里选了一个主题：详情换成跟着它名下最新的消息。 */
+  const onTreeSelect = useCallback((node: NodeInfo) => {
+    setPinnedSeq(0)
+    // 让详情立刻换成新主题：等下一次轮询取到消息之前先不显示上一个主题的
+    lastSeq.current = 0
+    setLatest((old) => (old && old.info.topic.startsWith(node.full) ? old : null))
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+  const onTreeDeselect = useCallback(() => {
+    model.select(0)
+    setPinnedSeq(0)
+    lastSeq.current = 0
+    setLatest(null)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [connId])
   const onPublishTopic = useCallback((topic: string) => {
-    // 和“用作发送内容”走同一条通道，让发布面板把主题填上；不带内容，所以不会动已填好的发送内容
+    // 和“用作发送内容”走同一条通道，让发布抽屉把主题填上；不带内容，所以不会动已填好的发送内容
     reuseSeq.current += 1
     setReuse({ seq: reuseSeq.current, topic })
-  }, [])
+    setUi(connId, { publish: true })
+  }, [connId, setUi])
   const onExportNode = useCallback((node: NodeInfo) => setExporting({ scope: 'topic', node }), [])
-  // eslint-disable-next-line react-hooks/exhaustive-deps
   const onSubscribe = useCallback((filter: string) => void subscribe(filter), [connId])
-  const onReuse = useCallback((topic: string, text: string, format: string) => {
-    reuseSeq.current += 1
-    setReuse({ seq: reuseSeq.current, topic, text, format })
-  }, [])
-
-  const selected = model.selected ? (model.nodes.get(model.selected) ?? null) : null
-  // 详情面板对比时要找列表里排在前面的那条
-  const idx = listItems.findIndex((m) => m.seq === selectedSeq)
-  const prevSeq = idx > 0 ? listItems[idx - 1].seq : 0
+  const onReuse = useCallback(
+    (topic: string, text: string, format: string) => {
+      reuseSeq.current += 1
+      setReuse({ seq: reuseSeq.current, topic, text, format })
+      setUi(connId, { publish: true })
+    },
+    [connId, setUi],
+  )
+  /** 在消息列表里点了一条消息：详情停在它上面。 */
+  const onPickMessage = useCallback(
+    (seq: number) => {
+      setPinnedSeq(seq)
+      setUi(connId, { main: true, pane: 'detail' })
+    },
+    [connId, setUi],
+  )
+  /** 在详情里自己选了要显示哪个主题：主题树里也跟着选中它。 */
+  const onPickTopic = useCallback(
+    async (full: string) => {
+      try {
+        const found = await svc.TreeByTopics(connId, [full])
+        const node = found?.[0]
+        if (!node) {
+          toast('这个主题在树上还没有出现过')
+          return
+        }
+        model.reveal(node.id)
+        model.select(node.id)
+        onTreeSelect(node)
+      } catch (e) {
+        toast(errMsg(e), 'error')
+      }
+    },
+    [connId, model, onTreeSelect, toast],
+  )
+  /** 在详情里右键一个字段点了“统计这个字段”。 */
+  const onStatField = useCallback(
+    (path: string) => {
+      presetSeq.current += 1
+      setStatWant({ path, nonce: presetSeq.current })
+      setUi(connId, { main: true, pane: 'stats' })
+    },
+    [connId, setUi],
+  )
+  /** 要录制某个范围的消息：打开右边一列的录制页，范围预先填好。 */
+  const onRecord = useCallback(
+    (filter: string) => {
+      presetSeq.current += 1
+      setRecordPreset({ filter, nonce: presetSeq.current })
+      setUi(connId, { main: true, pane: 'record' })
+    },
+    [connId, setUi],
+  )
 
   const filterActive =
     !!conn &&
@@ -204,270 +394,299 @@ export function SessionView({ connId }: { connId: string }) {
       conn.filter.maxSize > 0)
   // 采集过滤里有写错的项，或者条件表达式在一些消息上算不出来时，桌面端会给出说明
   const filterProblem = stats?.filterProblem ?? ''
-
-  const st = stats?.store
-  const msgPct = st && st.budgetMsgs > 0 ? Math.min(100, (st.usedMsgs / st.budgetMsgs) * 100) : 0
-  const bytePct = st && st.maxBytes > 0 ? Math.min(100, (st.usedBytes / st.maxBytes) * 100) : 0
-  const pipe = stats?.pipe
   const subs = conn?.subscriptions ?? []
-  const latencyField = conn?.latencyField ?? ''
+
+  /** 点图标栏上管右边一列的按钮：这一列开着、显示的正是这一页时就收起来，否则打开并切到这一页。 */
+  const toggleMain = (pane: MainPane, ...alike: MainPane[]) => {
+    const showing = ui.main && (ui.pane === pane || alike.includes(ui.pane))
+    setUi(connId, showing ? { main: false } : { main: true, pane })
+  }
+
+  // 右边一列开着时概览看不见了，运行数据挪到工具栏上
+  const pipe = stats?.pipe
+  const st = stats?.store
+  const historyPct = st ? Math.max(st.budgetMsgs > 0 ? (st.usedMsgs / st.budgetMsgs) * 100 : 0, st.maxBytes > 0 ? (st.usedBytes / st.maxBytes) * 100 : 0) : 0
 
   return (
     <div className="session">
-      {/* 一行放下连接状态、订阅和常用操作。连接的名称和图标已经在页签上，这里不再重复 */}
-      <div className="session-bar" ref={barRef}>
-        <button
-          type="button"
-          className={'power-btn' + (live ? ' is-on' : '')}
-          title={live ? '断开连接。收到的主题和历史消息会留着，再点一下可以在原页面接着连' : state === 'connecting' ? '正在连接…' : '连接'}
-          disabled={state === 'connecting'}
-          onClick={() => void toggleConnect()}
-        >
-          <Icon name="power" size={15} />
-          <span>{live ? '断开' : '连接'}</span>
-        </button>
-        <StateBadge state={state} error={info?.error} />
-        {info?.error && (
-          <span className="session-error ellipsis" title={info.error}>
-            {info.error}
-          </span>
-        )}
-        <input
-          className="input mono sub-input"
-          placeholder="订阅主题过滤器，例如 thing/#"
-          value={quickSub}
-          disabled={!live}
-          onChange={(e) => setQuickSub(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter') void subscribe(quickSub)
-          }}
+      {/* 竖向的图标栏，从上到下就是界面从左到右的顺序：连接、主题、消息，然后是右边的详情、客户端、录制，最下面是发布 */}
+      <nav className="rail">
+        <RailButton
+          icon="link"
+          label="连接"
+          active={connOpen}
+          title={connFloats ? (connOpen ? '连接（点一下收起）' : '连接（窗口不够宽，列表浮在主题上面；换一条连接打开）') : undefined}
+          onClick={() => (connFloats ? setConnOverlay((o) => !o) : setUi(connId, { conn: !ui.conn }))}
         />
-        <IconButton icon="plus" title="订阅上面填的主题过滤器" disabled={!live || quickSub.trim() === ''} onClick={() => void subscribe(quickSub)} />
-        {/* 订阅列表平时收着，点开才显示，不占一行 */}
-        <div className="anchor">
+        <RailButton icon="tree" label="主题" active={ui.tree} onClick={() => setUi(connId, { tree: !ui.tree })} />
+        <RailButton icon="messages" label="消息" active={ui.messages} disabled={!selected} onClick={() => setUi(connId, { messages: !ui.messages })} />
+        <i className="rail-sep" />
+        <RailButton icon="panelRight" label="详情" active={ui.main && (ui.pane === 'detail' || ui.pane === 'stats')} onClick={() => toggleMain('detail', 'stats')} />
+        <i className="rail-sep" />
+        <RailButton icon="users" label="客户端" active={ui.main && ui.pane === 'clients'} onClick={() => toggleMain('clients')} />
+        <RailButton icon="record" label="录制" active={ui.main && ui.pane === 'record'} live={recording} onClick={() => toggleMain('record')} />
+        <i className="rail-sep" />
+        <RailButton icon="panelBottom" label="发布" active={ui.publish} onClick={() => setUi(connId, { publish: !ui.publish })} />
+      </nav>
+
+      <div className="workspace">
+        {/* 一行放下连接状态、订阅和常用操作。连接的名称和图标已经在页签上，这里不再重复 */}
+        <div className="session-bar" ref={barRef}>
           <button
             type="button"
-            data-pop-toggle
-            className={'btn btn-normal' + (subsOpen ? ' is-active' : '') + (subs.length === 0 ? ' is-empty' : '')}
-            title="查看和管理这个连接的订阅"
-            onClick={() => {
-              setLatencyOpen(false)
-              setSubsOpen((o) => !o)
-            }}
+            className={'power-btn' + (live ? ' is-on' : '')}
+            title={live ? '断开连接。收到的主题和历史消息会留着，再点一下可以在原页面接着连' : state === 'connecting' ? '正在连接…' : '连接'}
+            disabled={state === 'connecting'}
+            onClick={() => void toggleConnect()}
           >
-            <Icon name="link" size={14} />
-            <span className="btn-label">已订阅 {subs.length}</span>
-            <Icon name={subsOpen ? 'chevronUp' : 'chevronDown'} size={12} />
+            <Icon name="power" size={15} />
+            <span>{live ? '断开' : '连接'}</span>
           </button>
-          {subsOpen && (
-            <div className="popover">
-              <div className="popover-head">
-                已订阅的主题过滤器<span className="muted small">连接后自动恢复</span>
-              </div>
-              {subs.length === 0 && <div className="muted small sub-empty">还没有订阅，填上面的框回车，或者点下面的按钮。</div>}
-              {subs.map((s) => (
-                <div key={s.filter} className="sub-row">
-                  <span
-                    className="mono ellipsis"
-                    title={s.qos > 0 ? `${s.filter}\n服务质量 ${s.qos}\n点击复制` : `${s.filter}\n点击复制`}
-                    onClick={() => {
-                      void svc.ClipboardSetText(s.filter)
-                      toast('已复制')
-                    }}
-                  >
-                    {s.filter}
-                  </span>
-                  {s.qos > 0 && <span className="tag">q{s.qos}</span>}
-                  <IconButton icon="close" title={`取消订阅 ${s.filter}`} onClick={() => void unsubscribe(s.filter)} />
-                </div>
-              ))}
-              <div className="sub-foot">
-                <button type="button" className="btn btn-normal" disabled={!live} title="订阅所有主题。生产环境的 Broker 上不建议这样做。" onClick={() => void subscribe('#')}>
-                  订阅全部主题 #
-                </button>
-              </div>
-            </div>
+          <StateBadge state={state} error={info?.error} />
+          {info?.error && (
+            <span className="session-error ellipsis" title={info.error}>
+              {info.error}
+            </span>
           )}
-        </div>
-        <span className="spacer" />
-        {pipe && (
-          <span className="session-stats" title="最近一秒的接收速率 / 累计收到的消息">
-            <span className="rate">{fmtRate(pipe.rate)}</span>
-            <span className="muted">{fmtNum(stats?.total ?? 0)} 条</span>
-          </span>
-        )}
-        {pipe && pipe.filtered > 0 && (
-          <span className="muted session-indicator" title="被采集过滤丢掉的消息数，它们不计数、不存储">
-            已过滤 {fmtNum(pipe.filtered)}
-          </span>
-        )}
-        {pipe && pipe.queueDrop > 0 && (
-          <span className="warn-text session-indicator" title="接收速率超过处理能力，队列满了之后丢弃的消息数">
-            丢弃 {fmtNum(pipe.queueDrop)}
-          </span>
-        )}
-        {st && (
-          <span className="storage" title={`历史占用 ${fmtNum(st.usedMsgs)} / ${fmtNum(st.budgetMsgs)} 条，${fmtBytes(st.usedBytes)} / ${fmtBytes(st.maxBytes)}`}>
-            <i className="storage-bar">
-              <i style={{ width: `${msgPct}%` }} />
-            </i>
-            <i className="storage-bar">
-              <i style={{ width: `${bytePct}%` }} />
-            </i>
-          </span>
-        )}
-        {/* 统计各主题的频率和数量很花力气，默认关着，要看的时候再打开 */}
-        <IconButton
-          icon="chart"
-          active={statsOn}
-          title={statsOn ? '关闭各主题的频率和数量统计' : '统计各主题的频率和数量。主题多、消息密的时候很占处理器，看完记得关'}
-          onClick={() => void toggleStats()}
-        />
-        <div className="anchor">
-          <IconButton
-            icon="timer"
-            active={latencyField !== ''}
-            data-pop-toggle
-            title={latencyField ? `按载荷里的 ${latencyField} 计算消息延迟，点击修改` : '设置按载荷里的哪个字段计算消息延迟'}
-            onClick={() => {
-              setSubsOpen(false)
-              setLatencyDraft(latencyField)
-              setLatencyOpen((o) => !o)
-            }}
-          />
-          {latencyOpen && (
-            <div className="popover align-right latency-pop">
-              <div className="popover-head">
-                消息延迟<span className="muted small">收到的时间减去载荷里的发送时间</span>
-              </div>
-              <div className="row">
-                <input
-                  className="input mono grow"
-                  autoFocus
-                  placeholder="时间字段，例如 timestamp 或 data.ts"
-                  value={latencyDraft}
-                  onChange={(e) => setLatencyDraft(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter') void saveLatency()
-                  }}
-                />
-                <Button kind="primary" disabled={latencyDraft.trim() === latencyField} onClick={() => void saveLatency()}>
-                  保存
-                </Button>
-              </div>
-              <div className="muted small">
-                填消息内容（JSON）里放发送时间的字段，用点号表示层级。数字按时间戳算，秒和毫秒都认；也可以是日期文字。算出来的延迟显示在中间的消息列表里。
-              </div>
-            </div>
-          )}
-        </div>
-        <IconButton
-          icon="filter"
-          active={filterActive}
-          className={filterProblem ? 'has-problem' : undefined}
-          title={filterProblem || '采集过滤：匹配的消息在计数和存储之前就被丢弃'}
-          onClick={() => setFilterOpen(true)}
-        />
-        <IconButton icon="broom" title="清空这个连接的主题树和收到的历史消息" onClick={() => void clearMessages()} />
-      </div>
-
-      <div className="session-body">
-        <TopicTree
-          connId={connId}
-          width={treeW}
-          statsOn={statsOn}
-          onSelect={onTreeSelect}
-          onPublishTopic={onPublishTopic}
-          onSubscribe={onSubscribe}
-          onExport={onExportNode}
-        />
-        <Splitter
-          onDrag={(dx) => saveLayout({ tree: Math.min(640, Math.max(220, treeW + dx)) })}
-        />
-        <MessageList
-          connId={connId}
-          width={msgW}
-          node={selected}
-          selectedSeq={selectedSeq}
-          statsOn={statsOn}
-          latency={latencyField !== ''}
-          onSelect={setSelectedSeq}
-          onItemsChange={setListItems}
-          onReuse={onReuse}
-        />
-        <Splitter
-          onDrag={(dx) => saveLayout({ messages: Math.min(720, Math.max(280, msgW - dx)) })}
-        />
-        <div className="session-lower" ref={lowerRef} style={{ '--publish-h': `${publishH}px` } as CSSProperties}>
-          <div className="side-tabs">
-            <SegTabs<Pane>
-              value={pane}
-              onChange={(next) => {
-                setPane(next)
-                if (next === 'stats') setPublishOpen(false)
-              }}
-              items={[
-                { value: 'detail', label: '详情' },
-                { value: 'stats', label: '统计' },
-              ]}
-            />
-            <span className="spacer" />
-            <Menu icon="export" label="导出">
-              {selected && (
-                <button type="button" onClick={() => setExporting({ scope: 'topic', node: selected })}>
-                  {selected.children > 0 ? '导出这个分支的消息…' : '导出这个主题的消息…'}
-                </button>
-              )}
-              <button type="button" onClick={() => setExporting({ scope: 'recent', node: selected })}>
-                导出最近消息…
-              </button>
-            </Menu>
-          </div>
-          <div className="session-upper">
-            {pane === 'stats' ? (
-              <StatsPanel connId={connId} node={selected} />
-            ) : (
-              <MessageDetail
-                connId={connId}
-                info={listItems.find((m) => m.seq === selectedSeq) ?? null}
-                prevSeq={prevSeq}
-                onReuse={onReuse}
+          {/* 只有 MQTT 能订阅：WebSocket 收什么由服务器决定，Kafka 要消费的主题在连接的设置里选 */}
+          {conn?.protocol === 'mqtt' && (
+            <>
+              <input
+                className="input mono sub-input"
+                placeholder="订阅主题过滤器，例如 thing/#"
+                value={quickSub}
+                disabled={!live}
+                onChange={(e) => setQuickSub(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') void subscribe(quickSub)
+                }}
               />
-            )}
-          </div>
-          {publishOpen && (
-            <div
-              className="hsplitter"
-              onMouseDown={(e) => {
-                e.preventDefault()
-                const startY = e.clientY
-                const startH = publishH
-                // 至少给上面的详情或统计留 150 像素
-                const maxH = Math.max(140, (lowerRef.current?.clientHeight ?? 600) - 150)
-                const move = (ev: MouseEvent) => saveLayout({ publish: Math.min(maxH, Math.max(140, startH + ev.clientY - startY)) })
-                const up = () => {
-                  window.removeEventListener('mousemove', move)
-                  window.removeEventListener('mouseup', up)
-                  document.body.classList.remove('is-resizing', 'is-resizing-y')
-                }
-                window.addEventListener('mousemove', move)
-                window.addEventListener('mouseup', up)
-                document.body.classList.add('is-resizing', 'is-resizing-y')
-              }}
-            />
+              <IconButton icon="plus" title="订阅上面填的主题过滤器" disabled={!live || quickSub.trim() === ''} onClick={() => void subscribe(quickSub)} />
+              {/* 订阅列表平时收着，点“已订阅”按钮才展开 */}
+              <div className="anchor">
+                <button
+                  type="button"
+                  data-pop-toggle
+                  className={'btn btn-normal' + (subsOpen ? ' is-active' : '') + (subs.length === 0 ? ' is-empty' : '')}
+                  title="查看和管理这个连接的订阅"
+                  onClick={() => setSubsOpen((o) => !o)}
+                >
+                  <Icon name="link" size={14} />
+                  <span className="btn-label">已订阅 {subs.length}</span>
+                  <Icon name={subsOpen ? 'chevronUp' : 'chevronDown'} size={12} />
+                </button>
+                {subsOpen && (
+                  <div className="popover">
+                    <div className="popover-head">
+                      已订阅的主题过滤器<span className="muted small">连接后自动恢复</span>
+                    </div>
+                    {subs.length === 0 && <div className="muted small sub-empty">还没有订阅，填上面的框回车，或者点下面的按钮。</div>}
+                    {subs.map((s) => (
+                      <div key={s.filter} className="sub-row">
+                        <span className="mono ellipsis" title={`${s.qos > 0 ? `${s.filter}\n服务质量 ${s.qos}\n` : ''}${s.filter}\n点击复制`} onClick={() => void svc.ClipboardSetText(s.filter).then(() => toast('已复制'))}>
+                          {s.filter}
+                        </span>
+                        {s.qos > 0 && <span className="tag">q{s.qos}</span>}
+                        <IconButton icon="close" title={`取消订阅 ${s.filter}`} onClick={() => void unsubscribe(s.filter)} />
+                      </div>
+                    ))}
+                    <div className="sub-foot">
+                      <button type="button" className="btn btn-normal" disabled={!live} title="订阅所有主题。生产环境的 Broker 上不建议这样做。" onClick={() => void subscribe('#')}>
+                        订阅全部主题 #
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+            </>
           )}
-          <PublishPanel
-            connId={connId}
-            protocol={conn?.protocol ?? 'mqtt'}
-            topicHint={selected?.full ?? null}
-            reuse={reuse}
-            collapsed={!publishOpen}
-            onToggle={() => setPublishOpen((o) => !o)}
-            // 发送历史和表单上下分这块高度，表单太矮时历史只剩一条缝，打开历史时先把表单拉高
-            onHistoryToggle={(open) => {
-              if (open && publishH < 380) saveLayout({ publish: 380 })
-            }}
+          <span className="spacer" />
+          {recording && (
+            <button type="button" className="chip-btn is-live" title="正在录制消息，点击打开录制" onClick={() => setUi(connId, { main: true, pane: 'record' })}>
+              <i className="live-dot" />
+              录制中
+            </button>
+          )}
+          {ui.main && (
+            <div className="bar-stats">
+              <span className="bar-stat" title="最近一秒收到的消息数">
+                <span className="muted">速率</span>
+                <b>{fmtRate(pipe?.rate ?? 0)}</b>
+              </span>
+              <span className="bar-stat" title="这条连接一共收到的消息数">
+                <span className="muted">收到</span>
+                <b>{fmtNum(stats?.total ?? 0)}</b>
+              </span>
+              {st && (
+                <span className="bar-stat" title={`历史里存着 ${fmtNum(st.usedMsgs)} / ${fmtNum(st.budgetMsgs)} 条，${fmtBytes(st.usedBytes)} / ${fmtBytes(st.maxBytes)}`}>
+                  <span className="muted">历史</span>
+                  <i className="storage-bar">
+                    <i style={{ width: `${Math.min(100, historyPct)}%` }} />
+                  </i>
+                  <b>{Math.round(Math.min(100, historyPct))}%</b>
+                </span>
+              )}
+            </div>
+          )}
+          <IconButton
+            icon="filter"
+            active={filterActive}
+            className={filterProblem ? 'has-problem' : undefined}
+            title={filterProblem || '采集过滤：匹配的消息在计数和存储之前就被丢弃'}
+            onClick={() => setFilterOpen(true)}
           />
+          <IconButton icon="broom" title="清空这个连接的主题树和收到的历史消息" onClick={() => void clearMessages()} />
+        </div>
+
+        <div className="session-body" ref={bodyRef}>
+          {/* 连接抽屉浮着的时候，点它外面就收起来 */}
+          {connFloats && connOverlay && <div className="drawer-backdrop" onClick={() => setConnOverlay(false)} />}
+
+          {/* ① 连接 */}
+          <Drawer
+            side="left"
+            floating={connFloats}
+            open={connOpen}
+            size={connW}
+            min={LAYOUT_LIMITS.sidebar[0]}
+            max={LAYOUT_LIMITS.sidebar[1]}
+            onResize={(size) => saveLayout({ sidebar: clamp(size, LAYOUT_LIMITS.sidebar[0], LAYOUT_LIMITS.sidebar[1]) })}
+          >
+            <ConnectionList embedded onOpened={() => connFloats && setConnOverlay(false)} />
+          </Drawer>
+
+          {/* ② 主题 */}
+          <Drawer
+            side="left"
+            open={ui.tree}
+            size={treeW}
+            min={LAYOUT_LIMITS.tree[0]}
+            max={LAYOUT_LIMITS.tree[1]}
+            onResize={(size) => saveLayout({ tree: clamp(size, LAYOUT_LIMITS.tree[0], LAYOUT_LIMITS.tree[1]) })}
+          >
+            <TopicTree
+              connId={connId}
+              counts={counts}
+              rates={rates}
+              selected={selected}
+              onSelect={onTreeSelect}
+              onDeselect={onTreeDeselect}
+              onPublishTopic={onPublishTopic}
+              onSubscribe={onSubscribe}
+              onExport={onExportNode}
+              onClearBranch={(node) => void clearBranch(node)}
+              onShowMessages={(node) => {
+                onTreeSelect(node)
+                setUi(connId, { messages: true })
+              }}
+              onRecord={onRecord}
+              onClearRetain={(topic) => void clearRetain(topic)}
+              onRatesChanged={() => void refreshStats()}
+            />
+          </Drawer>
+
+          {/* ③ 消息：默认收着，耗性能，要看的时候再抽出来 */}
+          <Drawer
+            side="left"
+            open={ui.messages}
+            size={msgW}
+            min={LAYOUT_LIMITS.messages[0]}
+            max={LAYOUT_LIMITS.messages[1]}
+            onResize={(size) => saveLayout({ messages: clamp(size, LAYOUT_LIMITS.messages[0], LAYOUT_LIMITS.messages[1]) })}
+          >
+            <MessageList connId={connId} node={selected} selectedSeq={pinnedSeq} rates={rates} onClose={() => setUi(connId, { messages: false })} onSelect={onPickMessage} onReuse={onReuse} />
+          </Drawer>
+
+          {/* ④ 详情（统计），下面是发布。这一列关着的时候显示概览 */}
+          <div className="main-col">
+            {ui.main ? (
+              <div className="main-card">
+                <div className="drawer-tabs">
+                  <SegTabs<MainPane>
+                    value={ui.pane}
+                    onChange={(pane) => setUi(connId, { pane })}
+                    items={[
+                      { value: 'detail', label: '详情' },
+                      { value: 'stats', label: '统计' },
+                      { value: 'clients', label: '客户端' },
+                      { value: 'record', label: '录制' },
+                    ]}
+                  />
+                  <span className="spacer" />
+                  {(ui.pane === 'detail' || ui.pane === 'stats') && (
+                    <Menu icon="export" title="导出消息">
+                      {selected && (
+                        <button type="button" onClick={() => setExporting({ scope: 'topic', node: selected })}>
+                          {selected.children > 0 ? '导出这个分支的消息…' : '导出这个主题的消息…'}
+                        </button>
+                      )}
+                      <button type="button" onClick={() => setExporting({ scope: 'recent', node: selected })}>
+                        导出最近消息…
+                      </button>
+                    </Menu>
+                  )}
+                  <IconButton icon="close" title="收起这一列，改看概览" onClick={() => setUi(connId, { main: false })} />
+                </div>
+                {ui.pane === 'stats' ? (
+                  <StatsPanel connId={connId} node={selected} want={statWant} />
+                ) : ui.pane === 'clients' ? (
+                  <ClientsPanel connId={connId} />
+                ) : ui.pane === 'record' ? (
+                  <RecordPanel connId={connId} preset={recordPreset} />
+                ) : (
+                  <DetailPanel
+                    connId={connId}
+                    node={selected}
+                    latest={latest}
+                    pinnedSeq={pinnedSeq}
+                    onUnpin={() => setPinnedSeq(0)}
+                    onPickTopic={(full) => void onPickTopic(full)}
+                    onReuse={onReuse}
+                    onStatField={onStatField}
+                  />
+                )}
+              </div>
+            ) : (
+              <div className="canvas-cell">
+                <Overview
+                  connId={connId}
+                  node={selected}
+                  stats={stats}
+                  latest={latest}
+                  onOpenMain={() => setUi(connId, { main: true, pane: 'detail' })}
+                  onOpenMessages={() => setUi(connId, { messages: true })}
+                  onPublishTopic={onPublishTopic}
+                  onSubscribe={onSubscribe}
+                  onRecord={onRecord}
+                  onExport={() => setExporting({ scope: 'topic', node: selected })}
+                  onOpenFilter={() => setFilterOpen(true)}
+                />
+              </div>
+            )}
+
+            <Drawer
+              className="publish-drawer"
+              side="bottom"
+              open={ui.publish}
+              size={publishH}
+              min={LAYOUT_LIMITS.publish[0]}
+              max={LAYOUT_LIMITS.publish[1]}
+              onResize={(size) => saveLayout({ publish: clamp(size, LAYOUT_LIMITS.publish[0], LAYOUT_LIMITS.publish[1]) })}
+            >
+              <PublishPanel
+                connId={connId}
+                protocol={conn?.protocol ?? 'mqtt'}
+                live={live}
+                topicHint={selected?.full ?? null}
+                reuse={reuse}
+                onClose={() => setUi(connId, { publish: false })}
+                // 发送历史和表单上下分这块高度，表单太矮时历史只剩一条缝，打开历史时先把抽屉拉高
+                onHistoryToggle={(open) => {
+                  if (open && publishH < 380) saveLayout({ publish: 380 })
+                }}
+              />
+            </Drawer>
+          </div>
         </div>
       </div>
 
@@ -477,25 +696,30 @@ export function SessionView({ connId }: { connId: string }) {
   )
 }
 
-/** Splitter 是左右两块之间的分隔条。按住左右拖动时，onDrag 收到从按下那一刻算起的水平位移，
- * 调用方用“按下时的宽度 + 位移”算新宽度。不能按每次移动的增量累加：拖动过程中界面还没重画，累加会算错。 */
-function Splitter({ onDrag }: { onDrag: (dx: number) => void }) {
+interface RailProps {
+  icon: string
+  label: string
+  /** 鼠标停上去的提示。不填就只显示名字。 */
+  title?: string
+  active: boolean
+  /** 有正在进行的事情时，在图标上点一个红点，例如正在录制。 */
+  live?: boolean
+  disabled?: boolean
+  onClick: () => void
+}
+
+/** RailButton 是图标栏上的一个按钮：只有图标，名字放在提示里。 */
+function RailButton({ icon, label, title, active, live = false, disabled = false, onClick }: RailProps) {
   return (
-    <div
-      className="splitter"
-      onMouseDown={(e) => {
-        e.preventDefault()
-        const startX = e.clientX
-        const move = (ev: MouseEvent) => onDrag(ev.clientX - startX)
-        const up = () => {
-          window.removeEventListener('mousemove', move)
-          window.removeEventListener('mouseup', up)
-          document.body.classList.remove('is-resizing')
-        }
-        window.addEventListener('mousemove', move)
-        window.addEventListener('mouseup', up)
-        document.body.classList.add('is-resizing')
-      }}
-    />
+    <button
+      type="button"
+      className={'rail-btn' + (active ? ' is-active' : '') + (live ? ' is-live' : '')}
+      title={(title ?? label) + (live ? '（正在进行）' : '')}
+      disabled={disabled}
+      onClick={onClick}
+    >
+      <Icon name={icon} size={20} />
+      {live && <i className="rail-dot" />}
+    </button>
   )
 }

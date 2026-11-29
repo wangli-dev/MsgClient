@@ -63,3 +63,29 @@ export function onEvent<T>(name: string, handler: (data: T) => void): () => void
   // 事件名不在已登记的表里，运行时库把数据当成任意类型，这里按调用方给的类型转一下
   return Events.On(name, (ev) => handler(ev.data as T))
 }
+
+/** 取回来的载荷，按“连接:流水号”缓存一小会儿。悬浮预览在同一个元素上反复进出时不用再取。 */
+const payloadCache = new Map<string, Uint8Array>()
+
+/** 取一条消息的原始字节。取不到时抛出异常。 */
+export async function loadPayload(connId: string, seq: number): Promise<Uint8Array> {
+  const key = `${connId}:${seq}`
+  const hit = payloadCache.get(key)
+  if (hit) return hit
+  const d = await svc.MessagePayload(connId, seq)
+  const bytes = b64ToBytes(d.payload ?? '')
+  // 只留最近的一百多条，大消息不会在界面里越攒越多
+  if (payloadCache.size > 128) payloadCache.clear()
+  payloadCache.set(key, bytes)
+  return bytes
+}
+
+/** 一个连接关掉之后，它的载荷缓存也用不上了。 */
+export function dropPayloads(connId: string): void {
+  for (const key of payloadCache.keys()) if (key.startsWith(connId + ':')) payloadCache.delete(key)
+}
+
+/** 把数字限制在 lo 和 hi 之间。 */
+export function clamp(n: number, lo: number, hi: number): number {
+  return Math.min(hi, Math.max(lo, n))
+}

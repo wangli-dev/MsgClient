@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"sync"
@@ -58,6 +59,9 @@ type session struct {
 	conn   *websocket.Conn
 	cancel context.CancelFunc
 	once   sync.Once
+
+	statusMu sync.Mutex
+	status   adapter.Status // 建连时记下的两端地址
 }
 
 // Dial 建立连接并开始接收，成功后返回会话。
@@ -71,9 +75,13 @@ func Dial(ctx context.Context, cfg Config, ev adapter.Events) (adapter.Session, 
 	if err != nil {
 		return nil, err
 	}
+	s := &session{}
 	transport := &http.Transport{
 		Proxy:           http.ProxyFromEnvironment,
 		TLSClientConfig: tlsCfg,
+		// 建连函数自己写，为的是把两端的地址记到会话上，客户端信息里要显示
+		DialContext:    s.dial,
+		DialTLSContext: s.dial,
 	}
 	defer transport.CloseIdleConnections()
 	dialCtx, cancelDial := context.WithTimeout(ctx, dialTimeout)
@@ -86,7 +94,7 @@ func Dial(ctx context.Context, cfg Config, ev adapter.Events) (adapter.Session, 
 	if err != nil {
 		return nil, fmt.Errorf("连接失败: %w", err)
 	}
-	s := &session{conn: conn}
+	s.conn = conn
 	ctx, s.cancel = context.WithCancel(ctx)
 	go func() {
 		<-ctx.Done()
@@ -118,6 +126,31 @@ func (s *session) readLoop(ctx context.Context, ev adapter.Events) {
 		}
 		ev.OnMessage(&core.Envelope{Addr: Inbound, Payload: data, RecvAt: time.Now(), Binary: typ == websocket.MessageBinary})
 	}
+}
+
+// dial 建立一条 TCP 连接并记下它两端的地址。明文和加密两种都走这里，加密连接由传输层在它外面再套 TLS。
+func (s *session) dial(ctx context.Context, network, addr string) (net.Conn, error) {
+	var d net.Dialer
+	c, err := d.DialContext(ctx, network, addr)
+	if err != nil {
+		return nil, err
+	}
+	s.statusMu.Lock()
+	if a := c.LocalAddr(); a != nil {
+		s.status.LocalAddr = a.String()
+	}
+	if a := c.RemoteAddr(); a != nil {
+		s.status.RemoteAddr = a.String()
+	}
+	s.statusMu.Unlock()
+	return c, nil
+}
+
+// Status 返回这条连接当前的信息。通用 WebSocket 没有客户端标识，这里只有两端的地址。
+func (s *session) Status() adapter.Status {
+	s.statusMu.Lock()
+	defer s.statusMu.Unlock()
+	return s.status
 }
 
 // Subscribe 在通用 WebSocket 里没有订阅的概念，保留接口以统一处理。
@@ -163,7 +196,10 @@ func toHeader(headers map[string]string) http.Header {
 	return h
 }
 
-var _ adapter.Session = (*session)(nil)
+var (
+	_ adapter.Session  = (*session)(nil)
+	_ adapter.Reporter = (*session)(nil)
+)
 
 // Probe 做一次只读的连接测试：建立 WebSocket 连接后立即关闭，不做任何收发。
 // parent 是调用方的上下文，cfg 是连接参数。

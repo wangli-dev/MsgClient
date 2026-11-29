@@ -29,6 +29,14 @@ export function ChooseFile(title: string): $CancellablePromise<string[] | null> 
 }
 
 /**
+ * ClearBranch 清空一个节点及其所有下级的消息：计数归零，历史消息丢掉，主题本身还在树上。node 是节点编号。
+ * 发送历史和别的分支不受影响。
+ */
+export function ClearBranch(id: string, node: number): $CancellablePromise<void> {
+    return $Call.ByID(4144981381, id, node);
+}
+
+/**
  * ClearHistoryItems 清空一个连接的发送历史。
  */
 export function ClearHistoryItems(id: string): $CancellablePromise<void> {
@@ -47,6 +55,14 @@ export function ClearMessages(id: string): $CancellablePromise<void> {
  */
 export function ClearPassword(id: string): $CancellablePromise<void> {
     return $Call.ByID(2445761880, id);
+}
+
+/**
+ * Clients 返回一个连接的客户端信息：本程序自己的，加上目前知道的别的客户端。
+ * 别的客户端来自两个渠道：监听上下线事件听来的，和从管理接口取回来的，见 ListenClientEvents 和 FetchClients。
+ */
+export function Clients(id: string): $CancellablePromise<$models.ClientList> {
+    return $Call.ByID(200002476, id);
 }
 
 /**
@@ -109,6 +125,13 @@ export function DeleteHistoryItem(id: string, seq: number): $CancellablePromise<
 }
 
 /**
+ * DiscardRecord 删掉上一次的录制文件。正在录制时不能删。
+ */
+export function DiscardRecord(id: string): $CancellablePromise<void> {
+    return $Call.ByID(1106311607, id);
+}
+
+/**
  * Disconnect 断开一个连接。主题树和历史消息保留，关掉页签时才释放。
  */
 export function Disconnect(id: string): $CancellablePromise<void> {
@@ -136,6 +159,23 @@ export function ExportConnections(ids: string[] | null, withPasswords: boolean):
  */
 export function ExportMessages(id: string, req: $models.ExportRequest): $CancellablePromise<number> {
     return $Call.ByID(1593819914, id, req);
+}
+
+/**
+ * FetchClients 通过 Broker 的管理接口取回它上面全部的客户端和这些客户端的订阅，替换掉客户端面板里原来的列表。
+ * 目前支持 EMQX 4 和 5。接口的地址、账号和版本用 SetBrokerAPI 设置，地址没填时按连接的地址推算。
+ * 接口给的是此刻的全量，所以之前靠上下线事件记下的客户端不再保留。返回取回的个数。
+ */
+export function FetchClients(id: string): $CancellablePromise<number> {
+    return $Call.ByID(2772409076, id);
+}
+
+/**
+ * FieldSchema 列出一个节点名下最近的一些消息里出现过的字段，供用户勾选要统计哪些。
+ * node 是节点编号，0 表示整个连接。第二个值表示字段太多、没有列全。
+ */
+export function FieldSchema(id: string, node: number): $CancellablePromise<[core$0.FieldInfo[] | null, boolean]> {
+    return $Call.ByID(3463814959, id, node);
 }
 
 /**
@@ -170,6 +210,23 @@ export function ImportFromClipboard(): $CancellablePromise<$models.Connection[] 
 }
 
 /**
+ * KafkaTopics 取 Broker 上全部的主题，给界面挑选要消费的主题用。conn 里只要 Kafka 那部分的参数填好，密码是这次要用的。
+ * 只读：不加入任何消费组。
+ */
+export function KafkaTopics(conn: $models.Connection, password: string): $CancellablePromise<$models.KafkaTopic[] | null> {
+    return $Call.ByID(513757062, conn, password);
+}
+
+/**
+ * LatestMessage 返回一个节点名下（含它所有下级）最新的一条消息，详情面板跟着它刷新。
+ * node 是节点编号，0 表示整条连接。knownSeq 是界面手上那条的流水号：最新的一条还是它时，返回的内容里没有载荷、流水号是 0，
+ * 这样消息没到新的时轮询只传一个很小的应答。名下还没有消息时也是这样。
+ */
+export function LatestMessage(id: string, node: number, knownSeq: number): $CancellablePromise<$models.MessageDetail> {
+    return $Call.ByID(3217701466, id, node, knownSeq);
+}
+
+/**
  * ListConnections 返回全部保存的连接。
  */
 export function ListConnections(): $CancellablePromise<$models.Connection[] | null> {
@@ -199,8 +256,17 @@ export function ListMessages(id: string, node: number, limit: number): $Cancella
 }
 
 /**
+ * ListenClientEvents 打开或者关闭对一个连接的客户端上下线事件的监听。
+ * 打开时向 Broker 订阅 $SYS/brokers/+/clients/+/connected 和 disconnected，之后有客户端连上或断开，客户端面板里就能看到。
+ * 这两个订阅只在这条连接上有效，不会记进连接的配置。Broker 不支持 $SYS 或者不允许订阅时会返回错误。
+ */
+export function ListenClientEvents(id: string, on: boolean): $CancellablePromise<void> {
+    return $Call.ByID(2661385773, id, on);
+}
+
+/**
  * MessageDigests 计算一批消息相对各自主题里上一条消息的变化。只对传进来的消息做解析，
- * 所以只有列表里看得见的那几行有开销。已经被淘汰出历史的消息不会出现在结果里。
+ * 所以只有显示出来的那几行有开销。已经被淘汰出历史的消息不会出现在结果里。
  */
 export function MessageDigests(id: string, seqs: number[] | null): $CancellablePromise<{ [_ in `${number}`]?: $models.MessageDigest } | null> {
     return $Call.ByID(3224176500, id, seqs);
@@ -222,7 +288,16 @@ export function MessagesAfter(id: string, node: number, afterSeq: number, limit:
 }
 
 /**
+ * PrevSeq 返回一条消息在它自己主题里的前一条的流水号，详情面板对比两条消息时用。
+ * 它是这个主题最早的一条，或者这条消息已经不在历史里时返回 0。
+ */
+export function PrevSeq(id: string, seq: number): $CancellablePromise<number> {
+    return $Call.ByID(323396940, id, seq);
+}
+
+/**
  * Publish 发出一条消息，并把这次发送记进历史。发送失败不返回错误，而是记在结果的 error 字段里。
+ * 通用 WebSocket 没有主题，req.Topic 可以是空的。
  */
 export function Publish(id: string, req: $models.PublishRequest): $CancellablePromise<$models.PublishRecord> {
     return $Call.ByID(1810007331, id, req);
@@ -242,6 +317,20 @@ export function ReadExplorerConnections(path: string): $CancellablePromise<[$mod
  */
 export function RecentMessages(id: string, limit: number): $CancellablePromise<$models.MessageInfo[] | null> {
     return $Call.ByID(3798771179, id, limit);
+}
+
+/**
+ * RecordFile 读回录制文件的内容，用来复制给 AI。maxBytes 是最多读多少字节，超过的部分不读，返回的第二个值说明有没有读全。
+ */
+export function RecordFile(id: string, maxBytes: number): $CancellablePromise<[string, boolean]> {
+    return $Call.ByID(2323148203, id, maxBytes);
+}
+
+/**
+ * RecordState 返回一个连接的录制状态，正在录制时带最新的进度。
+ */
+export function RecordState(id: string): $CancellablePromise<$models.RecordState> {
+    return $Call.ByID(1147116910, id);
 }
 
 /**
@@ -302,6 +391,14 @@ export function SessionStats(id: string): $CancellablePromise<$models.SessionSta
 }
 
 /**
+ * SetBrokerAPI 保存一个连接的管理接口设置。secret 是接口的密码，为空表示不改已经保存的密码。
+ * api 的 Key 清空并且 secret 也为空时，等于不再使用管理接口。
+ */
+export function SetBrokerAPI(id: string, api: $models.BrokerAPI, secret: string): $CancellablePromise<void> {
+    return $Call.ByID(423123715, id, api, secret);
+}
+
+/**
  * SetConnectionGroup 把一个连接放进某个自定义分组，name 为空表示移出分组。
  */
 export function SetConnectionGroup(id: string, name: string): $CancellablePromise<void> {
@@ -323,10 +420,18 @@ export function SetLatencyField(id: string, field: string): $CancellablePromise<
 }
 
 /**
- * SetTreeStats 打开或关闭这个连接各主题的频率和数量统计，并且记为以后新打开的连接的默认值。
+ * SetTreeRates 打开或关闭这个连接各主题的频率统计，并且记为以后新打开的连接的默认值。
+ * 统计各主题的频率要每秒把所有活跃的节点过一遍，关着的时候桌面端不算。
  */
-export function SetTreeStats(id: string, on: boolean): $CancellablePromise<void> {
-    return $Call.ByID(444519347, id, on);
+export function SetTreeRates(id: string, on: boolean): $CancellablePromise<void> {
+    return $Call.ByID(3986518051, id, on);
+}
+
+/**
+ * ShowRecordFolder 在系统的文件管理器里打开录制文件所在的文件夹。
+ */
+export function ShowRecordFolder(id: string): $CancellablePromise<void> {
+    return $Call.ByID(1122589908, id);
 }
 
 /**
@@ -334,6 +439,21 @@ export function SetTreeStats(id: string, on: boolean): $CancellablePromise<void>
  */
 export function Shutdown(): $CancellablePromise<void> {
     return $Call.ByID(2592209330);
+}
+
+/**
+ * StartRecord 开始录制一个连接收到的消息（以及本程序在这个连接上发出的消息），写进数据目录下 recordings 里的一个新文件。
+ * 这个连接上已经在录制的话，那一次先收尾。录制的范围可以是整个连接，也可以是几个主题过滤器。
+ */
+export function StartRecord(id: string, opt: $models.RecordOptions): $CancellablePromise<$models.RecordState> {
+    return $Call.ByID(3074511217, id, opt);
+}
+
+/**
+ * StopRecord 停止录制并收尾：还没写完的消息写完，在文件结尾写上汇总。没有在录制时什么都不做。
+ */
+export function StopRecord(id: string): $CancellablePromise<$models.RecordState> {
+    return $Call.ByID(2833729605, id);
 }
 
 /**
@@ -359,6 +479,14 @@ export function ToggleHistoryStar(id: string, seq: number): $CancellablePromise<
 }
 
 /**
+ * TogglePin 收藏或者取消收藏一个连接的一个主题。收藏的主题显示在主题树的最上面，随连接保存。topic 是完整的主题。
+ * 返回收藏之后的状态：true 表示已收藏。
+ */
+export function TogglePin(id: string, topic: string): $CancellablePromise<boolean> {
+    return $Call.ByID(671257267, id, topic);
+}
+
+/**
  * ToggleTestConnection 在连接列表上测试一个已保存的连接。同一条连接正在测试时再调用一次是取消。
  * 开始和结束分别通过 connection:teststart 和 connection:test 事件告诉界面。
  */
@@ -367,11 +495,11 @@ export function ToggleTestConnection(id: string): $CancellablePromise<void> {
 }
 
 /**
- * TopicStats 统计一个节点名下（含所有下级）历史消息里的 JSON 字段，最多统计最新的 core.StatMaxMessages 条。
- * node 是节点编号，0 表示整个连接。
+ * TopicStats 统计一个节点名下（含所有下级）历史消息里指定的 JSON 字段。node 是节点编号，0 表示整个连接；
+ * fields 是要统计的字段路径，一个都没选时只统计消息条数；maxMessages 是最多统计最新的多少条，不超过 0 时按上限算。
  */
-export function TopicStats(id: string, node: number): $CancellablePromise<core$0.TopicStats> {
-    return $Call.ByID(2281953946, id, node);
+export function TopicStats(id: string, node: number, fields: string[] | null, maxMessages: number): $CancellablePromise<core$0.TopicStats> {
+    return $Call.ByID(2281953946, id, node, fields, maxMessages);
 }
 
 /**
@@ -380,6 +508,14 @@ export function TopicStats(id: string, node: number): $CancellablePromise<core$0
  */
 export function TreeBranch(id: string, node: number, maxNodes: number): $CancellablePromise<[$models.BranchLevel[] | null, boolean]> {
     return $Call.ByID(2149046800, id, node, maxNodes);
+}
+
+/**
+ * TreeByTopics 按完整主题取一批节点的摘要，收藏的主题靠它显示在主题树的最上面。
+ * 主题在树上还没出现过时结果里没有它。这些节点也会登记为“正在显示”，之后由 TreeUpdates 提供刷新。
+ */
+export function TreeByTopics(id: string, topics: string[] | null): $CancellablePromise<core$0.NodeInfo[] | null> {
+    return $Call.ByID(3672578877, id, topics);
 }
 
 /**

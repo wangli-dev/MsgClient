@@ -17,14 +17,122 @@ export interface BranchLevel {
 }
 
 /**
- * Connection 是一个保存下来的连接。
+ * BrokerAPI 是 Broker 管理接口的设置，用来列出 Broker 上所有的客户端和它们的订阅。目前支持 EMQX。
+ * 接口的密码不在这里，和连接的密码一样存在系统钥匙串里。
+ */
+export interface BrokerAPI {
+    /**
+     * 接口地址，为空时按连接地址推算
+     */
+    "url": string;
+
+    /**
+     * EMQX 的大版本：4、5，或者 auto 自动识别
+     */
+    "version": string;
+
+    /**
+     * 接口的账号。EMQX 5 是 API Key，EMQX 4 是控制台的用户名
+     */
+    "key": string;
+}
+
+/**
+ * ClientInfo 是 Broker 上的一个客户端。本程序自己不在这一类里，见 SelfClient。
+ */
+export interface ClientInfo {
+    /**
+     * 客户端标识
+     */
+    "id": string;
+
+    /**
+     * 用户名
+     */
+    "username": string;
+
+    /**
+     * 它的地址
+     */
+    "ip": string;
+
+    /**
+     * 它的端口
+     */
+    "port": number;
+
+    /**
+     * 协议版本，例如 3.1.1、5.0
+     */
+    "protoVer": string;
+
+    /**
+     * 心跳间隔，秒
+     */
+    "keepalive": number;
+
+    /**
+     * 连上的时间，毫秒时间戳；不知道时为 0
+     */
+    "connectedAt": number;
+
+    /**
+     * connected：在线；disconnected：已断开
+     */
+    "state": string;
+
+    /**
+     * 它的订阅；只有管理接口能给出来，上下线事件里没有
+     */
+    "subs": Subscription[] | null;
+
+    /**
+     * 它连在 Broker 的哪个节点上
+     */
+    "node": string;
+
+    /**
+     * 信息从哪来：event 是上下线事件，api 是管理接口
+     */
+    "source": string;
+}
+
+/**
+ * ClientList 是客户端面板要的全部数据。
+ */
+export interface ClientList {
+    "self": SelfClient;
+
+    /**
+     * Broker 上别的客户端
+     */
+    "clients": ClientInfo[] | null;
+
+    /**
+     * 是不是在监听上下线事件
+     */
+    "listening": boolean;
+
+    /**
+     * 管理接口的设置，没填过时为空
+     */
+    "api": BrokerAPI | null;
+
+    /**
+     * 管理接口的密码是不是已经保存
+     */
+    "hasSecret": boolean;
+}
+
+/**
+ * Connection 是一条连接的配置。
  */
 export interface Connection {
     "id": string;
     "name": string;
 
     /**
-     * mqtt 或 ws
+     * mqtt、ws 或 kafka
      */
     "protocol": string;
 
@@ -39,6 +147,7 @@ export interface Connection {
     "color": string;
     "mqtt": MQTTConfig;
     "ws": WSConfig;
+    "kafka": KafkaConfig;
 
     /**
      * 连接后自动订阅
@@ -69,6 +178,11 @@ export interface Connection {
      * 所属的自定义分组，为空表示没有分组
      */
     "group": string;
+
+    /**
+     * 收藏的主题，显示在主题树的最上面
+     */
+    "pins": string[] | null;
     "lastTest"?: TestRecord | null;
 }
 
@@ -152,7 +266,65 @@ export interface KV {
 }
 
 /**
+ * KafkaConfig 是 Kafka 连接的参数。密码和别的协议一样，存在系统钥匙串里，这里不出现。
+ */
+export interface KafkaConfig {
+    /**
+     * 种子地址，host:port；只写主机名时默认端口 9092
+     */
+    "brokers": string[] | null;
+
+    /**
+     * 是不是加密连接
+     */
+    "secure": boolean;
+
+    /**
+     * 加密连接的证书设置
+     */
+    "tls": adapter$0.TLSConfig | null;
+
+    /**
+     * SASL 的账号，为空表示不认证
+     */
+    "username": string;
+
+    /**
+     * SASL 的方式：PLAIN、SCRAM-SHA-256、SCRAM-SHA-512
+     */
+    "mechanism": string;
+
+    /**
+     * 消费组，为空时每次打开自动生成一个新的
+     */
+    "group": string;
+
+    /**
+     * 这个消费组还没有已提交位点时从哪里开始：end 最新（默认），start 最早
+     */
+    "start": string;
+
+    /**
+     * 要消费的主题
+     */
+    "topics": string[] | null;
+}
+
+/**
+ * KafkaTopic 是 Broker 上的一个主题，给界面挑选要消费的主题用。
+ */
+export interface KafkaTopic {
+    "name": string;
+
+    /**
+     * 分区数
+     */
+    "partitions": number;
+}
+
+/**
  * Layout 是界面上各个部分的大小和位置。关闭程序时记下来，下次打开时恢复；为零值的项用默认值。
+ * 抽屉关没关也记在这里：用“关着”而不是“开着”来记，这样从没记过的旧配置读出来是开着的。
  */
 export interface Layout {
     /**
@@ -177,24 +349,39 @@ export interface Layout {
     "maximized": boolean;
 
     /**
-     * 连接列表的宽度
+     * 连接抽屉的宽度
      */
     "sidebar": number;
 
     /**
-     * 主题树的宽度
+     * 主题抽屉的宽度
      */
     "tree": number;
 
     /**
-     * 消息列表的宽度
+     * 消息抽屉的宽度
      */
     "messages": number;
 
     /**
-     * 发布表单展开时的高度
+     * 发布抽屉展开时的高度
      */
     "publish": number;
+
+    /**
+     * 连接抽屉是不是关着的
+     */
+    "connClosed": boolean;
+
+    /**
+     * 右边一列（详情、统计、客户端、录制）是不是关着的
+     */
+    "detailClosed": boolean;
+
+    /**
+     * 发布抽屉是不是关着的
+     */
+    "publishClosed": boolean;
 }
 
 /**
@@ -240,6 +427,11 @@ export interface MQTTConfig {
      * WebSocket 的额外请求头
      */
     "headers": KV[] | null;
+
+    /**
+     * 管理接口的设置，没填过时没有这一项
+     */
+    "brokerApi"?: BrokerAPI | null;
 }
 
 /**
@@ -255,7 +447,7 @@ export interface MessageDetail {
 }
 
 /**
- * MessageDigest 说明一条消息相对同主题上一条消息变了什么，消息列表用它代替内容的前半段。
+ * MessageDigest 说明一条消息相对同主题上一条消息变了什么。
  * 只在消息被显示出来时才计算，接收消息时不花代价。
  */
 export type MessageDigest = core$0.Digest;
@@ -303,6 +495,16 @@ export interface MessageInfo {
      * 载荷是否因超过上限被截断
      */
     "truncated": boolean;
+
+    /**
+     * 是不是本程序发出去的消息
+     */
+    "out": boolean;
+
+    /**
+     * 消息的键，协议有这个概念时才有（Kafka）
+     */
+    "key"?: string;
 
     /**
      * 粗略判断的格式：json、xml、text、binary
@@ -359,6 +561,11 @@ export interface PublishRecord {
     "binary": boolean;
 
     /**
+     * 消息的键，协议有这个概念时才有（Kafka）
+     */
+    "key"?: string;
+
+    /**
      * 从发出到收到确认的耗时，毫秒
      */
     "millis": number;
@@ -412,6 +619,161 @@ export interface PublishRequest {
      * 通用 WebSocket：按二进制帧发送
      */
     "binary": boolean;
+
+    /**
+     * 消息的键，协议有这个概念时才有（Kafka）
+     */
+    "key"?: string;
+}
+
+/**
+ * RecordOptions 是开始一次录制的参数。
+ */
+export interface RecordOptions {
+    /**
+     * 只录制匹配这些主题过滤器的消息，为空表示整个连接。写法同 MQTT 的主题过滤器
+     */
+    "topics": string[] | null;
+
+    /**
+     * jsonl 或 txt，为空时用 jsonl
+     */
+    "format": string;
+
+    /**
+     * 文本格式里，内容是 JSON 的消息美化后再写
+     */
+    "pretty": boolean;
+
+    /**
+     * 备注，例如想让 AI 重点分析什么，写在文件的开头和结尾
+     */
+    "note": string;
+}
+
+/**
+ * RecordState 是一个连接的录制状态。没在录制时是上一次录制的结果，还没录过时各项都是零值。
+ */
+export interface RecordState {
+    /**
+     * 是不是正在录制
+     */
+    "on": boolean;
+
+    /**
+     * 录制的主题范围，为空表示整个连接
+     */
+    "topics": string[] | null;
+
+    /**
+     * jsonl 或 txt
+     */
+    "format": string;
+
+    /**
+     * 录制文件
+     */
+    "path": string;
+
+    /**
+     * 录了多少条
+     */
+    "messages": number;
+
+    /**
+     * 文件有多大，字节
+     */
+    "bytes": number;
+
+    /**
+     * 磁盘写入跟不上、没录进去的条数
+     */
+    "dropped": number;
+
+    /**
+     * 开始时间，毫秒时间戳
+     */
+    "since": number;
+
+    /**
+     * 结束时间，毫秒时间戳；正在录制时为 0
+     */
+    "until": number;
+
+    /**
+     * 录制中途停下的原因，正常结束时为空
+     */
+    "err": string;
+}
+
+/**
+ * SelfClient 是本程序自己这个客户端的信息。
+ */
+export interface SelfClient {
+    /**
+     * 客户端标识
+     */
+    "id": string;
+
+    /**
+     * 用户名
+     */
+    "username": string;
+
+    /**
+     * 协议，例如 MQTT 5.0
+     */
+    "protocol": string;
+
+    /**
+     * 连接的地址
+     */
+    "address": string;
+
+    /**
+     * 本机这一端的地址
+     */
+    "local": string;
+
+    /**
+     * 心跳间隔，秒
+     */
+    "keepalive": number;
+
+    /**
+     * 是不是干净会话
+     */
+    "cleanSession": boolean;
+
+    /**
+     * 服务器上是不是留着这个客户端上一次的会话
+     */
+    "sessionPresent": boolean;
+
+    /**
+     * 客户端标识是不是服务器分配的
+     */
+    "assignedId": boolean;
+
+    /**
+     * 服务器在应答里附带的参考信息
+     */
+    "serverRef": string;
+
+    /**
+     * 最近一次连上的时间，毫秒时间戳
+     */
+    "connectedAt": number;
+
+    /**
+     * 会话状态
+     */
+    "state": string;
+
+    /**
+     * 这个连接保存的订阅
+     */
+    "subs": Subscription[] | null;
 }
 
 /**
@@ -443,9 +805,9 @@ export interface SessionStats {
     "filterProblem": string;
 
     /**
-     * 各主题的频率和数量统计是否开着
+     * 各主题的频率统计是否开着
      */
-    "treeStats": boolean;
+    "treeRates": boolean;
 }
 
 /**
@@ -478,9 +840,19 @@ export interface Settings {
     "uiRefreshMs": number;
 
     /**
-     * 新打开的连接是否统计各主题的频率和数量
+     * 新打开的连接是否显示各主题的消息数
      */
-    "treeStats": boolean;
+    "treeCounts": boolean;
+
+    /**
+     * 新打开的连接是否统计各主题的频率
+     */
+    "treeRates": boolean;
+
+    /**
+     * 消息详情里的 JSON 默认展开到第几层，更深的层不格式化
+     */
+    "detailDepth": number;
 
     /**
      * 上次关闭时窗口和各个面板的大小

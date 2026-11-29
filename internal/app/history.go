@@ -15,13 +15,14 @@ const (
 
 // PublishRequest 是界面发来的一次发送请求。
 type PublishRequest struct {
-	Topic    string `json:"topic"`    // 目标主题
-	Payload  string `json:"payload"`  // 文本内容，或按 encoding 编码后的内容
-	Encoding string `json:"encoding"` // utf8（默认）、base64、hex
-	Format   string `json:"format"`   // 界面使用的内容类型：json、text、hex
-	QoS      byte   `json:"qos"`      // 服务质量等级
-	Retain   bool   `json:"retain"`   // 是否作为保留消息发送
-	Binary   bool   `json:"binary"`   // 通用 WebSocket：按二进制帧发送
+	Topic    string `json:"topic"`         // 目标主题
+	Payload  string `json:"payload"`       // 文本内容，或按 encoding 编码后的内容
+	Encoding string `json:"encoding"`      // utf8（默认）、base64、hex
+	Format   string `json:"format"`        // 界面使用的内容类型：json、text、hex
+	QoS      byte   `json:"qos"`           // 服务质量等级
+	Retain   bool   `json:"retain"`        // 是否作为保留消息发送
+	Binary   bool   `json:"binary"`        // 通用 WebSocket：按二进制帧发送
+	Key      string `json:"key,omitempty"` // 消息的键，协议有这个概念时才有（Kafka）
 }
 
 // PublishRecord 是一条发送历史。
@@ -36,9 +37,10 @@ type PublishRecord struct {
 	QoS      byte   `json:"qos"`
 	Retain   bool   `json:"retain"`
 	Binary   bool   `json:"binary"`
-	Millis   int64  `json:"millis"`  // 从发出到收到确认的耗时，毫秒
-	Error    string `json:"error"`   // 失败原因，成功时为空
-	Starred  bool   `json:"starred"` // 是否收藏为模板
+	Key      string `json:"key,omitempty"` // 消息的键，协议有这个概念时才有（Kafka）
+	Millis   int64  `json:"millis"`        // 从发出到收到确认的耗时，毫秒
+	Error    string `json:"error"`         // 失败原因，成功时为空
+	Starred  bool   `json:"starred"`       // 是否收藏为模板
 }
 
 // History 保存每个连接的发送历史：内存里按连接分开，每次变化都写回文件。

@@ -1,21 +1,30 @@
 // 界面用到的数据类型都来自桌面端生成的绑定代码，这里统一转出来，组件只认这里的名字。
 import type {
-  Connection, MQTTConfig, WSConfig, Subscription, Settings, SessionInfo, SessionStats,
+  Connection, MQTTConfig, WSConfig, BrokerAPI, KafkaConfig, KafkaTopic, Subscription, Settings, SessionInfo, SessionStats,
   MessageInfo, MessagePage, MessageDetail, PublishRequest, PublishRecord, KV, TestRecord, TreeSummary, ExplorerConnection, ExportRequest,
-  Layout, BranchLevel, MessageDigest,
+  Layout, BranchLevel, MessageDigest, RecordOptions, RecordState, ClientInfo, SelfClient, ClientList,
 } from '../bindings/github.com/wangli-dev/MsgClient/internal/app/models'
-import type { NodeInfo, CaptureFilter, StoreConfig, TopicStats, FieldStat, FieldPoint, ValueCount } from '../bindings/github.com/wangli-dev/MsgClient/internal/core/models'
+import type { NodeInfo, CaptureFilter, StoreConfig, TopicStats, FieldStat, FieldPoint, ValueCount, FieldInfo } from '../bindings/github.com/wangli-dev/MsgClient/internal/core/models'
 import type { ProbeReport, ProbeStep, TLSConfig } from '../bindings/github.com/wangli-dev/MsgClient/internal/adapter/models'
 
 export type {
-  Connection, MQTTConfig, WSConfig, Subscription, Settings, SessionInfo, SessionStats,
+  Connection, MQTTConfig, WSConfig, BrokerAPI, KafkaConfig, KafkaTopic, Subscription, Settings, SessionInfo, SessionStats,
   MessageInfo, MessagePage, MessageDetail, PublishRequest, PublishRecord, KV, TestRecord, TreeSummary,
   NodeInfo, CaptureFilter, StoreConfig, ProbeReport, ProbeStep, TLSConfig, ExplorerConnection,
-  TopicStats, FieldStat, FieldPoint, ValueCount, ExportRequest, Layout, BranchLevel, MessageDigest,
+  TopicStats, FieldStat, FieldPoint, ValueCount, FieldInfo, ExportRequest, Layout, BranchLevel, MessageDigest,
+  RecordOptions, RecordState, ClientInfo, SelfClient, ClientList,
 }
 
-/** 各个面板的默认大小，单位是像素。上次的大小没有记住，或者记住的不合理时用这些值。 */
-export const LAYOUT_DEFAULTS = { sidebar: 340, tree: 300, messages: 400, publish: 230 }
+/** 各个抽屉的默认大小，单位是像素。上次的大小没有记住，或者记住的不合理时用这些值。
+ *  连接、主题、消息三个抽屉从左往右排在一起，右边还要给详情留地方，所以默认都不宽。 */
+export const LAYOUT_DEFAULTS = { sidebar: 240, tree: 320, messages: 380, publish: 270 }
+/** 抽屉大小的上下限，单位是像素。 */
+export const LAYOUT_LIMITS = {
+  sidebar: [200, 480],
+  tree: [230, 640],
+  messages: [280, 760],
+  publish: [150, 1400],
+} as const
 
 /** 把一个面板的大小限制在 lo 和 hi 之间；没有记住大小时用 LAYOUT_DEFAULTS 里的值。 */
 export function panelSize(saved: number | undefined | null, fallback: number, lo: number, hi: number): number {
@@ -46,9 +55,13 @@ export const ICONS = ['cloud', 'server', 'factory', 'chip', 'router', 'database'
 
 const emptyTls = (): TLSConfig => ({ insecure: false, caFile: '', certFile: '', keyFile: '' })
 
-/** 新建一个空白的连接，字段都填好默认值。protocol 是 mqtt 或 ws。 */
+/** 新建一个空白的 Kafka 参数。 */
+const emptyKafka = (): KafkaConfig => ({ brokers: [], secure: false, tls: null, username: '', mechanism: 'PLAIN', group: '', start: 'end', topics: [] })
+
+/** 新建一个空白的连接，字段都填好默认值。protocol 是 mqtt、ws 或 kafka。 */
 export function newConnection(protocol: string = 'mqtt'): Connection {
   return {
+    kafka: emptyKafka(),
     id: '',
     name: '',
     protocol,
@@ -72,12 +85,27 @@ export function newConnection(protocol: string = 'mqtt'): Connection {
     hasPassword: false,
     latencyField: '',
     group: '',
+    pins: [],
   }
+}
+
+/** 连接的类型，显示在列表、页签和悬浮卡片上。 */
+export function typeOf(c: Connection): string {
+  if (c.protocol === 'ws') return 'WebSocket'
+  if (c.protocol === 'kafka') return 'Kafka'
+  return c.mqtt.version === '5' ? 'MQTT 5.0' : 'MQTT 3.1.1'
+}
+
+/** 主题最后一段的名称；主题本身就是一段时原样返回。 */
+export function leafOf(topic: string): string {
+  const i = topic.lastIndexOf('/')
+  return i < 0 ? topic : topic.slice(i + 1)
 }
 
 /** 连接地址的一行摘要，显示在列表和页签上。 */
 export function addressOf(c: Connection): string {
   if (c.protocol === 'ws') return c.ws.url
+  if (c.protocol === 'kafka') return (c.kafka.brokers ?? []).join('、')
   return c.mqtt.broker
 }
 

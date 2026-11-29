@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/url"
 	"sync"
@@ -30,11 +31,13 @@ var quietLogger = slog.New(slog.NewTextHandler(io.Discard, &slog.HandlerOptions{
 
 // v3Session 是 MQTT 3.1.1 的会话，基于 Eclipse Paho 的经典库。
 type v3Session struct {
-	c    pahov3.Client
-	cfg  Config
-	ev   adapter.Events
-	mu   sync.Mutex
-	subs map[string]byte // 当前生效的订阅，重连后按它恢复
+	c        pahov3.Client
+	cfg      Config
+	ev       adapter.Events
+	mu       sync.Mutex
+	subs     map[string]byte // 当前生效的订阅，重连后按它恢复
+	statusMu sync.Mutex
+	status   adapter.Status // 建连时记下的两端地址
 }
 
 // dialV3 建立一条 MQTT 3.1.1 连接。
@@ -60,7 +63,14 @@ func dialV3(ctx context.Context, cfg Config, ev adapter.Events) (adapter.Session
 		SetConnectTimeout(connectTimeout).
 		SetOrderMatters(true).
 		SetLogger(quietLogger).
-		SetCustomOpenConnectionFn(openBuffered).
+		// 建连函数写成闭包，为的是把两端的地址记到这个会话上，客户端信息里要显示
+		SetCustomOpenConnectionFn(func(uri *url.URL, o pahov3.ClientOptions) (net.Conn, error) {
+			conn, err := openBuffered(uri, o)
+			if err == nil {
+				s.noteAddrs(conn)
+			}
+			return conn, err
+		}).
 		SetDefaultPublishHandler(func(_ pahov3.Client, m pahov3.Message) {
 			ev.OnMessage(&core.Envelope{
 				Addr: m.Topic(), Payload: m.Payload(), QoS: m.Qos(), Retain: m.Retained(), RecvAt: time.Now(),
@@ -153,6 +163,27 @@ func (s *v3Session) Close() error {
 	return nil
 }
 
+// noteAddrs 记下这条连接两端的地址。
+func (s *v3Session) noteAddrs(conn net.Conn) {
+	s.statusMu.Lock()
+	defer s.statusMu.Unlock()
+	if a := conn.LocalAddr(); a != nil {
+		s.status.LocalAddr = a.String()
+	}
+	if a := conn.RemoteAddr(); a != nil {
+		s.status.RemoteAddr = a.String()
+	}
+}
+
+// Status 返回这条连接当前的信息。经典库不暴露连接应答的内容，所以这里只有客户端标识和两端的地址。
+func (s *v3Session) Status() adapter.Status {
+	s.statusMu.Lock()
+	defer s.statusMu.Unlock()
+	st := s.status
+	st.ClientID = s.cfg.ClientID
+	return st
+}
+
 // keepAlive 把 0 修正为默认的 30 秒，有些 Broker 会拒绝心跳为 0 的连接。
 func keepAlive(v uint16) uint16 {
 	if v == 0 {
@@ -176,4 +207,7 @@ func headerFn(headers map[string]string) func(*url.URL, *tls.Config) http.Header
 	return func(*url.URL, *tls.Config) http.Header { return h }
 }
 
-var _ adapter.Session = (*v3Session)(nil)
+var (
+	_ adapter.Session  = (*v3Session)(nil)
+	_ adapter.Reporter = (*v3Session)(nil)
+)

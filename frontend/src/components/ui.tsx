@@ -1,5 +1,5 @@
 // 几个通用的小控件。
-import { useEffect, useLayoutEffect, useRef, useState, type ButtonHTMLAttributes, type ReactNode } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type ButtonHTMLAttributes, type CSSProperties, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react'
 import { Icon } from './Icon'
 
 /** Button 是带统一外观的按钮。kind 决定强调程度，active 表示当前处于选中状态。 */
@@ -293,4 +293,209 @@ export function KvEditor({ value, onChange }: { value: { key: string; value: str
       </Button>
     </div>
   )
+}
+
+/** usePresence 让一个组件在 open 变成 false 之后，再停留 ms 毫秒才从界面上拿掉，好把收起的动画放完。 */
+export function usePresence(open: boolean, ms = 220): boolean {
+  const [mounted, setMounted] = useState(open)
+  useEffect(() => {
+    if (open) {
+      setMounted(true)
+      return
+    }
+    const t = window.setTimeout(() => setMounted(false), ms)
+    return () => window.clearTimeout(t)
+  }, [open, ms])
+  return mounted || open
+}
+
+interface DrawerProps {
+  /** 抽出来的方向。 */
+  side: 'left' | 'right' | 'bottom'
+  /** 是不是开着。 */
+  open: boolean
+  /** 展开时的大小：左右抽屉是宽度，底部抽屉是高度，单位像素。 */
+  size: number
+  /** 拖动抽屉边上的分隔条时调用，参数是新的尺寸。不传就不能拖。 */
+  onResize?: (size: number) => void
+  /** 能拖到的最小尺寸，默认 200。 */
+  min?: number
+  /** 能拖到的最大尺寸，默认 1200。 */
+  max?: number
+  /** 加在抽屉卡片上的类名。 */
+  className?: string
+  /** 不占地方，浮在旁边的内容上面（带阴影）。并排放不下这么多抽屉时用。 */
+  floating?: boolean
+  children: ReactNode
+}
+
+/** Drawer 是一个抽屉：从窗口的一条边抽出来的一块面板。关着的时候收回到边上，把地方让给中间的内容。
+ * 抽屉里的内容按展开时的尺寸排版，收起和展开的过程中只是露出来的部分在变，内容不会被挤变形。 */
+export function Drawer({ side, open, size, onResize, min = 200, max = 1200, className = '', floating = false, children }: DrawerProps) {
+  const mounted = usePresence(open)
+  if (!mounted) return null
+  const horizontal = side === 'bottom'
+  const gap = 8
+  const outer: CSSProperties = horizontal ? { height: open ? size + gap : 0 } : { width: open ? size + gap : 0 }
+  const inner: CSSProperties = horizontal ? { height: size, marginTop: gap } : size ? { width: size } : {}
+  if (!horizontal && side === 'left') inner.marginRight = gap
+  if (!horizontal && side === 'right') inner.marginLeft = gap
+
+  const startResize = (e: ReactMouseEvent) => {
+    e.preventDefault()
+    const startX = e.clientX
+    const startY = e.clientY
+    const base = size
+    // 和面板之间的分隔条一样，按“按下时的尺寸加总位移”来算，不按每次移动的增量累加
+    const move = (ev: MouseEvent) => {
+      const delta = side === 'left' ? ev.clientX - startX : side === 'right' ? startX - ev.clientX : startY - ev.clientY
+      const next = Math.min(max, Math.max(min, base + delta))
+      if (next !== base) onResize?.(next)
+    }
+    const up = () => {
+      window.removeEventListener('mousemove', move)
+      window.removeEventListener('mouseup', up)
+      document.body.classList.remove('is-resizing', 'is-resizing-x', 'is-resizing-y')
+    }
+    window.addEventListener('mousemove', move)
+    window.addEventListener('mouseup', up)
+    document.body.classList.add('is-resizing', horizontal ? 'is-resizing-y' : 'is-resizing-x')
+  }
+
+  return (
+    <div className={`drawer drawer-${side}${open ? ' is-open' : ''}${floating ? ' is-floating' : ''}`} style={outer} aria-hidden={!open}>
+      <div className={'drawer-card' + (className ? ' ' + className : '')} style={inner}>
+        {/* 内容放在里面一层，由它裁掉超出圆角的部分。卡片自己不裁：拖动的把手有一半伸在卡片外面，裁了就点不到把手中间 */}
+        <div className="drawer-inner">{children}</div>
+        {onResize && <div className="drawer-handle" title="拖动调整大小" onMouseDown={startResize} />}
+      </div>
+    </div>
+  )
+}
+
+/** useHoverAnchor 生成“鼠标停在一个元素上一会儿之后，在它旁边浮出一张卡片”要用的东西。
+ * anchor 是触发卡片的那一个元素，为空表示没有卡片；bind 绑到可能触发卡片的元素上；
+ * keep 在鼠标移进卡片时调用，卡片就不会因为离开了触发它的元素而收起；close 立刻收起卡片。
+ * delay 是停多久才出来，默认 220 毫秒。 */
+export function useHoverAnchor(delay = 220) {
+  const [anchor, setAnchor] = useState<HTMLElement | null>(null)
+  const timer = useRef(0)
+  const cancel = () => window.clearTimeout(timer.current)
+  return {
+    anchor,
+    bind: {
+      onMouseEnter: (e: ReactMouseEvent<HTMLElement>) => {
+        cancel()
+        // 当前元素只在事件处理期间有值，处理完就被框架清掉了，所以要在这里先存下来
+        const el = e.currentTarget
+        timer.current = window.setTimeout(() => setAnchor(el), delay)
+      },
+      onMouseLeave: () => {
+        // 晚一点再收：从触发它的元素移到卡片上要跨过一条缝
+        cancel()
+        timer.current = window.setTimeout(() => setAnchor(null), 180)
+      },
+    },
+    keep: cancel,
+    close: () => {
+      cancel()
+      setAnchor(null)
+    },
+  }
+}
+
+interface HoverCardProps {
+  /** 触发卡片的元素，为空时不显示。 */
+  anchor: HTMLElement | null
+  /** 卡片放在元素的哪一边：right 是右边（放不下时挪到左边），bottom 是下方。 */
+  placement?: 'right' | 'bottom'
+  /** 鼠标离开卡片时调用。 */
+  onClose: () => void
+  /** 鼠标移进卡片时调用。 */
+  onKeep?: () => void
+  /** 卡片的最大宽度，默认 420。 */
+  width?: number
+  /** 卡片放在下方时，左边缘最少离窗口左边这么远，免得盖住窗口左上角下面的东西（例如图标栏）。默认 8。 */
+  minLeft?: number
+  className?: string
+  children: ReactNode
+}
+
+/** HoverCard 是贴着一个元素浮出来的卡片，位置跟着那个元素走。内容的大小变了会重新摆放。 */
+export function HoverCard({ anchor, placement = 'right', onClose, onKeep, width = 420, minLeft = 8, className = '', children }: HoverCardProps) {
+  const ref = useRef<HTMLDivElement>(null)
+  const [pos, setPos] = useState<CSSProperties>({ visibility: 'hidden', maxWidth: width })
+
+  // 换了贴着的元素再摆一次；卡片里的内容载入后高度变了，由尺寸观察器通知再摆一次。
+  // 不能每次渲染都摆：摆完要改状态，改了状态又要渲染，会没完没了，最后把整个界面拖垮。
+  useLayoutEffect(() => {
+    const el = ref.current
+    if (!anchor || !el) return
+    const place = () => {
+      const r = anchor.getBoundingClientRect()
+      const w = el.offsetWidth
+      const h = el.offsetHeight
+      let left: number
+      let top: number
+      if (placement === 'bottom') {
+        left = Math.max(minLeft, Math.min(r.left, window.innerWidth - w - 8))
+        top = r.bottom + 6
+        if (top + h > window.innerHeight - 8) top = Math.max(8, r.top - h - 6)
+      } else {
+        left = r.right + 8
+        if (left + w > window.innerWidth - 8) left = Math.max(8, r.left - w - 8)
+        top = Math.max(8, Math.min(r.top - 4, window.innerHeight - h - 8))
+      }
+      setPos((old) =>
+        old.left === left && old.top === top && old.visibility === 'visible' ? old : { left, top, visibility: 'visible', maxWidth: width },
+      )
+    }
+    place()
+    const observer = new ResizeObserver(place)
+    observer.observe(el)
+    // 滚动或者窗口大小变了，元素的位置跟着变
+    window.addEventListener('resize', place)
+    return () => {
+      observer.disconnect()
+      window.removeEventListener('resize', place)
+    }
+  }, [anchor, placement, width, minLeft])
+
+  useEffect(() => {
+    if (!anchor) return
+    const key = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose()
+    }
+    document.addEventListener('keydown', key)
+    return () => document.removeEventListener('keydown', key)
+  }, [anchor, onClose])
+
+  if (!anchor) return null
+  return (
+    <div ref={ref} className={'hover-card' + (className ? ' ' + className : '')} style={pos} onMouseEnter={onKeep} onMouseLeave={onClose}>
+      {children}
+    </div>
+  )
+}
+
+/** useDismiss 在点到 ref 以外的地方、或者按 Esc 时调用 onClose。open 为 false 时什么都不做。 */
+export function useDismiss(ref: React.RefObject<HTMLElement>, open: boolean, onClose: () => void) {
+  useEffect(() => {
+    if (!open) return
+    const down = (e: MouseEvent) => {
+      const t = e.target as HTMLElement
+      // 触发弹出层的按钮自己不算，否则点一下按钮会先关再开
+      if (t.closest('[data-pop-toggle]')) return
+      if (ref.current && !ref.current.contains(t)) onClose()
+    }
+    const key = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose()
+    }
+    document.addEventListener('mousedown', down)
+    document.addEventListener('keydown', key)
+    return () => {
+      document.removeEventListener('mousedown', down)
+      document.removeEventListener('keydown', key)
+    }
+  }, [ref, open, onClose])
 }

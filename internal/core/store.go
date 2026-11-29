@@ -74,6 +74,7 @@ func (c *StoreConfig) Normalize() {
 type Stored struct {
 	Seq       uint64    // 存储内的流水号，单调递增，界面用它来增量拉取
 	Topic     string    // 完整地址
+	Key       string    // 消息的键，协议有这个概念时才有
 	RecvAt    time.Time // 到达时间
 	QoS       byte
 	Retain    bool
@@ -81,6 +82,7 @@ type Stored struct {
 	Payload   []byte // 实际保留的载荷，可能被截断
 	Truncated bool   // 载荷是否被截断
 	Binary    bool   // 发送方是否声明为二进制数据
+	Out       bool   // 是不是本程序发出去的消息
 	Format    string // 粗略判断的格式：json、xml、text、binary
 	Preview   string // 缩略内容
 	Latency   int64  // 从发送到到达经过的毫秒数，没有配置发送时间字段或算不出来时为 -1
@@ -397,10 +399,16 @@ func (s *Store) pushRecent(st *Stored) {
 	st.refs++
 }
 
-// Add 把一条消息写入历史。leaf 是它在主题树里的末级节点，preview 和 format 是预先算好的缩略内容和格式，
-// latency 是从发送到到达经过的毫秒数，算不出来时传 -1。
-// 返回消息是否进入了该主题的历史；因字节预算不足没能进入的消息，仍可能出现在“最近消息”列表里。
-func (s *Store) Add(env *Envelope, leaf *Node, preview, format string, latency int64) bool {
+// NextSeq 分配下一个流水号。接入管道先取流水号再更新主题树，这样树上的节点能记下最新一条消息的流水号。
+func (s *Store) NextSeq() uint64 {
+	s.seq++
+	return s.seq
+}
+
+// Add 把一条消息写入历史。leaf 是它在主题树里的末级节点，seq 是事先用 NextSeq 取好的流水号，
+// preview 和 format 是预先算好的缩略内容和格式，latency 是从发送到到达经过的毫秒数，算不出来时传 -1。
+// 因字节预算不足没能进入主题历史的消息，仍可能出现在“最近消息”列表里。
+func (s *Store) Add(env *Envelope, leaf *Node, seq uint64, preview, format string, latency int64) {
 	r := s.topics[leaf.ID]
 	if r == nil {
 		r = s.newRing(leaf)
@@ -412,18 +420,91 @@ func (s *Store) Add(env *Envelope, leaf *Node, preview, format string, latency i
 		payload = append(make([]byte, 0, s.cfg.MaxPayload), payload[:s.cfg.MaxPayload]...)
 		truncated = true
 	}
-	s.seq++
 	st := &Stored{
-		Seq: s.seq, Topic: env.Addr, RecvAt: env.RecvAt, QoS: env.QoS, Retain: env.Retain,
-		Size: len(env.Payload), Payload: payload, Truncated: truncated, Binary: env.Binary,
+		Seq: seq, Topic: env.Addr, Key: env.Key, RecvAt: env.RecvAt, QoS: env.QoS, Retain: env.Retain,
+		Size: len(env.Payload), Payload: payload, Truncated: truncated, Binary: env.Binary, Out: env.Out,
 		Preview: preview, Format: format, Latency: latency,
 	}
-	kept := s.push(r, st)
+	s.push(r, st)
 	s.pushRecent(st)
 	if st.refs > 0 {
 		s.bySeq[st.Seq] = st
 	}
-	return kept
+}
+
+// Latest 返回若干节点名下历史里最新的一条消息，没有消息时返回 nil。nodeIDs 是末级节点的编号。
+// 只比较每个主题的最后一条，主题再多也很快。调用方要已经持有读锁。
+func (s *Store) Latest(nodeIDs []uint64) *Stored {
+	var best *Stored
+	for _, id := range nodeIDs {
+		if r := s.topics[id]; r != nil && r.count > 0 {
+			if st := r.at(r.count - 1); best == nil || st.Seq > best.Seq {
+				best = st
+			}
+		}
+	}
+	return best
+}
+
+// LatestOf 返回“最近消息”列表里最新的一条，也就是整条连接收到的最新消息；没有消息时返回 nil。
+// 调用方要已经持有读锁。
+func (s *Store) LatestOf() *Stored {
+	if s.recLen == 0 {
+		return nil
+	}
+	return s.recent[(s.recHead+s.recLen-1)%len(s.recent)]
+}
+
+// Discard 丢掉若干主题的全部历史，它们占的条数和字节数随之归还。nodeIDs 是末级节点的编号。
+// 调用方要已经持有写锁。
+func (s *Store) Discard(nodeIDs []uint64) {
+	gone := make(map[*Stored]bool)
+	rings := 0
+	for _, id := range nodeIDs {
+		r := s.topics[id]
+		if r == nil {
+			continue
+		}
+		delete(s.topics, id)
+		rings++
+		for i := 0; i < r.count; i++ {
+			st := r.at(i)
+			gone[st] = true
+			s.addBytes(r, -int64(len(st.Payload)))
+			s.release(st)
+		}
+		s.usedMsgs -= int64(r.count)
+		if old := s.buckets[r.bucket]; old != nil {
+			delete(old, r)
+		}
+		r.buf, r.count, r.head = nil, 0, 0
+	}
+	if rings == 0 {
+		return
+	}
+	// 被丢掉的消息也不再出现在“最近消息”列表里。先挑到另一个切片里：
+	// 环形缓冲区的读位置和写位置可能绕回开头，就地压缩会盖掉还没读到的消息
+	kept := make([]*Stored, 0, s.recLen)
+	for i := 0; i < s.recLen; i++ {
+		st := s.recent[(s.recHead+i)%len(s.recent)]
+		if gone[st] {
+			s.release(st)
+		} else {
+			kept = append(kept, st)
+		}
+	}
+	clear(s.recent)
+	for i, st := range kept {
+		s.recent[i] = st
+	}
+	s.recHead, s.recLen = 0, len(kept)
+	// 上限堆里还有这些主题，整个重建一次
+	s.limits.items = s.limits.items[:0]
+	for _, r := range s.topics {
+		r.heapIdx = len(s.limits.items)
+		s.limits.items = append(s.limits.items, r)
+	}
+	heap.Init(&s.limits)
 }
 
 // ring 按末级节点编号取主题的环形缓冲区，没有返回 nil。

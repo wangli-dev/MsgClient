@@ -63,6 +63,31 @@ export interface Digest {
 }
 
 /**
+ * FieldInfo 是字段清单里的一项，也就是最近的一些消息里出现过的一个基本值字段。
+ */
+export interface FieldInfo {
+    /**
+     * 字段路径，和统计结果里的路径是同一种写法
+     */
+    "path": string;
+
+    /**
+     * 出现过的类型
+     */
+    "types": string[] | null;
+
+    /**
+     * 在取样的消息里出现的次数
+     */
+    "count": number;
+
+    /**
+     * 最新一次的取值，太长的截断
+     */
+    "sample": string;
+}
+
+/**
  * FieldPoint 是图表上的一个点。
  */
 export interface FieldPoint {
@@ -87,7 +112,7 @@ export interface FieldStat {
     "path": string;
 
     /**
-     * 出现次数
+     * 出现次数，数组按元素的个数算
      */
     "count": number;
 
@@ -100,6 +125,11 @@ export interface FieldStat {
      * 值为 null 的次数
      */
     "nulls": number;
+
+    /**
+     * 相对上一条消息，值变了的次数
+     */
+    "changes": number;
 
     /**
      * 是否出现过数字
@@ -145,14 +175,28 @@ export interface NodeInfo {
     "total": number;
     "leaves": number;
     "rate": number;
+
+    /**
+     * 名下最新一条消息的缩略内容，含所有下级
+     */
     "preview": string;
 
     /**
-     * 到达时间，毫秒时间戳，0 表示还没有消息
+     * 最新一条消息的到达时间，毫秒时间戳，0 表示还没有消息
      */
     "lastAt": number;
     "lastSize": number;
     "retain": boolean;
+
+    /**
+     * 最新一条消息的完整主题；就是本节点自己的消息时为空串
+     */
+    "lastFull": string;
+
+    /**
+     * 最新一条消息的流水号，没有消息时为 0；界面用它取内容和变化摘要
+     */
+    "lastSeq": number;
 
     /**
      * 直接子节点数
@@ -254,7 +298,7 @@ export interface StoreStats {
 }
 
 /**
- * TopicStats 是一批消息的字段统计。
+ * TopicStats 是一批消息里指定字段的统计。
  */
 export interface TopicStats {
     /**
@@ -288,14 +332,9 @@ export interface TopicStats {
     "to": number;
 
     /**
-     * 按出现次数从多到少
+     * 只含用户选中的字段，按选中的顺序排列；这些消息里没出现的字段也列出来
      */
     "fields": FieldStat[] | null;
-
-    /**
-     * 字段太多，超出的字段没有统计
-     */
-    "overflow": boolean;
 }
 
 /**

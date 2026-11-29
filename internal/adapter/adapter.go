@@ -13,6 +13,7 @@ import (
 // Outgoing 是要发出去的一条消息。
 type Outgoing struct {
 	Addr    string // 目标地址
+	Key     string // 消息的键，协议有这个概念时才有，例如 Kafka；其余为空
 	Payload []byte // 载荷的原始字节
 	QoS     byte   // 服务质量等级，协议不支持时忽略
 	Retain  bool   // 是否作为保留消息发送
@@ -25,6 +26,8 @@ type Events struct {
 	OnMessage func(env *core.Envelope) // 收到一条消息
 	OnUp      func()                   // 连接建立或重连成功
 	OnDown    func(reason error)       // 连接断开，reason 可能为空
+	// 连接还保持着，但出了要让用户知道的问题，例如要消费的主题在 Broker 上没有了。可以不设
+	OnError func(err error)
 }
 
 // Session 是一条已经建立的连接。
@@ -37,6 +40,23 @@ type Session interface {
 	Publish(msg Outgoing) error
 	// Close 关闭连接。
 	Close() error
+}
+
+// Status 是一条连接建立之后，从服务器或者底层连接那里得到的信息。
+// 能取到多少因协议而异，取不到的项是零值。
+type Status struct {
+	ClientID       string // 实际在用的客户端标识
+	AssignedID     bool   // 客户端标识是服务器分配的，不是配置里填的那个
+	SessionPresent bool   // 服务器上留着这个客户端之前的会话
+	ServerRef      string // 服务器在应答里附带的参考信息
+	LocalAddr      string // 本机这一端的地址
+	RemoteAddr     string // 服务器那一端的地址
+}
+
+// Reporter 由能报告连接状态的会话实现。上层先判断会话是不是 Reporter，不是就按什么都不知道处理。
+type Reporter interface {
+	// Status 返回这条连接当前的信息。
+	Status() Status
 }
 
 // TLSConfig 是 TLS 相关的设置。

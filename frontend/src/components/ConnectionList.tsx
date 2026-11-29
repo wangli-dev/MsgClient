@@ -1,12 +1,13 @@
-// 连接列表页：启动后首先看到的页面。双击打开连接，拖动排序，其余操作都在右键菜单里；可以按类型分组，也可以自己建分组。
+// 连接列表：启动后首先看到的页面，开了页签之后是会话页面最左边的一个抽屉。双击打开连接，拖动排序，其余操作都在右键菜单里；
+// 可以按类型分组，也可以自己建分组。鼠标停在一个连接上会浮出它的详情。
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { errMsg, svc } from '../api'
 import { fmtDateTime } from '../format'
 import { useStore } from '../store'
-import { addressText, newConnection, type Connection } from '../types'
+import { addressOf, addressText, newConnection, type Connection, typeOf } from '../types'
 import { ExplorerImportDialog } from './ExplorerImportDialog'
 import { Icon } from './Icon'
-import { Button, ConnectionIcon, ContextMenu, IconButton, Menu, StateBadge, type MenuItem } from './ui'
+import { Button, ConnectionIcon, ContextMenu, HoverCard, IconButton, Menu, StateBadge, useHoverAnchor, type MenuItem } from './ui'
 
 /** 连接列表的分组方式：不分组、按连接类型自动分组、用户自己的分组。 */
 type Grouping = 'none' | 'type' | 'custom'
@@ -19,14 +20,15 @@ type Row =
   | { kind: 'group'; name: string; count: number }
   | { kind: 'conn'; conn: Connection; odd: boolean; group: string }
 
-/** typeOf 是一个连接的类型，也是“按类型分组”时它所在的组。 */
-function typeOf(c: Connection): string {
-  if (c.protocol === 'ws') return 'WebSocket'
-  return c.mqtt.version === '5' ? 'MQTT 5.0' : 'MQTT 3.1.1'
+interface ListProps {
+  /** 是不是摆在抽屉里。抽屉里两边地方多，悬浮卡片放在行的右边；开始页上放在行的下面。 */
+  embedded?: boolean
+  /** 从列表里打开了一条连接之后调用。连接抽屉浮在主题上面时，用它把抽屉收回去。 */
+  onOpened?: () => void
 }
 
 /** ConnectionList 显示全部连接。 */
-export function ConnectionList() {
+export function ConnectionList({ embedded = false, onOpened }: ListProps) {
   const connections = useStore((s) => s.connections)
   const testing = useStore((s) => s.testing)
   const tabs = useStore((s) => s.tabs)
@@ -229,6 +231,12 @@ export function ConnectionList() {
     if (list && list.length > 0) toast(`已${from}导入 ${list.length} 个连接`)
   }
 
+  /** 打开一条连接，打开之后告诉外面一声。 */
+  const openConn = async (id: string) => {
+    await openTab(id)
+    onOpened?.()
+  }
+
   /** 把全部连接导出成一个文件。withPasswords 为 true 时带上密码。 */
   const exportAll = async (withPasswords: boolean) => {
     const n = await svc.ExportConnections([], withPasswords)
@@ -240,7 +248,7 @@ export function ConnectionList() {
     const index = connections.findIndex((x) => x.id === c.id)
     const running = !!testing[c.id]
     const items: MenuItem[] = [
-      { label: '打开', icon: 'link', onClick: () => void openTab(c.id) },
+      { label: '打开', icon: 'link', onClick: () => void openConn(c.id) },
       { label: '编辑…', icon: 'edit', title: '可以查看和修改保存的密码', onClick: () => setEditing(structuredClone(c)) },
       {
         label: '创建副本',
@@ -410,8 +418,9 @@ export function ConnectionList() {
               dragging={drag === row.conn.id}
               over={over === row.conn.id}
               sortable={q === ''}
+              hoverSide={embedded ? 'right' : 'bottom'}
               onSelect={() => setSelected(row.conn.id)}
-              onOpen={() => void openTab(row.conn.id)}
+              onOpen={() => void openConn(row.conn.id)}
               onMenu={(x, y) => setMenu({ x, y, conn: row.conn })}
               onDragStart={() => setDrag(row.conn.id)}
               onDragOverItem={() => setOver((cur) => (cur === row.conn.id ? cur : row.conn.id))}
@@ -451,6 +460,8 @@ interface ConnItemProps {
   over: boolean
   /** 现在能不能拖动排序。筛选着的时候拖动会打乱看不见的连接，所以不让拖。 */
   sortable: boolean
+  /** 悬浮卡片放在行的哪一边：开始页上两边都没有地方，放在下面；抽屉里放在右边。 */
+  hoverSide?: 'right' | 'bottom'
   onSelect: () => void
   onOpen: () => void
   onMenu: (x: number, y: number) => void
@@ -477,6 +488,7 @@ function ConnItem({
   dragging,
   over,
   sortable,
+  hoverSide = 'right',
   onSelect,
   onOpen,
   onMenu,
@@ -487,11 +499,13 @@ function ConnItem({
   onDrop,
 }: ConnItemProps) {
   const t = c.lastTest
+  const hover = useHoverAnchor(280)
   return (
+    <>
     <div
       className={'conn-item' + (odd ? ' is-odd' : '') + (selected ? ' is-selected' : '') + (opened ? ' is-open' : '') + (dragging ? ' is-dragging' : '') + (over ? ' is-drop' : '')}
       draggable={sortable}
-      title={`${c.name}${group && group !== UNGROUPED ? `\n分组：${group}` : ''}`}
+      {...hover.bind}
       onClick={onSelect}
       onDoubleClick={onOpen}
       onContextMenu={(e) => {
@@ -536,11 +550,78 @@ function ConnItem({
           <span className="muted">测试中…</span>
         ) : t ? (
           // 没测试过的连接什么都不标，免得每一行都是“未测试”
-          <span className={'test-mark ' + (t.ok ? 'ok' : 'bad')} title={`${t.message}（${fmtDateTime(t.at)}）`}>
-            {t.ok ? '测试通过' : '测试失败'}
-          </span>
+          <span className={'test-mark ' + (t.ok ? 'ok' : 'bad')}>{t.ok ? '测试通过' : '测试失败'}</span>
         ) : null}
       </span>
+    </div>
+    <HoverCard anchor={hover.anchor} placement={hoverSide} onClose={hover.close} onKeep={hover.keep} width={hoverSide === 'bottom' ? 460 : 380}>
+      <ConnHoverCard conn={c} group={group && group !== UNGROUPED ? group : ''} state={state} error={error} testing={testing} />
+    </HoverCard>
+    </>
+  )
+}
+
+interface HoverProps {
+  conn: Connection
+  /** 所在的分组；没有分组时是空串。 */
+  group?: string
+  state?: string
+  error?: string
+  testing?: boolean
+}
+
+/** ConnHoverCard 是鼠标停在一个连接上时浮出的详情：地址、账号、订阅、延迟字段、上次测试的结果，这些不用打开编辑窗口就能看到。 */
+export function ConnHoverCard({ conn: c, group = '', state, error, testing }: HoverProps) {
+  const subs = c.subscriptions ?? []
+  const pins = c.pins ?? []
+  const t = c.lastTest
+  const row = (k: string, v: React.ReactNode, cls = '') => (
+    <>
+      <span className="kv-k">{k}</span>
+      <span className={'kv-v ' + cls}>{v}</span>
+    </>
+  )
+  return (
+    <div className="conn-hover">
+      <div className="hover-card-head">
+        <span className="conn-hover-name ellipsis">
+          <ConnectionIcon icon={c.icon} color={c.color} size={15} />
+          {c.name}
+        </span>
+        <span className="tag">{typeOf(c)}</span>
+      </div>
+      <div className="kv-grid">
+        {row('地址', <span className="mono selectable">{addressOf(c)}</span>)}
+        {c.protocol === 'mqtt' && c.mqtt.clientId && row('客户端标识', <span className="mono">{c.mqtt.clientId}</span>)}
+        {c.protocol === 'mqtt' && c.mqtt.username && row('用户名', c.mqtt.username)}
+        {row('状态', state ? <StateBadge state={state} error={error} /> : testing ? '测试中…' : '没有打开')}
+        {t &&
+          row('上次测试', (
+            <span className={t.ok ? 'ok-text' : 'err-text'} title={t.message}>
+              {t.ok ? '通过' : '失败'}：{t.message}（{fmtDateTime(t.at)}，{t.millis} 毫秒）
+            </span>
+          ))}
+        {c.latencyField && row('延迟字段', <span className="mono">{c.latencyField}</span>)}
+        {group && row('分组', group)}
+        {pins.length > 0 && row('收藏的主题', `${pins.length} 个`)}
+        {row(
+          '订阅',
+          subs.length === 0 ? (
+            <span className="muted">没有</span>
+          ) : (
+            <span className="sub-chips">
+              {subs.slice(0, 6).map((s) => (
+                <span key={s.filter} className="sub-chip mono static">
+                  {s.filter}
+                  {s.qos > 0 && <span className="muted"> q{s.qos}</span>}
+                </span>
+              ))}
+              {subs.length > 6 && <span className="muted">还有 {subs.length - 6} 条</span>}
+            </span>
+          ),
+        )}
+      </div>
+      <div className="muted small conn-hover-foot">双击打开，右键更多操作</div>
     </div>
   )
 }

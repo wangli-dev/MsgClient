@@ -18,14 +18,16 @@ import (
 
 // v5Session 是 MQTT 5.0 的会话，基于 Eclipse Paho 的新库，它自带断线重连。
 type v5Session struct {
-	cm      *autopaho.ConnectionManager
-	cfg     Config
-	ev      adapter.Events
-	cancel  context.CancelFunc
-	mu      sync.Mutex
-	subs    map[string]byte // 当前生效的订阅，重连后按它恢复
-	errMu   sync.Mutex
-	connErr error // 最近一次连接失败的原因
+	cm       *autopaho.ConnectionManager
+	cfg      Config
+	ev       adapter.Events
+	cancel   context.CancelFunc
+	mu       sync.Mutex
+	subs     map[string]byte // 当前生效的订阅，重连后按它恢复
+	statusMu sync.Mutex
+	status   adapter.Status // 最近一次连接建立后得到的信息
+	errMu    sync.Mutex
+	connErr  error // 最近一次连接失败的原因
 }
 
 // dialV5 建立一条 MQTT 5.0 连接。
@@ -51,7 +53,8 @@ func dialV5(parent context.Context, cfg Config, ev adapter.Events) (adapter.Sess
 		CleanStartOnInitialConnection: cfg.CleanSession,
 		ConnectTimeout:                connectTimeout,
 		ReconnectBackoff:              autopaho.DefaultExponentialBackoff(),
-		OnConnectionUp: func(*autopaho.ConnectionManager, *paho.Connack) {
+		OnConnectionUp: func(_ *autopaho.ConnectionManager, ack *paho.Connack) {
+			s.noteConnack(ack)
 			go s.resubscribe()
 			ev.OnUp()
 		},
@@ -79,7 +82,11 @@ func dialV5(parent context.Context, cfg Config, ev adapter.Events) (adapter.Sess
 	// 底层连接自己建，以便套上读缓冲；WebSocket 的自定义请求头也在这里带上
 	wsHeaders := toHeader(cfg.Headers)
 	cc.AttemptConnection = func(ctx context.Context, c autopaho.ClientConfig, u *url.URL) (net.Conn, error) {
-		return openBufferedV5(ctx, u, c.TlsCfg, c.ConnectTimeout, wsHeaders)
+		conn, err := openBufferedV5(ctx, u, c.TlsCfg, c.ConnectTimeout, wsHeaders)
+		if err == nil {
+			s.noteAddrs(conn)
+		}
+		return conn, err
 	}
 	cm, err := autopaho.NewConnection(ctx, cc)
 	if err != nil {
@@ -110,6 +117,46 @@ func (s *v5Session) takeConnErr() error {
 	s.errMu.Lock()
 	defer s.errMu.Unlock()
 	return s.connErr
+}
+
+// noteConnack 记下服务器在连接应答里给的信息：是不是分配了客户端标识、有没有留着上次的会话。
+// 会话状态是这一次连接的，每连一次重新记；两端的地址是建连时记下的，照着带过来。
+func (s *v5Session) noteConnack(ack *paho.Connack) {
+	if ack == nil {
+		return
+	}
+	s.statusMu.Lock()
+	defer s.statusMu.Unlock()
+	st := adapter.Status{
+		ClientID: s.cfg.ClientID, SessionPresent: ack.SessionPresent,
+		LocalAddr: s.status.LocalAddr, RemoteAddr: s.status.RemoteAddr,
+	}
+	if p := ack.Properties; p != nil {
+		st.ServerRef = p.ServerReference
+		if p.AssignedClientID != "" {
+			st.AssignedID, st.ClientID = true, p.AssignedClientID
+		}
+	}
+	s.status = st
+}
+
+// noteAddrs 记下这条连接两端的地址。
+func (s *v5Session) noteAddrs(conn net.Conn) {
+	s.statusMu.Lock()
+	defer s.statusMu.Unlock()
+	if a := conn.LocalAddr(); a != nil {
+		s.status.LocalAddr = a.String()
+	}
+	if a := conn.RemoteAddr(); a != nil {
+		s.status.RemoteAddr = a.String()
+	}
+}
+
+// Status 返回这条连接当前的信息。
+func (s *v5Session) Status() adapter.Status {
+	s.statusMu.Lock()
+	defer s.statusMu.Unlock()
+	return s.status
 }
 
 // describeConnack 把服务器拒绝连接的应答码翻译成中文说明。
@@ -187,4 +234,7 @@ func (s *v5Session) Close() error {
 	return err
 }
 
-var _ adapter.Session = (*v5Session)(nil)
+var (
+	_ adapter.Session  = (*v5Session)(nil)
+	_ adapter.Reporter = (*v5Session)(nil)
+)

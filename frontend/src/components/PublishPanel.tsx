@@ -1,9 +1,13 @@
-// 发布面板：填写主题和内容发出去，并带一份可以复用的发送历史。
-import { useEffect, useRef, useState } from 'react'
+// 发布抽屉：填写主题和内容发出去，带一份可以复用的发送历史。
+// 从上到下是标题栏、主题和参数、内容编辑框，最下面才是“历史”和“发送”：挨着编辑框，写完就能发；历史在更下面，展开时往下长。
+// 支持变量替换（时间戳、自增数、随机数）和定时发送。
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { errMsg, hexToBytes, svc } from '../api'
 import { fmtDateTime, fmtTime, prettyJson, tryJson } from '../format'
 import { useStore } from '../store'
-import type { PublishRecord } from '../types'
+import { treeOf } from '../tree'
+import { type PublishRecord, type PublishRequest } from '../types'
+import { Icon } from './Icon'
 import { Button, IconButton } from './ui'
 
 type Mode = 'text' | 'json' | 'hex'
@@ -13,34 +17,83 @@ interface Props {
   connId: string
   /** mqtt 或 ws。 */
   protocol: string
-  /** 主题树里选中或指定的主题，变化时自动填进主题栏。 */
+  /** 连接是不是连着。没连着时不能发送，定时发送也会停下。 */
+  live: boolean
+  /** 主题树里选中的主题，变化时自动填进主题栏。 */
   topicHint: string | null
-  /** 用户从消息详情里点了“用作发送内容”。seq 每次加一，同样的内容也可以再次触发。 */
+  /** 用户从别处点了“用作发送内容”。seq 每次加一，同样的内容也可以再次触发。 */
   reuse: { seq: number; topic: string; text?: string; format?: string } | null
-  /** 为 true 时只留标题栏，表单收起来，把高度让给上面的统计。 */
-  collapsed?: boolean
-  /** 用户点了标题栏上的箭头，要展开或收起表单。 */
-  onToggle?: () => void
-  /** 用户打开或关上了发送历史。打开时占地方，外面可以趁机把表单调高一些。 */
-  onHistoryToggle?: (open: boolean) => void
+  /** 收起这个抽屉。 */
+  onClose: () => void
+  /** 用户打开或关上了发送历史。 */
+  onHistoryToggle: (open: boolean) => void
 }
 
-/** PublishPanel 是页面右下角的发布表单，可以收起。 */
-export function PublishPanel({ connId, protocol, topicHint, reuse, collapsed = false, onToggle, onHistoryToggle }: Props) {
-  const [topic, setTopic] = useState('')
-  const [payload, setPayload] = useState('')
-  const [mode, setMode] = useState<Mode>('json')
-  const [qos, setQos] = useState(0)
-  const [retain, setRetain] = useState(false)
-  const [binary, setBinary] = useState(false)
+/** 编辑框里的内容，抽屉收起来再打开还在。每个连接一份。 */
+interface Draft {
+  topic: string
+  payload: string
+  mode: Mode
+  qos: number
+  retain: boolean
+  binary: boolean
+  key: string
+}
+
+const drafts = new Map<string, Draft>()
+
+/** 变量替换的规则。只在打开了“变量”时才替换，免得内容里本来就有的花括号被改掉。 */
+const VARS: { name: string; title: string; make: (counter: number) => string }[] = [
+  { name: 'timestamp', title: '毫秒时间戳，例如 1795845334878', make: () => String(Date.now()) },
+  { name: 'datetime', title: '日期时间，例如 2026-11-28 10:20:30', make: () => fmtDateTime(Date.now()) },
+  { name: 'counter', title: '每次发送加一，从 1 开始', make: (n) => String(n) },
+  { name: 'uuid', title: '随机的一个 UUID', make: () => uuid() },
+  { name: 'rand', title: '0 到 1 之间的随机小数', make: () => Math.random().toFixed(6) },
+]
+
+/** 生成一个 UUID。 */
+function uuid(): string {
+  return '10000000-1000-4000-8000-100000000000'.replace(/[018]/g, (c) => (Number(c) ^ (crypto.getRandomValues(new Uint8Array(1))[0] & (15 >> (Number(c) / 4)))).toString(16))
+}
+
+/** 把内容里的 {{变量名}} 换成当时的值。 */
+function expandVars(text: string, counter: number): string {
+  return text.replace(/\{\{\s*(\w+)\s*\}\}/g, (whole, name: string) => {
+    const v = VARS.find((x) => x.name === name)
+    return v ? v.make(counter) : whole
+  })
+}
+
+/** PublishPanel 是底部的发布抽屉。 */
+export function PublishPanel({ connId, protocol, live, topicHint, reuse, onClose, onHistoryToggle }: Props) {
+  const saved = drafts.get(connId)
+  const [topic, setTopic] = useState(saved?.topic ?? '')
+  const [payload, setPayload] = useState(saved?.payload ?? '')
+  const [mode, setMode] = useState<Mode>(saved?.mode ?? 'json')
+  const [qos, setQos] = useState(saved?.qos ?? 0)
+  const [retain, setRetain] = useState(saved?.retain ?? false)
+  const [binary, setBinary] = useState(saved?.binary ?? false)
+  // 消息的键，Kafka 用它决定消息落到哪个分区；别的协议没有这个概念
+  const [key, setKey] = useState(saved?.key ?? '')
   const [sending, setSending] = useState(false)
   const [history, setHistory] = useState<PublishRecord[]>([])
   const [historyOpen, setHistoryOpen] = useState(false)
   const [starredOnly, setStarredOnly] = useState(false)
+  const [varsOn, setVarsOn] = useState(false)
+  const [timerOn, setTimerOn] = useState(false)
+  const [interval, setIntervalSec] = useState(1)
+  const [topicOptions, setTopicOptions] = useState<string[]>([])
   // 用户自己改过主题之后就不再跟着主题树自动填
   const topicEdited = useRef(false)
   const lastReuse = useRef(0)
+  // 自增变量用到几了
+  const counter = useRef(0)
   const toast = useStore((s) => s.toast)
+
+  // 编辑框里的内容记一份，抽屉收起来再打开还在
+  useEffect(() => {
+    drafts.set(connId, { topic, payload, mode, qos, retain, binary, key })
+  }, [connId, topic, payload, mode, qos, retain, binary, key])
 
   const loadHistory = async () => {
     try {
@@ -69,28 +122,63 @@ export function PublishPanel({ connId, protocol, topicHint, reuse, collapsed = f
     if (reuse.format === 'json') setMode('json')
   }, [reuse])
 
-  const send = async () => {
-    if (topic.trim() === '') return
-    if (mode === 'json' && tryJson(payload) === undefined && !window.confirm('内容不是合法的 JSON，仍然发送吗？')) return
+  /** 发送一次。quiet 为 true 是定时发送来的：内容不是合法的 JSON 时不弹确认框，直接按原样发。 */
+  const send = async (quiet = false): Promise<boolean> => {
+    // 通用 WebSocket 没有主题，其余的协议必须有
+    if (protocol !== 'ws' && topic.trim() === '') return false
+    const body = varsOn ? expandVars(payload, ++counter.current) : payload
+    if (mode === 'json' && tryJson(body) === undefined && !quiet && !window.confirm('内容不是合法的 JSON，仍然发送吗？')) return false
     setSending(true)
     try {
       const rec = await svc.Publish(connId, {
         topic: topic.trim(),
-        payload,
+        payload: body,
         encoding: mode === 'hex' ? 'hex' : 'utf8',
         format: mode,
         qos,
         retain,
         binary,
-      })
-      if (rec.error) toast(`发送失败：${rec.error}`, 'error')
+        key,
+      } as PublishRequest)
+      if (rec.error) {
+        toast(`发送失败：${rec.error}`, 'error')
+        return false
+      }
       await loadHistory()
+      return true
     } catch (e) {
       toast(`发送失败：${errMsg(e)}`, 'error')
+      return false
     } finally {
       setSending(false)
     }
   }
+
+  // 定时发送：每隔几秒发一次。发失败了、连接断了或者关掉抽屉里的开关，就停下
+  useEffect(() => {
+    if (!timerOn) return
+    if (!live) {
+      setTimerOn(false)
+      return
+    }
+    const seconds = Math.max(0.2, interval || 1)
+    let stopped = false
+    const timer = window.setInterval(() => {
+      if (stopped) return
+      void send(true).then((ok) => {
+        if (!ok && !stopped) {
+          setTimerOn(false)
+          stopped = true
+          toast('定时发送已经停下', 'error')
+        }
+      })
+    }, seconds * 1000)
+    return () => {
+      stopped = true
+      window.clearInterval(timer)
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [timerOn, interval, live, connId, topic, payload, mode, qos, retain, binary, varsOn])
 
   /** 从历史里取出一条记录填进表单。 */
   const fill = (rec: PublishRecord) => {
@@ -101,6 +189,7 @@ export function PublishPanel({ connId, protocol, topicHint, reuse, collapsed = f
     setQos(rec.qos)
     setRetain(rec.retain)
     setBinary(rec.binary)
+    setKey(rec.key ?? '')
   }
 
   /** 原样重发一条历史记录。 */
@@ -108,8 +197,8 @@ export function PublishPanel({ connId, protocol, topicHint, reuse, collapsed = f
     try {
       const out = await svc.Publish(connId, {
         topic: rec.topic, payload: rec.payload, encoding: rec.encoding, format: rec.format,
-        qos: rec.qos, retain: rec.retain, binary: rec.binary,
-      })
+        qos: rec.qos, retain: rec.retain, binary: rec.binary, key: rec.key ?? '',
+      } as PublishRequest)
       if (out.error) toast(`发送失败：${out.error}`, 'error')
       await loadHistory()
     } catch (e) {
@@ -132,143 +221,202 @@ export function PublishPanel({ connId, protocol, topicHint, reuse, collapsed = f
     }
   }
 
+  // JSON 模式下顺手校验一下内容，不用等到发送时才发现写错了
+  const jsonState = useMemo(() => {
+    if (mode !== 'json' || payload.trim() === '') return ''
+    if (varsOn && /\{\{\s*\w+\s*\}\}/.test(payload)) return '' // 带变量的内容替换之前没法判断
+    return tryJson(payload) === undefined ? 'bad' : 'ok'
+  }, [mode, payload, varsOn])
+
+  const toggleHistory = (open: boolean) => {
+    setHistoryOpen(open)
+    onHistoryToggle(open)
+  }
+
+  /** 主题输入框得到焦点时，把树上和发送历史里出现过的主题列出来供选择。 */
+  const listTopics = () => {
+    const set = new Set<string>()
+    for (const n of treeOf(connId).nodes.values()) if (n.own > 0) set.add(n.full)
+    for (const r of history) set.add(r.topic)
+    setTopicOptions([...set].sort())
+  }
+
   return (
-    <div className={'publish-panel' + (collapsed ? ' is-collapsed' : '')}>
-      <div className="panel-head">
-        {onToggle && (
-          <IconButton icon={collapsed ? 'chevronRight' : 'chevronDown'} title={collapsed ? '展开发布表单' : '收起发布表单'} onClick={onToggle} />
-        )}
+    <div className="publish-panel">
+      <div className="drawer-head">
         <span className="panel-title">发布</span>
         <span className="spacer" />
-        {!collapsed && (
-          <>
-            {(mode === 'json' || mode === 'hex') && (
-              <IconButton
-                icon="format"
-                title={mode === 'json' ? '格式化：美化 JSON 的缩进（Alt+Shift+F）' : '格式化：把十六进制整理成两个字一组（Alt+Shift+F）'}
-                disabled={payload.trim() === ''}
-                onClick={formatPayload}
-              />
-            )}
-            <IconButton
-              icon="history"
-              active={historyOpen}
-              title={history.length > 0 ? `发送历史，共 ${history.length} 条` : '发送历史'}
-              onClick={() => {
-                const next = !historyOpen
-                setHistoryOpen(next)
-                onHistoryToggle?.(next)
-              }}
+        <button
+          type="button"
+          className={'chip-btn' + (varsOn ? ' is-on' : '')}
+          title={'变量替换：把内容里的 ' + VARS.map((v) => `{{${v.name}}}`).join('、') + ' 换成当时的值（' + VARS.map((v) => v.title).join('；') + '）'}
+          onClick={() => setVarsOn((v) => !v)}
+        >
+          <Icon name="format" size={13} />
+          变量
+        </button>
+        <button
+          type="button"
+          className={'chip-btn' + (timerOn ? ' is-on' : '')}
+          title="定时发送：按设定的间隔反复发送，发失败了或者连接断了就停"
+          disabled={!live}
+          onClick={() => setTimerOn((v) => !v)}
+        >
+          <Icon name="timer" size={13} />
+          定时发送
+        </button>
+        {timerOn && (
+          <span className="timer-setup" title="每隔多少秒发一次">
+            每
+            <input
+              className="input input-sm input-num"
+              type="number"
+              min={0.2}
+              step={0.2}
+              value={interval}
+              onChange={(e) => setIntervalSec(Number(e.target.value) || 1)}
             />
-          </>
+            秒
+          </span>
         )}
-        <Button icon="send" kind="primary" disabled={collapsed || sending || topic.trim() === ''} title="发送（Ctrl+Enter）" onClick={() => void send()}>
-          发送
-        </Button>
+        <IconButton icon="close" title="收起发布抽屉" onClick={onClose} />
       </div>
-      {!collapsed && (
-        <div className="publish-body">
-          <div className="publish-form">
-            <input className="input mono" placeholder="主题" value={topic} onChange={(e) => { topicEdited.current = true; setTopic(e.target.value) }} />
-            <div className="publish-options">
-              <Seg mode={mode} onChange={setMode} />
-              {protocol === 'mqtt' ? (
-                <select className="input input-sm" title="服务质量：0 至多一次，1 至少一次，2 恰好一次" value={qos} onChange={(e) => setQos(Number(e.target.value))}>
-                  <option value={0}>QoS 0</option>
-                  <option value={1}>QoS 1</option>
-                  <option value={2}>QoS 2</option>
-                </select>
-              ) : (
-                <select
-                  className="input input-sm"
-                  title="帧类型。通用 WebSocket 不支持服务质量和保留标志"
-                  value={binary ? '1' : '0'} onChange={(e) => setBinary(e.target.value === '1')}>
-                  <option value="0">文本帧</option>
-                  <option value="1">二进制帧</option>
-                </select>
-              )}
-              {protocol === 'mqtt' && (
-                <label className="check">
-                  <input type="checkbox" checked={retain} onChange={(e) => setRetain(e.target.checked)} />
-                  retain
-                </label>
-              )}
-            </div>
-            <textarea
-              className="input textarea mono publish-payload"
-              spellCheck={false}
-              placeholder={mode === 'hex' ? '十六进制内容，例如 01 02 ff' : mode === 'json' ? '{"key": "value"}' : '消息内容'}
-              title="Ctrl+Enter 发送；JSON 和十六进制内容可以按 Alt+Shift+F 格式化"
-              value={payload}
-              onChange={(e) => setPayload(e.target.value)}
-              onKeyDown={(e) => {
-                if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') void send()
-                // 和常见的编辑器一样，Alt+Shift+F 格式化
-                if (e.altKey && e.shiftKey && e.key.toLowerCase() === 'f') {
-                  e.preventDefault()
-                  formatPayload()
-                }
-              }}
-            />
+      <div className="publish-form">
+        <div className="publish-row">
+          {protocol !== 'ws' && (
+            <>
+              <input
+                className="input mono grow"
+                list={'pub-topics-' + connId}
+                placeholder="主题"
+                spellCheck={false}
+                value={topic}
+                onFocus={listTopics}
+                onChange={(e) => {
+                  topicEdited.current = true
+                  setTopic(e.target.value)
+                }}
+              />
+              <datalist id={'pub-topics-' + connId}>
+                {topicOptions.map((t) => (
+                  <option key={t} value={t} />
+                ))}
+              </datalist>
+              <input
+                className="input mono input-key"
+                placeholder="键（可空）"
+                spellCheck={false}
+                value={key}
+                title="消息的键：同一个键的消息落进同一个分区，保证顺序；留空由 Broker 轮流分配"
+                onChange={(e) => setKey(e.target.value)}
+              />
+            </>
+          )}
+          <div className="seg">
+            {(['text', 'json', 'hex'] as Mode[]).map((m) => (
+              <button key={m} type="button" className={'seg-item' + (mode === m ? ' is-active' : '')} onClick={() => setMode(m)}>
+                {m === 'text' ? '文本' : m === 'json' ? 'JSON' : 'HEX'}
+              </button>
+            ))}
           </div>
-
-          {historyOpen && (
-            <div className="history">
-              <div className="history-bar">
-                <Button icon="star" active={starredOnly} onClick={() => setStarredOnly((s) => !s)}>
-                  只看收藏
-                </Button>
-                <Button
-                  icon="trash"
-                  onClick={() => {
-                    if (window.confirm('清空这个连接的发送历史？收藏的也会一起删除。')) {
-                      svc.ClearHistoryItems(connId)
-                        .then(() => loadHistory())
-                        .catch(() => undefined)
-                    }
-                  }}
-                >
-                  清空
-                </Button>
-              </div>
-              {shown.length === 0 && <div className="empty small">{starredOnly ? '还没有收藏的模板' : '还没有发送记录'}</div>}
-              {shown.map((rec) => (
-                <div key={rec.seq} className={'history-item' + (rec.error ? ' has-error' : '')}>
-                  <IconButton
-                    icon="star"
-                    title={rec.starred ? '取消收藏' : '收藏为模板，收藏的记录不会被淘汰'}
-                    active={rec.starred}
-                    onClick={() => void svc.ToggleHistoryStar(connId, rec.seq).then(loadHistory)}
-                  />
-                  <span className="history-time">{fmtTime(rec.time)}</span>
-                  <span className="history-topic mono ellipsis" title={rec.topic}>
-                    {rec.topic}
-                  </span>
-                  <span className={'history-preview mono ellipsis' + (rec.error ? ' err-text' : '')} title={rec.error || rec.payload}>
-                    {rec.error || rec.payload}
-                  </span>
-                  <span className="muted small">{fmtDateTime(rec.time)}</span>
-                  <Button onClick={() => fill(rec)}>载入</Button>
-                  <Button icon="send" title="原样重发" onClick={() => void resend(rec)} />
-                  <IconButton icon="trash" title="删除这条记录" onClick={() => void svc.DeleteHistoryItem(connId, rec.seq).then(loadHistory)} />
-                </div>
-              ))}
-            </div>
+          {protocol === 'mqtt' ? (
+            <select className="input input-sm" title="服务质量：0 至多一次，1 至少一次，2 恰好一次" value={qos} onChange={(e) => setQos(Number(e.target.value))}>
+              <option value={0}>QoS 0</option>
+              <option value={1}>QoS 1</option>
+              <option value={2}>QoS 2</option>
+            </select>
+          ) : (
+            <select className="input input-sm" title="帧类型。通用 WebSocket 不支持服务质量和保留标志" value={binary ? '1' : '0'} onChange={(e) => setBinary(e.target.value === '1')}>
+              <option value="0">文本帧</option>
+              <option value="1">二进制帧</option>
+            </select>
+          )}
+          {protocol === 'mqtt' && (
+            <label className="check">
+              <input type="checkbox" checked={retain} onChange={(e) => setRetain(e.target.checked)} />
+              retain
+            </label>
           )}
         </div>
-      )}
-    </div>
-  )
-}
+        <textarea
+          className="input textarea mono publish-payload"
+          spellCheck={false}
+          placeholder={mode === 'hex' ? '十六进制内容，例如 01 02 ff' : mode === 'json' ? '{"key": "value"}' : '消息内容'}
+          title="Ctrl+Enter 发送；JSON 和十六进制内容可以按 Alt+Shift+F 格式化"
+          value={payload}
+          onChange={(e) => setPayload(e.target.value)}
+          onKeyDown={(e) => {
+            if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') void send()
+            // 和常见的编辑器一样，Alt+Shift+F 格式化
+            if (e.altKey && e.shiftKey && e.key.toLowerCase() === 'f') {
+              e.preventDefault()
+              formatPayload()
+            }
+          }}
+        />
+        {/* 操作都在编辑框的正下方：历史在左，发送在右 */}
+        <div className="publish-foot">
+          <button type="button" className={'chip-btn' + (historyOpen ? ' is-on' : '')} title={history.length > 0 ? `发送历史，共 ${history.length} 条` : '发送历史'} onClick={() => toggleHistory(!historyOpen)}>
+            <Icon name="history" size={13} />
+            历史{history.length > 0 ? ` ${history.length}` : ''}
+            <Icon name={historyOpen ? 'chevronUp' : 'chevronDown'} size={12} />
+          </button>
+          {(mode === 'json' || mode === 'hex') && (
+            <IconButton icon="format" title={mode === 'json' ? '格式化：美化 JSON 的缩进（Alt+Shift+F）' : '格式化：把十六进制整理成两个字一组（Alt+Shift+F）'} disabled={payload.trim() === ''} onClick={formatPayload} />
+          )}
+          {jsonState !== '' && (
+            <span className={'json-state ' + jsonState} title={jsonState === 'ok' ? '内容是合法的 JSON' : '内容不是合法的 JSON，发送前会再确认一次'}>
+              {jsonState === 'ok' ? 'JSON 合法' : '不是合法的 JSON'}
+            </span>
+          )}
+          <span className="spacer" />
+          <Button kind="primary" icon="send" disabled={sending || (protocol !== 'ws' && topic.trim() === '') || !live} title="发送（Ctrl+Enter）" onClick={() => void send()}>
+            发送
+          </Button>
+        </div>
+      </div>
 
-function Seg({ mode, onChange }: { mode: Mode; onChange: (m: Mode) => void }) {
-  return (
-    <div className="seg">
-      {(['text', 'json', 'hex'] as Mode[]).map((m) => (
-        <button key={m} type="button" className={'seg-item' + (mode === m ? ' is-active' : '')} onClick={() => onChange(m)}>
-          {m === 'text' ? '文本' : m === 'json' ? 'JSON' : 'HEX'}
-        </button>
-      ))}
+      {historyOpen && (
+        <div className="history">
+          <div className="history-bar">
+            <Button icon="star" active={starredOnly} onClick={() => setStarredOnly((s) => !s)}>
+              只看收藏
+            </Button>
+            <Button
+              icon="trash"
+              onClick={() => {
+                if (window.confirm('清空这个连接的发送历史？收藏的也会一起删除。')) {
+                  svc.ClearHistoryItems(connId)
+                    .then(() => loadHistory())
+                    .catch(() => undefined)
+                }
+              }}
+            >
+              清空
+            </Button>
+            <span className="muted small">点“载入”把一条记录填回上面；收藏的记录不会被淘汰，可以当模板用</span>
+          </div>
+          <div className="history-list">
+            {shown.length === 0 && <div className="empty small">{starredOnly ? '还没有收藏的模板' : '还没有发送记录'}</div>}
+            {shown.map((rec) => (
+              <div key={rec.seq} className={'history-item' + (rec.error ? ' has-error' : '')}>
+                <IconButton icon="star" title={rec.starred ? '取消收藏' : '收藏为模板，收藏的记录不会被淘汰'} active={rec.starred} onClick={() => void svc.ToggleHistoryStar(connId, rec.seq).then(loadHistory)} />
+                <span className="history-time">{fmtTime(rec.time)}</span>
+                <span className="history-topic mono ellipsis" title={rec.topic}>
+                  {rec.topic}
+                </span>
+                <span className={'history-preview mono ellipsis' + (rec.error ? ' err-text' : '')} title={rec.error || rec.payload}>
+                  {rec.error || rec.payload}
+                </span>
+                <span className="muted small nowrap">{fmtDateTime(rec.time)}</span>
+                <Button onClick={() => fill(rec)}>载入</Button>
+                <Button icon="send" title="原样重发" disabled={!live} onClick={() => void resend(rec)} />
+                <IconButton icon="trash" title="删除这条记录" onClick={() => void svc.DeleteHistoryItem(connId, rec.seq).then(loadHistory)} />
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
     </div>
   )
 }

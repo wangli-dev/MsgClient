@@ -14,6 +14,8 @@ export interface TreeRow {
 export class TreeModel {
   /** 节点编号到节点摘要。 */
   readonly nodes = new Map<number, NodeInfo>()
+  /** 完整主题到节点编号。收藏的主题是按主题去找节点的，要有这个索引。 */
+  private idByFull = new Map<string, number>()
   /** 节点编号到它直接子节点的编号，按名称排序。 */
   readonly childIds = new Map<number, number[]>()
   /** 展开的节点，根节点的编号是 0。 */
@@ -68,6 +70,7 @@ export class TreeModel {
     for (const n of infos) {
       this.nodes.set(n.id, n)
       this.parentOf.set(n.id, parent)
+      this.idByFull.set(n.full, n.id)
     }
     this.childIds.set(parent, infos.map((n) => n.id))
     this.childCount.set(parent, infos.length)
@@ -94,6 +97,7 @@ export class TreeModel {
       for (const n of level.children ?? []) {
         this.nodes.set(n.id, n)
         this.parentOf.set(n.id, level.parent)
+        this.idByFull.set(n.full, n.id)
       }
       this.childIds.set(level.parent, (level.children ?? []).map((n) => n.id))
       this.childCount.set(level.parent, level.children?.length ?? 0)
@@ -103,6 +107,35 @@ export class TreeModel {
     this.touch()
   }
 
+  /** 按完整主题取节点编号，树上还没有这个主题时返回 0。 */
+  idOf(full: string): number {
+    return this.idByFull.get(full) ?? 0
+  }
+
+  /** 记下一个不在当前展开范围内的节点，例如收藏的主题。info 是它的摘要。 */
+  putNode(info: NodeInfo): void {
+    if (!this.nodes.has(info.id)) this.parentOf.set(info.id, 0)
+    this.nodes.set(info.id, info)
+    this.idByFull.set(info.full, info.id)
+  }
+
+  /** 一个节点的完整主题，取不到时返回空串。 */
+  fullOf(id: number): string {
+    return this.nodes.get(id)?.full ?? ''
+  }
+
+  /** forget 从界面上抹掉一个节点。 */
+  private forget(id: number): void {
+    const full = this.nodes.get(id)?.full
+    if (full !== undefined && this.idByFull.get(full) === id) this.idByFull.delete(full)
+    this.nodes.delete(id)
+    this.childIds.delete(id)
+    this.loaded.delete(id)
+    this.expanded.delete(id)
+    this.childCount.delete(id)
+    this.parentOf.delete(id)
+  }
+
   /** 需要重新取子节点的节点：正展开着，但子节点还没取回或者已经变多。 */
   nodesToLoad(): number[] {
     const out: number[] = []
@@ -110,6 +143,17 @@ export class TreeModel {
       if (!this.loaded.has(id)) out.push(id)
     }
     return out
+  }
+
+  /** 让根节点的子节点在下一轮轮询里重新取一遍。换了显示系统主题之类的设置之后用。 */
+  reloadRoot(): void {
+    this.loaded.delete(0)
+  }
+
+  /** 把一个节点的各级上级都标成展开的，选中的主题被收在中间哪一层时把它露出来。id 是节点编号。 */
+  reveal(id: number): void {
+    for (let cur = this.parentOf.get(id) ?? 0; cur !== 0; cur = this.parentOf.get(cur) ?? 0) this.expanded.add(cur)
+    this.touch()
   }
 
   /** 把一棵子树里的全部节点编号列出来，取消watch 时用。 */
@@ -135,13 +179,7 @@ export class TreeModel {
   collapse(id: number): void {
     this.expanded.delete(id)
     const gone = this.descendants(id)
-    for (const gid of gone) {
-      this.nodes.delete(gid)
-      this.childIds.delete(gid)
-      this.loaded.delete(gid)
-      this.expanded.delete(gid)
-      this.parentOf.delete(gid)
-    }
+    for (const gid of gone) this.forget(gid)
     this.loaded.delete(id)
     this.childCount.delete(id)
     this.childIds.set(id, [])
@@ -165,14 +203,7 @@ export class TreeModel {
       while (cur && !top.includes(cur.id)) cur = this.nodes.get(this.parentOf.get(cur.id) ?? 0)
       this.selected = cur?.id ?? 0
     }
-    for (const gid of gone) {
-      this.nodes.delete(gid)
-      this.childIds.delete(gid)
-      this.loaded.delete(gid)
-      this.expanded.delete(gid)
-      this.childCount.delete(gid)
-      this.parentOf.delete(gid)
-    }
+    for (const gid of gone) this.forget(gid)
     this.touch()
     return gone
   }
@@ -191,6 +222,7 @@ export class TreeModel {
     this.loaded.clear()
     this.expanded.clear()
     this.parentOf.clear()
+    this.idByFull.clear()
     this.expanded.add(0)
     this.selected = 0
     this.touch()

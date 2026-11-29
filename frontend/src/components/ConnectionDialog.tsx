@@ -2,7 +2,7 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import { errMsg, svc } from '../api'
 import { useStore } from '../store'
-import { COLORS, ICONS, kvToText, linesToText, textToKv, textToLines, type Connection, type ProbeReport, type Subscription } from '../types'
+import { COLORS, ICONS, kvToText, linesToText, textToKv, textToLines, type Connection, type KafkaTopic, type ProbeReport, type Subscription } from '../types'
 import { Icon } from './Icon'
 import { Button, Field, IconButton, KvEditor, Modal, SegTabs, StateBadge } from './ui'
 
@@ -25,7 +25,12 @@ function parseSubs(text: string): Subscription[] {
 export function ConnectionDialog({ conn, onClose }: { conn: Connection; onClose: () => void }) {
   const refresh = useStore((s) => s.refreshConnections)
   const toast = useStore((s) => s.toast)
-  const [draft, setDraft] = useState<Connection>(() => structuredClone(conn))
+  const [draft, setDraft] = useState<Connection>(() => {
+    const d = structuredClone(conn)
+    // 旧的连接配置里还没有 Kafka 这一块，补上默认值
+    if (!d.kafka) d.kafka = { brokers: [], secure: false, tls: null, username: '', mechanism: 'PLAIN', group: '', start: 'end', topics: [] }
+    return d
+  })
   const [password, setPassword] = useState('')
   // 密码框里显示的是不是明文；编辑已有的连接时，保存过的密码会填进框里，点眼睛才能看见
   const [showPassword, setShowPassword] = useState(false)
@@ -34,6 +39,11 @@ export function ConnectionDialog({ conn, onClose }: { conn: Connection; onClose:
   const [tab, setTab] = useState<Tab>('basic')
   const [subsText, setSubsText] = useState((conn.subscriptions ?? []).map((s) => `${s.filter} | ${s.qos}`).join('\n'))
   const [mqttHeaders, setMqttHeaders] = useState(conn.mqtt.headers ?? [])
+  // Kafka 的参数。Broker 地址一行一个；topics 是从 Broker 取回的主题清单，给“选主题”用
+  const [kafkaBrokersText, setKafkaBrokersText] = useState(linesToText(conn.kafka?.brokers ?? []))
+  const [kafkaTopics, setKafkaTopics] = useState<KafkaTopic[] | null>(null)
+  const [kafkaTopicsBusy, setKafkaTopicsBusy] = useState(false)
+  const [kafkaTopicsErr, setKafkaTopicsErr] = useState('')
   const [wsHeaders, setWsHeaders] = useState(conn.ws.headers ?? [])
   const [subprotocols, setSubprotocols] = useState(linesToText(conn.ws.subprotocols))
   const [includeText, setIncludeText] = useState(linesToText(conn.filter.include))
@@ -78,15 +88,38 @@ export function ConnectionDialog({ conn, onClose }: { conn: Connection; onClose:
     setDraft((d) => ({ ...d, mqtt: { ...d.mqtt, tls: { ...d.mqtt.tls, ...patch } } }))
   const setWsTls = (patch: Partial<Connection['ws']['tls']>) =>
     setDraft((d) => ({ ...d, ws: { ...d.ws, tls: { ...d.ws.tls, ...patch } } }))
+  const setKafka = (patch: Partial<Connection['kafka']>) => setDraft((d) => ({ ...d, kafka: { ...d.kafka, ...patch } }))
+  const setKafkaTls = (patch: Partial<Exclude<Connection['kafka']['tls'], null>>) =>
+    setDraft((d) => ({
+      ...d,
+      kafka: { ...d.kafka, tls: { insecure: false, caFile: '', certFile: '', keyFile: '', ...d.kafka.tls, ...patch } },
+    }))
 
   /** 把窗口上的内容整理成一个连接对象。 */
   const build = (): Connection => ({
     ...draft,
     mqtt: { ...draft.mqtt, broker: draft.mqtt.broker.trim(), headers: textToKv(kvToText(mqttHeaders)) },
     ws: { ...draft.ws, url: draft.ws.url.trim(), headers: textToKv(kvToText(wsHeaders)), subprotocols: textToLines(subprotocols) },
+    kafka: { ...draft.kafka, brokers: textToLines(kafkaBrokersText) },
     subscriptions: parseSubs(subsText),
     filter: { ...draft.filter, include: textToLines(includeText), exclude: textToLines(excludeText), containsAny: textToLines(containsText) },
   })
+
+  /** 从 Broker 取回主题清单，给“选主题”用。只读，不加入任何消费组。 */
+  const loadKafkaTopics = async () => {
+    setKafkaTopicsBusy(true)
+    setKafkaTopicsErr('')
+    try {
+      const list = await svc.KafkaTopics(build(), password)
+      setKafkaTopics(list ?? [])
+      if ((list ?? []).length === 0) setKafkaTopicsErr('Broker 上一个主题也没有')
+    } catch (e) {
+      setKafkaTopics(null)
+      setKafkaTopicsErr(errMsg(e))
+    } finally {
+      setKafkaTopicsBusy(false)
+    }
+  }
 
   const doTest = async () => {
     setBusy(true)
@@ -128,28 +161,64 @@ export function ConnectionDialog({ conn, onClose }: { conn: Connection; onClose:
     }
   }
 
-  const tlsFields = (which: 'mqtt' | 'ws'): ReactNode => {
-    const tls = draft[which].tls
+  const tlsFields = (which: 'mqtt' | 'ws' | 'kafka'): ReactNode => {
+    // Kafka 的证书设置可能是空的（没有开加密），这里给它一份默认的
+    const tls = draft[which].tls ?? { insecure: false, caFile: '', certFile: '', keyFile: '' }
+    const setTls = which === 'ws' ? setWsTls : which === 'kafka' ? setKafkaTls : setMqttTls
     return (
       <div className="tls-box">
         <label className="check">
-          <input type="checkbox" checked={tls.insecure} onChange={(e) => (which === 'ws' ? setWsTls : setMqttTls)({ insecure: e.target.checked })} />
+          <input type="checkbox" checked={tls.insecure} onChange={(e) => setTls({ insecure: e.target.checked })} />
           不校验服务器证书（自签证书时使用）
         </label>
         <Field label="CA 证书文件" hint="PEM 格式，可空">
-          <input className="input" value={tls.caFile} placeholder="留空用系统内置的根证书" onChange={(e) => (which === 'ws' ? setWsTls : setMqttTls)({ caFile: e.target.value.trim() })} />
+          <input className="input" value={tls.caFile} placeholder="留空用系统内置的根证书" onChange={(e) => setTls({ caFile: e.target.value.trim() })} />
         </Field>
         <div className="grid-2">
           <Field label="客户端证书" hint="PEM，双向认证时用">
-            <input className="input" value={tls.certFile} onChange={(e) => (which === 'ws' ? setWsTls : setMqttTls)({ certFile: e.target.value.trim() })} />
+            <input className="input" value={tls.certFile} onChange={(e) => setTls({ certFile: e.target.value.trim() })} />
           </Field>
           <Field label="客户端私钥" hint="PEM">
-            <input className="input" value={tls.keyFile} onChange={(e) => (which === 'ws' ? setWsTls : setMqttTls)({ keyFile: e.target.value.trim() })} />
+            <input className="input" value={tls.keyFile} onChange={(e) => setTls({ keyFile: e.target.value.trim() })} />
           </Field>
         </div>
       </div>
     )
   }
+
+  /** 用户名、密码和清除密码的那几项。MQTT 和 Kafka 都用，密码放在同一个状态里。 */
+  const authFields = (username: string, onUser: (v: string) => void): ReactNode => (
+    <>
+      <div className="grid-2">
+        <Field label="用户名" hint="可空">
+          <input className="input" autoComplete="off" value={username} onChange={(e) => onUser(e.target.value)} />
+        </Field>
+        <Field
+          label="密码"
+          hint={!draft.hasPassword ? undefined : passwordLoaded ? (password === '' ? '已清空，保存后不再保存密码' : '已保存，可以直接改') : '已保存，留空则不修改'}
+        >
+          <div className="input-group">
+            <input
+              className="input"
+              type={showPassword ? 'text' : 'password'}
+              autoComplete="new-password"
+              spellCheck={false}
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+            />
+            <IconButton icon={showPassword ? 'eyeOff' : 'eye'} title={showPassword ? '隐藏密码' : '显示密码'} disabled={password === ''} onClick={() => setShowPassword((v) => !v)} />
+          </div>
+        </Field>
+      </div>
+      {draft.hasPassword && (
+        <div className="row">
+          <Button icon="close" onClick={() => void doClearPassword()}>
+            清除已保存的密码
+          </Button>
+        </div>
+      )}
+    </>
+  )
 
   // 存储设置里留空表示用默认值
   const storeNum = (v: number) => (v > 0 ? String(v) : '')
@@ -185,6 +254,7 @@ export function ConnectionDialog({ conn, onClose }: { conn: Connection; onClose:
                 <select className="input" value={draft.protocol} onChange={(e) => set({ protocol: e.target.value })}>
                   <option value="mqtt">MQTT</option>
                   <option value="ws">通用 WebSocket</option>
+                  <option value="kafka">Kafka</option>
                 </select>
               </Field>
             </div>
@@ -212,7 +282,86 @@ export function ConnectionDialog({ conn, onClose }: { conn: Connection; onClose:
               </span>
             </div>
 
-            {draft.protocol === 'ws' ? (
+            {draft.protocol === 'kafka' ? (
+              <>
+                <Field label="Broker 地址" hint="一行一个，只写主机名时用 9092 端口">
+                  <textarea
+                    className="input textarea mono"
+                    rows={3}
+                    value={kafkaBrokersText}
+                    placeholder={'10.0.0.1:9092\nkafka2.example.com'}
+                    onChange={(e) => setKafkaBrokersText(e.target.value)}
+                  />
+                </Field>
+                <div className="grid-2">
+                  <Field label="认证方式">
+                    <select className="input" value={draft.kafka.mechanism || 'PLAIN'} onChange={(e) => setKafka({ mechanism: e.target.value })}>
+                      <option value="PLAIN">PLAIN</option>
+                      <option value="SCRAM-SHA-256">SCRAM-SHA-256</option>
+                      <option value="SCRAM-SHA-512">SCRAM-SHA-512</option>
+                    </select>
+                  </Field>
+                  <Field label="起始位置" hint="消费组还没有提交过位点时从哪里开始">
+                    <select className="input" value={draft.kafka.start || 'end'} onChange={(e) => setKafka({ start: e.target.value })}>
+                      <option value="end">最新：只看以后的消息</option>
+                      <option value="start">最早：把已有的消息也收进来</option>
+                    </select>
+                  </Field>
+                </div>
+                {authFields(draft.kafka.username, (v) => setKafka({ username: v }))}
+                <label className="check">
+                  <input
+                    type="checkbox"
+                    checked={draft.kafka.secure}
+                    onChange={(e) => {
+                      const base = draft.kafka.tls ?? { insecure: false, caFile: '', certFile: '', keyFile: '' }
+                      setKafka({ secure: e.target.checked, tls: e.target.checked ? { ...base } : null })
+                    }}
+                  />
+                  加密连接（TLS）
+                </label>
+                {draft.kafka.secure && tlsFields('kafka')}
+
+                <Field label="要消费的主题" hint="至少选一个；主题名就是 Broker 上的原名，带斜杠的也照写">
+                  <div className="kafka-topics">
+                    <div className="row">
+                      <Button icon="refresh" disabled={kafkaTopicsBusy || textToLines(kafkaBrokersText).length === 0} onClick={() => void loadKafkaTopics()} title="连上 Broker 看一眼有哪些主题。只读，不加入消费组">
+                        {kafkaTopicsBusy ? '正在取…' : kafkaTopics ? '重新取' : '从 Broker 取主题'}
+                      </Button>
+                      {(draft.kafka.topics ?? []).length > 0 && <span className="muted small">已选 {(draft.kafka.topics ?? []).length} 个</span>}
+                      {kafkaTopicsErr && <span className="err-text small">{kafkaTopicsErr}</span>}
+                    </div>
+                    {kafkaTopics && (
+                      <div className="kafka-topic-list">
+                        {kafkaTopics.map((t) => {
+                          const on = (draft.kafka.topics ?? []).includes(t.name)
+                          return (
+                            <label key={t.name} className={'kafka-topic' + (on ? ' is-on' : '')} title={`${t.name}\n${t.partitions} 个分区${on ? '，点一下去掉' : ''}`}>
+                              <input
+                                type="checkbox"
+                                checked={on}
+                                onChange={() => {
+                                  const cur = draft.kafka.topics ?? []
+                                  setKafka({ topics: on ? cur.filter((x) => x !== t.name) : [...cur, t.name] })
+                                }}
+                              />
+                              <span className="mono ellipsis">{t.name}</span>
+                              <span className="muted small nowrap">{t.partitions} 分区</span>
+                            </label>
+                          )
+                        })}
+                      </div>
+                    )}
+                    {(draft.kafka.topics ?? []).length > 0 && (
+                      <div className="muted small mono ellipsis" title={(draft.kafka.topics ?? []).join('、')}>
+                        {(draft.kafka.topics ?? []).join('、')}
+                      </div>
+                    )}
+                    <div className="muted small">取主题要连得上 Broker。每次打开连接用自己的临时消费组，不和线上的程序抢消息；消费组填了名字就和同名的组一起分摊消息。</div>
+                  </div>
+                </Field>
+              </>
+            ) : draft.protocol === 'ws' ? (
               <>
                 <Field label="地址" hint="以 ws:// 或 wss:// 开头">
                   <input className="input" value={draft.ws.url} placeholder="wss://example.com/ws" onChange={(e) => setWs({ url: e.target.value })} />
@@ -249,50 +398,12 @@ export function ConnectionDialog({ conn, onClose }: { conn: Connection; onClose:
                     <input className="input" type="number" min={0} value={draft.mqtt.keepAlive} onChange={(e) => setMqtt({ keepAlive: Number(e.target.value) })} />
                   </Field>
                 </div>
-                <div className="grid-2">
-                  <Field label="用户名">
-                    <input className="input" autoComplete="off" value={draft.mqtt.username} onChange={(e) => setMqtt({ username: e.target.value })} />
-                  </Field>
-                  <Field
-                    label="密码"
-                    hint={
-                      !draft.hasPassword
-                        ? undefined
-                        : passwordLoaded
-                          ? password === ''
-                            ? '已清空，保存后不再保存密码'
-                            : '已保存，可以直接改'
-                          : '已保存，留空则不修改'
-                    }
-                  >
-                    <div className="input-group">
-                      <input
-                        className="input"
-                        type={showPassword ? 'text' : 'password'}
-                        autoComplete="new-password"
-                        spellCheck={false}
-                        value={password}
-                        onChange={(e) => setPassword(e.target.value)}
-                      />
-                      <IconButton
-                        icon={showPassword ? 'eyeOff' : 'eye'}
-                        title={showPassword ? '隐藏密码' : '显示密码'}
-                        disabled={password === ''}
-                        onClick={() => setShowPassword((v) => !v)}
-                      />
-                    </div>
-                  </Field>
-                </div>
+                {authFields(draft.mqtt.username, (v) => setMqtt({ username: v }))}
                 <div className="row">
                   <label className="check">
                     <input type="checkbox" checked={draft.mqtt.cleanSession} onChange={(e) => setMqtt({ cleanSession: e.target.checked })} />
                     干净会话
                   </label>
-                  {draft.hasPassword && (
-                    <Button icon="close" onClick={() => void doClearPassword()}>
-                      清除已保存的密码
-                    </Button>
-                  )}
                 </div>
               </>
             )}
@@ -326,7 +437,7 @@ export function ConnectionDialog({ conn, onClose }: { conn: Connection; onClose:
                 <Button icon="bolt" disabled={busy} onClick={() => void doTest()}>
                   测试连接
                 </Button>
-                <span className="muted">只做连接和握手，不发布、不订阅，也不保存上面填的内容。</span>
+                <span className="muted">只做连接和握手（Kafka 再取一次主题清单），不发布、不消费，也不保存上面填的内容。</span>
               </div>
               {report && (
                 <div className={`test-report ${report.ok ? 'ok' : 'bad'}`}>
@@ -355,6 +466,8 @@ export function ConnectionDialog({ conn, onClose }: { conn: Connection; onClose:
         {tab === 'subs' && (
           draft.protocol === 'ws' ? (
             <div className="empty">通用 WebSocket 没有订阅的概念，连上后会收到服务端发来的每一帧。</div>
+          ) : draft.protocol === 'kafka' ? (
+            <div className="empty">Kafka 要消费的主题在“基本”页里选，这里不用填。</div>
           ) : (
             <>
               <Field label="连接后自动订阅" hint="一行一条，写成“主题过滤器 | 服务质量”，服务质量省略时为 0">

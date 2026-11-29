@@ -1,6 +1,6 @@
-// 全局状态：连接列表、页签、会话状态、弹窗和提示，以及界面布局的记住和恢复。
+// 全局状态：连接列表、页签、会话状态、各个会话开着哪些抽屉、弹窗和提示，以及界面布局的记住和恢复。
 import { create } from 'zustand'
-import { errMsg, onEvent, svc } from './api'
+import { dropPayloads, errMsg, onEvent, svc } from './api'
 import { dropTree } from './tree'
 import type { Connection, Layout, ProbeReport, SessionInfo, Settings } from './types'
 
@@ -19,6 +19,22 @@ interface TestEvent {
   report: ProbeReport
 }
 
+/** 右边一列里显示的内容。详情和统计跟着选中的主题走，客户端和录制是针对整条连接的。 */
+export type MainPane = 'detail' | 'stats' | 'clients' | 'record'
+
+/** 一个会话在界面上的状态：哪几列开着、右边一列显示什么。切到别的页签再切回来时照旧。 */
+export interface SessionUi {
+  /** 连接、主题、消息三个抽屉是不是开着。它们从左到右排在一起，可以同时开着。 */
+  conn: boolean
+  tree: boolean
+  messages: boolean
+  /** 右边一列（详情、统计、客户端、录制）是不是开着。关着时那里显示概览。 */
+  main: boolean
+  pane: MainPane
+  /** 底部的发布抽屉是不是开着。 */
+  publish: boolean
+}
+
 export interface StoreState {
   settings: Settings | null
   connections: Connection[]
@@ -27,9 +43,12 @@ export interface StoreState {
   activeTab: string | null
   /** 每个连接的会话状态。 */
   sessionStates: Record<string, SessionInfo>
+  /** 每个打开的连接在界面上的状态：哪几列开着。 */
+  sessionUi: Record<string, SessionUi>
+  /** 每个连接是不是正在录制。录制页和图标栏上的红点都看它。 */
+  recording: Record<string, boolean>
   /** 正在测试的连接，以桌面端发来的开始和结束事件为准。 */
   testing: Record<string, boolean>
-  sidebarOpen: boolean
   /** 正在新建或编辑的连接，为空表示没有打开编辑窗口。 */
   editing: Connection | null
   settingsOpen: boolean
@@ -44,7 +63,6 @@ export interface StoreState {
   openTab: (id: string) => Promise<void>
   closeTab: (id: string) => Promise<void>
   setActiveTab: (id: string) => void
-  toggleSidebar: (open?: boolean) => void
   setEditing: (conn: Connection | null) => void
   setSettingsOpen: (open: boolean) => void
   toast: (text: string, kind?: ToastKind) => void
@@ -54,6 +72,12 @@ export interface StoreState {
   saveLayout: (patch: Partial<Layout>) => void
   /** 按给定的顺序重新排列连接列表。 */
   reorderConnections: (ids: string[]) => Promise<void>
+  /** 取一个会话的界面状态。还没打开过的，按上次记住的样子给默认值。 */
+  uiOf: (id: string) => SessionUi
+  /** 改一个会话的界面状态。连接抽屉、右边一列和发布抽屉开没关会记下来，以后新打开的连接照这个来。 */
+  setUi: (id: string, patch: Partial<SessionUi>) => void
+  /** 记下某个连接现在是不是在录制。值没变的时候什么都不做，不触发重画。 */
+  markRecording: (id: string, on: boolean) => void
 }
 
 let toastSeq = 0
@@ -71,14 +95,20 @@ let removeListeners: (() => void)[] = []
 let layoutTimer = 0
 let layoutDraft: Partial<Layout> | null = null
 
+/** 按上次的布局给一个会话的界面状态定默认值：连接和主题抽屉开着，消息抽屉耗性能，默认关着；右边一列和发布抽屉上回开着就还开着。 */
+export function defaultUi(layout: Layout | undefined): SessionUi {
+  return { conn: !layout?.connClosed, tree: true, messages: false, main: !layout?.detailClosed, pane: 'detail', publish: !layout?.publishClosed }
+}
+
 export const useStore = create<StoreState>((set, get) => ({
   settings: null,
   connections: [],
   tabs: [],
   activeTab: null,
   sessionStates: {},
+  sessionUi: {},
+  recording: {},
   testing: {},
-  sidebarOpen: true,
   editing: null,
   settingsOpen: false,
   theme: 'dark',
@@ -147,8 +177,7 @@ export const useStore = create<StoreState>((set, get) => ({
     else set({ activeTab: id })
     try {
       const info = await svc.Connect(id)
-      // 连接列表只是启动器，页签打开后收起来，把宽度让给会话页面
-      set((s) => ({ sessionStates: { ...s.sessionStates, [id]: info }, sidebarOpen: false }))
+      set((s) => ({ sessionStates: { ...s.sessionStates, [id]: info } }))
     } catch (e) {
       get().toast(errMsg(e), 'error')
       // 连接没建立起来就不留一个空页签
@@ -161,9 +190,14 @@ export const useStore = create<StoreState>((set, get) => ({
 
   closeTab: async (id) => {
     dropTree(id)
+    dropPayloads(id)
     set((s) => {
       const tabs = s.tabs.filter((t) => t !== id)
-      return { tabs, activeTab: s.activeTab === id ? (tabs[tabs.length - 1] ?? null) : s.activeTab }
+      const sessionUi = { ...s.sessionUi }
+      delete sessionUi[id]
+      const recording = { ...s.recording }
+      delete recording[id]
+      return { tabs, sessionUi, recording, activeTab: s.activeTab === id ? (tabs[tabs.length - 1] ?? null) : s.activeTab }
     })
     try {
       await svc.ReleaseSession(id)
@@ -173,8 +207,6 @@ export const useStore = create<StoreState>((set, get) => ({
   },
 
   setActiveTab: (id) => set({ activeTab: id }),
-
-  toggleSidebar: (open) => set((s) => ({ sidebarOpen: open ?? !s.sidebarOpen })),
 
   setEditing: (conn) => set({ editing: conn }),
 
@@ -221,5 +253,25 @@ export const useStore = create<StoreState>((set, get) => ({
       get().toast(`保存连接顺序失败：${errMsg(e)}`, 'error')
       await get().refreshConnections()
     }
+  },
+
+  uiOf: (id) => useStore.getState().sessionUi[id] ?? defaultUi(useStore.getState().settings?.layout),
+
+  setUi: (id, patch) => {
+    set((s) => {
+      const sessionUi = { ...s.sessionUi }
+      // 没记录过的会话先按默认值建一条，免得补上去的这一项把别的项冲成零值
+      sessionUi[id] = { ...defaultUi(s.settings?.layout), ...(sessionUi[id] ?? {}), ...patch }
+      return { sessionUi }
+    })
+    // 这几块开着还是关着，记成以后新打开的连接的默认样子
+    if (patch.conn !== undefined) get().saveLayout({ connClosed: !patch.conn })
+    if (patch.main !== undefined) get().saveLayout({ detailClosed: !patch.main })
+    if (patch.publish !== undefined) get().saveLayout({ publishClosed: !patch.publish })
+  },
+
+  markRecording: (id, on) => {
+    if (useStore.getState().recording[id] === on) return
+    set((s) => ({ recording: { ...s.recording, [id]: on } }))
   },
 }))

@@ -83,6 +83,11 @@ func (h *host) ClipboardText() (string, bool) {
 	return h.app.Clipboard.Text()
 }
 
+// ShowInFolder 在系统的文件管理器里打开 path 所在的文件夹。path 是一个文件时，Windows 和 macOS 上会顺手选中它。
+func (h *host) ShowInFolder(path string) error {
+	return reveal(path)
+}
+
 // main 是程序入口：创建应用层和桌面应用，打开主窗口。
 func main() {
 	dataDir, err := os.UserConfigDir()

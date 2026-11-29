@@ -127,3 +127,22 @@ export function fmtLatency(ms: number, short = false): string {
 export function fmtNum(n: number): string {
   return n.toLocaleString('en-US')
 }
+
+/** 毫秒时间戳离现在多久，写成“刚刚”“12 秒前”这种简短的说法。now 是现在的毫秒时间戳。 */
+export function fmtAgo(ms: number, now: number = Date.now()): string {
+  if (!ms) return '还没有消息'
+  const diff = Math.max(0, now - ms)
+  if (diff < 5000) return '刚刚'
+  if (diff < 60000) return `${Math.floor(diff / 1000)} 秒前`
+  if (diff < 3600000) return `${Math.floor(diff / 60000)} 分钟前`
+  if (diff < 86400000) return `${Math.floor(diff / 3600000)} 小时前`
+  return fmtDateTime(ms)
+}
+
+/** 一段经过的时间写成 12:34 或者 1:02:03，用来显示录制了多久、连了多久。ms 是经过的毫秒数。 */
+export function fmtElapsed(ms: number): string {
+  const s = Math.max(0, Math.floor(ms / 1000))
+  const p = (n: number) => String(n).padStart(2, '0')
+  const h = Math.floor(s / 3600)
+  return h > 0 ? `${h}:${p(Math.floor((s % 3600) / 60))}:${p(s % 60)}` : `${p(Math.floor(s / 60))}:${p(s % 60)}`
+}

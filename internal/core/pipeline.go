@@ -22,14 +22,15 @@ type PipelineStats struct {
 }
 
 // Pipeline 是一条连接的接入管道：适配器把消息塞进队列，一个后台协程批量取出，
-// 依次做采集过滤、主题树计数和公平存储。
+// 依次做采集过滤、主题树计数和公平存储，录制开着的话再写进录制文件。
 type Pipeline struct {
 	queue        chan *Envelope
 	tree         *Tree
 	store        *Store
 	filter       atomic.Pointer[compiledFilter]
-	statsOn      atomic.Bool            // 是否统计各主题的频率和数量，关着时接收路径上不算速率
-	latencyField atomic.Pointer[string] // 从载荷的哪个字段取发送时间来算延迟；没有设置时不算
+	ratesOn      atomic.Bool              // 是否计算各主题的频率；关着时每秒不去扫活跃的节点
+	latencyField atomic.Pointer[string]   // 从载荷的哪个字段取发送时间来算延迟；没有设置时不算
+	recorder     atomic.Pointer[Recorder] // 消息录制器，没在录制时为空
 
 	mu        sync.RWMutex
 	received  atomic.Uint64
@@ -53,8 +54,11 @@ func NewPipeline(cfg StoreConfig) *Pipeline {
 
 // Push 把一条消息放进队列，在适配器的网络协程里调用，不会阻塞。
 // 队列已满时丢弃并计数，返回 false；这时接收速率已经超出处理能力，宁可丢也不能拖住网络协程。
+// 本程序自己发出去的消息（env.Out）也走这里进主题树和历史，但不算进接收速率和收到的总数。
 func (p *Pipeline) Push(env *Envelope) bool {
-	p.received.Add(1)
+	if !env.Out {
+		p.received.Add(1)
+	}
 	select {
 	case p.queue <- env:
 		return true
@@ -117,13 +121,23 @@ func (p *Pipeline) process(env *Envelope) {
 	if env.Binary {
 		format = "binary"
 	}
-	leaf := p.tree.Add(env.Addr, env.Retain, len(env.Payload), preview, env.RecvAt)
+	// 流水号要先于主题树分配：树上的节点要记下名下最新一条消息的流水号，界面用它取内容和变化摘要
+	seq := p.store.NextSeq()
+	leaf := p.tree.Add(env.Addr, env.Retain, len(env.Payload), preview, env.RecvAt, seq)
 	// 没有配置发送时间的字段就不解析载荷，延迟这项不花任何代价
 	latency := int64(-1)
 	if field := p.latencyField.Load(); field != nil {
 		latency = LatencyMillis(env.Payload, *field, env.RecvAt)
 	}
-	p.store.Add(env, leaf, preview, format, latency)
+	p.store.Add(env, leaf, seq, preview, format, latency)
+	// 录制开着才把消息交给录制器。录制器有自己的协程和队列，这里只是把消息放进队列，不等写盘
+	if rec := p.recorder.Load(); rec != nil {
+		dir := RecordIn
+		if env.Out {
+			dir = RecordOut
+		}
+		rec.Offer(&RecordItem{Env: env, Seq: seq, Latency: latency, Dir: dir})
+	}
 }
 
 // ticker 每秒结束一个统计周期，更新各节点的速率和整条连接的接收速率。
@@ -137,7 +151,7 @@ func (p *Pipeline) ticker(ctx context.Context) {
 		case <-t.C:
 			p.mu.Lock()
 			// 频率统计关着时不算：这一步每秒要过一遍所有活跃的节点，主题多、消息密时是笔不小的开销
-			if p.statsOn.Load() {
+			if p.ratesOn.Load() {
 				p.tree.Tick(1)
 			}
 			p.mu.Unlock()
@@ -157,10 +171,17 @@ func (p *Pipeline) Read(fn func(tree *Tree, store *Store)) {
 	fn(p.tree, p.store)
 }
 
-// SetStats 打开或关闭各主题的频率和数量统计。打开时先把速率基准对齐到当前，
+// Write 在写锁的保护下修改主题树和存储，供界面执行清空这类操作。
+func (p *Pipeline) Write(fn func(tree *Tree, store *Store)) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	fn(p.tree, p.store)
+}
+
+// SetRates 打开或关闭各主题的频率统计。打开时先把速率基准对齐到当前，
 // 这样第一个统计周期算出来的速率不会把关着期间的消息都算进去。
-func (p *Pipeline) SetStats(on bool) {
-	p.statsOn.Store(on)
+func (p *Pipeline) SetRates(on bool) {
+	p.ratesOn.Store(on)
 	if on {
 		p.mu.Lock()
 		p.tree.SyncRates()
@@ -168,9 +189,9 @@ func (p *Pipeline) SetStats(on bool) {
 	}
 }
 
-// StatsOn 返回各主题的频率和数量统计是否开着。
-func (p *Pipeline) StatsOn() bool {
-	return p.statsOn.Load()
+// RatesOn 返回各主题的频率统计是否开着。
+func (p *Pipeline) RatesOn() bool {
+	return p.ratesOn.Load()
 }
 
 // SetLatencyField 设置从载荷的哪个字段取发送时间来算延迟，为空表示不算。
@@ -180,6 +201,12 @@ func (p *Pipeline) SetLatencyField(field string) {
 		return
 	}
 	p.latencyField.Store(&field)
+}
+
+// SetRecorder 换上或撤掉消息录制器，rec 为空表示停止往录制器里送消息。
+// 旧录制器的收尾由调用方负责，这里只换指针。
+func (p *Pipeline) SetRecorder(rec *Recorder) {
+	p.recorder.Store(rec)
 }
 
 // SetFilter 更新采集过滤条件，立即生效。

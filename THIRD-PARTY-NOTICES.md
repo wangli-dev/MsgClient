@@ -1,7 +1,7 @@
 # 第三方软件声明
 
 MsgClient 自身以 [Apache License 2.0](LICENSE) 发布。下面列出它直接依赖的主要第三方软件及其许可证。
-许可证信息取自各软件包内附的许可证文件，核实日期为 2026-11-27。
+许可证信息取自各软件包内附的许可证文件，核实日期为 2026-11-27，2026-11-29 补登 Kafka 相关依赖。
 
 ## 桌面端（Go）
 
@@ -16,6 +16,11 @@ MsgClient 自身以 [Apache License 2.0](LICENSE) 发布。下面列出它直接
 | zalando/go-keyring | v0.2.6 | MIT |
 | golang.org/x/net | v0.60.0 | BSD-3-Clause |
 | go-ole/go-ole | v1.3.0 | MIT |
+| twmb/franz-go（Kafka 客户端） | v1.22.3 | BSD-3-Clause |
+| twmb/franz-go/pkg/kmsg（Kafka 协议消息） | v1.15.2 | BSD-3-Clause |
+| klauspost/compress（franz-go 的传递依赖） | v1.20.3 | BSD-3-Clause |
+| pierrec/lz4/v4（franz-go 的传递依赖） | v4.1.33 | BSD-3-Clause |
+| golang.org/x/crypto（SCRAM 认证） | v0.51.0 | BSD-3-Clause |
 
 Paho 的两个库是双协议，本项目按 EDL-1.0（BSD 类）的条款使用。
 

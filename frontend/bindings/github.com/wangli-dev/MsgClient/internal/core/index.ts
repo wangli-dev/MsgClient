@@ -4,6 +4,7 @@
 export type {
     CaptureFilter,
     Digest,
+    FieldInfo,
     FieldPoint,
     FieldStat,
     NodeInfo,

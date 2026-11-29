@@ -1,6 +1,7 @@
 package app
 
 import (
+	"errors"
 	"strings"
 
 	"github.com/wangli-dev/MsgClient/internal/core"
@@ -12,7 +13,7 @@ type BranchLevel struct {
 	Children []core.NodeInfo `json:"children"`
 }
 
-// MessageDigest 说明一条消息相对同主题上一条消息变了什么，消息列表用它代替内容的前半段。
+// MessageDigest 说明一条消息相对同主题上一条消息变了什么。
 // 只在消息被显示出来时才计算，接收消息时不花代价。
 type MessageDigest = core.Digest
 
@@ -69,23 +70,38 @@ func (a *App) TreeBranch(id string, node uint64, maxNodes int) ([]BranchLevel, b
 	return levels, full, nil
 }
 
-// SetTreeStats 打开或关闭这个连接各主题的频率和数量统计，并且记为以后新打开的连接的默认值。
-func (a *App) SetTreeStats(id string, on bool) error {
+// TreeByTopics 按完整主题取一批节点的摘要，收藏的主题靠它显示在主题树的最上面。
+// 主题在树上还没出现过时结果里没有它。这些节点也会登记为“正在显示”，之后由 TreeUpdates 提供刷新。
+func (a *App) TreeByTopics(id string, topics []string) ([]core.NodeInfo, error) {
+	s, err := a.session(id)
+	if err != nil {
+		return nil, err
+	}
+	var out []core.NodeInfo
+	s.pipe.Read(func(t *core.Tree, _ *core.Store) {
+		for _, topic := range topics {
+			if n := t.Find(topic); n != nil {
+				out = append(out, t.Info(n))
+			}
+		}
+	})
+	s.watch(out)
+	return out, nil
+}
+
+// SetTreeRates 打开或关闭这个连接各主题的频率统计，并且记为以后新打开的连接的默认值。
+// 统计各主题的频率要每秒把所有活跃的节点过一遍，关着的时候桌面端不算。
+func (a *App) SetTreeRates(id string, on bool) error {
 	s, err := a.session(id)
 	if err != nil {
 		return err
 	}
-	s.pipe.SetStats(on)
-	// 刚切换过统计开关，界面上正在显示的节点要整体刷新一遍：把它们记下的修订号作废，下一次轮询就会全部报上去
-	s.mu.Lock()
-	for id, w := range s.watched {
-		w.mod = ^uint32(0)
-		s.watched[id] = w
-	}
-	s.mu.Unlock()
+	s.pipe.SetRates(on)
+	// 刚切换过，界面上正在显示的节点要整体刷新一遍：把它们记下的修订号作废，下一次轮询就会全部报上去
+	s.unvalidate()
 	st := a.store.Settings()
-	if st.TreeStats != on {
-		st.TreeStats = on
+	if st.TreeRates != on {
+		st.TreeRates = on
 		return a.store.SaveSettings(st)
 	}
 	return nil
@@ -116,7 +132,7 @@ func (a *App) SetLatencyField(id, field string) error {
 }
 
 // MessageDigests 计算一批消息相对各自主题里上一条消息的变化。只对传进来的消息做解析，
-// 所以只有列表里看得见的那几行有开销。已经被淘汰出历史的消息不会出现在结果里。
+// 所以只有显示出来的那几行有开销。已经被淘汰出历史的消息不会出现在结果里。
 func (a *App) MessageDigests(id string, seqs []uint64) (map[uint64]MessageDigest, error) {
 	s, err := a.session(id)
 	if err != nil {
@@ -137,4 +153,105 @@ func (a *App) MessageDigests(id string, seqs []uint64) (map[uint64]MessageDigest
 		}
 	})
 	return out, nil
+}
+
+// LatestMessage 返回一个节点名下（含它所有下级）最新的一条消息，详情面板跟着它刷新。
+// node 是节点编号，0 表示整条连接。knownSeq 是界面手上那条的流水号：最新的一条还是它时，返回的内容里没有载荷、流水号是 0，
+// 这样消息没到新的时轮询只传一个很小的应答。名下还没有消息时也是这样。
+func (a *App) LatestMessage(id string, node uint64, knownSeq uint64) (MessageDetail, error) {
+	s, err := a.session(id)
+	if err != nil {
+		return MessageDetail{}, err
+	}
+	var out MessageDetail
+	s.pipe.Read(func(t *core.Tree, st *core.Store) {
+		var m *core.Stored
+		if node == 0 {
+			m = st.LatestOf()
+		} else {
+			m = st.Latest(t.LeafIDs(node))
+		}
+		if m == nil || m.Seq == knownSeq {
+			return
+		}
+		out = MessageDetail{Info: toInfo(m), Payload: m.Payload}
+	})
+	return out, nil
+}
+
+// PrevSeq 返回一条消息在它自己主题里的前一条的流水号，详情面板对比两条消息时用。
+// 它是这个主题最早的一条，或者这条消息已经不在历史里时返回 0。
+func (a *App) PrevSeq(id string, seq uint64) (uint64, error) {
+	s, err := a.session(id)
+	if err != nil {
+		return 0, err
+	}
+	var prev uint64
+	s.pipe.Read(func(t *core.Tree, st *core.Store) {
+		cur := st.Get(seq)
+		if cur == nil {
+			return
+		}
+		if leaf := t.Find(cur.Topic); leaf != nil {
+			if p := st.Prev(leaf.ID, seq); p != nil {
+				prev = p.Seq
+			}
+		}
+	})
+	return prev, nil
+}
+
+// ClearBranch 清空一个节点及其所有下级的消息：计数归零，历史消息丢掉，主题本身还在树上。node 是节点编号。
+// 发送历史和别的分支不受影响。
+func (a *App) ClearBranch(id string, node uint64) error {
+	s, err := a.session(id)
+	if err != nil {
+		return err
+	}
+	s.pipe.Write(func(t *core.Tree, st *core.Store) {
+		// 先找出这个分支里存着消息的主题，清掉它们的历史；再清主题树上的计数
+		st.Discard(t.LeafIDs(node))
+		t.ClearBranch(node)
+	})
+	return nil
+}
+
+// FieldSchema 列出一个节点名下最近的一些消息里出现过的字段，供用户勾选要统计哪些。
+// node 是节点编号，0 表示整个连接。第二个值表示字段太多、没有列全。
+func (a *App) FieldSchema(id string, node uint64) ([]core.FieldInfo, bool, error) {
+	s, err := a.session(id)
+	if err != nil {
+		return nil, false, err
+	}
+	var msgs []*core.Stored
+	s.pipe.Read(func(t *core.Tree, st *core.Store) { msgs = st.Newest(t.LeafIDs(node), core.SchemaSampleMessages) })
+	fields, overflow := core.Schema(msgs)
+	return fields, overflow, nil
+}
+
+// TopicStats 统计一个节点名下（含所有下级）历史消息里指定的 JSON 字段。node 是节点编号，0 表示整个连接；
+// fields 是要统计的字段路径，一个都没选时只统计消息条数；maxMessages 是最多统计最新的多少条，不超过 0 时按上限算。
+func (a *App) TopicStats(id string, node uint64, fields []string, maxMessages int) (core.TopicStats, error) {
+	s, err := a.session(id)
+	if err != nil {
+		return core.TopicStats{}, err
+	}
+	if maxMessages <= 0 || maxMessages > core.StatMaxMessages {
+		maxMessages = core.StatMaxMessages
+	}
+	// 统计在只读锁外面做，不耽误后台往主题树和历史里写新消息。取到的是消息指针的新切片，
+	// 消息内容在存储里不会被原地修改，淘汰只是撤掉引用。
+	var msgs []*core.Stored
+	s.pipe.Read(func(t *core.Tree, st *core.Store) { msgs = st.Newest(t.LeafIDs(node), maxMessages) })
+	return core.Analyze(msgs, fields, statPoints), nil
+}
+
+// TogglePin 收藏或者取消收藏一个连接的一个主题。收藏的主题显示在主题树的最上面，随连接保存。topic 是完整的主题。
+// 返回收藏之后的状态：true 表示已收藏。
+func (a *App) TogglePin(id, topic string) (bool, error) {
+	topic = strings.TrimSpace(topic)
+	if topic == "" {
+		return false, errors.New("主题不能为空")
+	}
+	return a.store.TogglePin(id, topic)
 }

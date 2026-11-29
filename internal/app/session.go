@@ -4,10 +4,16 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
+	"fmt"
+	"strconv"
+	"strings"
 	"sync"
+	"time"
 
 	"github.com/wangli-dev/MsgClient/internal/adapter"
+	"github.com/wangli-dev/MsgClient/internal/adapter/kafka"
 	"github.com/wangli-dev/MsgClient/internal/adapter/mqtt"
 	"github.com/wangli-dev/MsgClient/internal/adapter/ws"
 	"github.com/wangli-dev/MsgClient/internal/core"
@@ -20,6 +26,14 @@ const (
 	StateReconnecting = "reconnecting" // 断线后正在自动重连
 	StateDisconnected = "disconnected" // 已断开
 )
+
+// clientEventFilters 是 Broker 报告客户端上下线事件的主题。EMQX 一类的 Broker 在客户端连上和断开时，
+// 往这两个主题上发一条消息，内容里有客户端标识、用户名、地址等。
+// 过滤器里的 + 只匹配一级，客户端标识里带斜杠的事件收不到；这类标识很少见，多数 Broker 也不允许。
+var clientEventFilters = []string{
+	"$SYS/brokers/+/clients/+/connected",
+	"$SYS/brokers/+/clients/+/disconnected",
+}
 
 // SessionInfo 是会话的当前状态，发给界面。
 type SessionInfo struct {
@@ -47,19 +61,24 @@ type session struct {
 	dialing bool // 正在重新建立连接
 	state   string
 	errMsg  string
+	upAt    time.Time            // 最近一次连上的时间
 	watched map[uint64]watchInfo // 正在被界面显示的节点
+
+	clientsMu    sync.Mutex
+	clientEvents bool                   // 是不是在监听 Broker 的客户端上下线事件
+	clients      map[string]*ClientInfo // 知道的其他客户端，按客户端标识；本程序自己不在里面
 }
 
 // newSession 建立连接并启动接入管道。失败时不留下任何后台协程。
 func (a *App) newSession(c Connection, password string) (*session, error) {
 	storeCfg := c.Store
 	storeCfg.Normalize()
-	s := &session{app: a, conn: c, watched: make(map[uint64]watchInfo), state: StateConnecting}
+	s := &session{app: a, conn: c, watched: make(map[uint64]watchInfo), state: StateConnecting, clients: make(map[string]*ClientInfo)}
 	s.pipe = core.NewPipeline(storeCfg)
 	s.pipe.SetFilter(&c.Filter)
 	s.pipe.SetLatencyField(c.LatencyField)
-	// 各主题的频率和数量统计默认是关的：它每秒要把所有活跃的节点过一遍，消息密、主题多时开销不小
-	s.pipe.SetStats(a.store.Settings().TreeStats)
+	// 各主题的频率统计默认是关的：它每秒要把所有活跃的节点过一遍，消息密、主题多时开销不小
+	s.pipe.SetRates(a.store.Settings().TreeRates)
 	s.pipe.Start()
 	a.emit("session:state", s.info())
 	if err := a.dial(s, c, password); err != nil {
@@ -69,22 +88,42 @@ func (a *App) newSession(c Connection, password string) (*session, error) {
 	return s, nil
 }
 
+// kafkaConfig 把连接里的 Kafka 参数整理成适配器要的形式。password 是从钥匙串里取出来的密码。
+func kafkaConfig(c Connection, password string) kafka.Config {
+	k := c.Kafka
+	return kafka.Config{
+		Brokers: k.Brokers, Topics: k.Topics, Group: k.Group, Start: k.Start,
+		Username: k.Username, Password: []byte(password), Mechanism: k.Mechanism, Secure: k.Secure, TLS: k.TLS,
+	}
+}
+
 // dial 按连接的参数建立连接，成功后把适配器会话交给 session，并恢复保存的订阅。
 // session 之前如果有过一次连接，那一次的会被替换掉。
 func (a *App) dial(s *session, c Connection, password string) error {
 	ctx, cancel := context.WithCancel(context.Background())
 	ev := adapter.Events{
-		OnMessage: func(env *core.Envelope) { s.pipe.Push(env) },
-		OnUp:      s.onUp,
-		OnDown:    s.onDown,
+		OnMessage: func(env *core.Envelope) {
+			// Broker 报告别的客户端连上或断开了：记到客户端列表里，不进主题树
+			if s.onClientEvent(env) {
+				return
+			}
+			s.pipe.Push(env)
+		},
+		OnUp:   s.onUp,
+		OnDown: s.onDown,
+		// 适配器报告的是错误值，界面上的状态说明收的是文本
+		OnError: func(err error) { s.setError(err.Error()) },
 	}
 	var sess adapter.Session
 	var err error
-	if c.Protocol == ProtocolWS {
+	switch c.Protocol {
+	case ProtocolWS:
 		sess, err = ws.Dial(ctx, ws.Config{
 			URL: c.WS.URL, Headers: kvMap(c.WS.Headers), Subprotocols: c.WS.Subprotocols, TLS: c.WS.TLS,
 		}, ev)
-	} else {
+	case ProtocolKafka:
+		sess, err = kafka.Dial(ctx, kafkaConfig(c, password), ev)
+	default:
 		var cfg mqtt.Config
 		if cfg, err = mqttConfig(c, password); err == nil {
 			sess, err = mqtt.Dial(ctx, cfg, ev)
@@ -108,10 +147,28 @@ func (a *App) dial(s *session, c Connection, password string) error {
 	if old != nil {
 		old()
 	}
+	// Kafka 的主题和分区在建连时就都知道了：先在主题树上把位置占好，还没有消息的主题也看得见
+	if layout, ok := sess.(interface{ Partitions() map[string]int32 }); ok {
+		s.pipe.Write(func(t *core.Tree, _ *core.Store) {
+			for topic, n := range layout.Partitions() {
+				for i := int32(0); i < n; i++ {
+					t.Touch(kafka.TopicAddr(topic, i))
+				}
+			}
+		})
+	}
 	// 连接后自动恢复保存的订阅，单条失败不影响其他订阅
 	for _, sub := range c.Subscriptions {
 		if err := sess.Subscribe(sub.Filter, sub.QoS); err != nil {
 			s.setError(err.Error())
+		}
+	}
+	// 之前开着客户端上下线事件的监听，换了一条连接之后要重新订阅
+	if s.listeningClientEvents() {
+		for _, f := range clientEventFilters {
+			if err := sess.Subscribe(f, 0); err != nil {
+				s.setError(fmt.Sprintf("订阅客户端上下线事件失败: %v", err))
+			}
 		}
 	}
 	return nil
@@ -162,6 +219,7 @@ func (s *session) closed() bool {
 func (s *session) onUp() {
 	s.mu.Lock()
 	s.state, s.errMsg = StateConnected, ""
+	s.upAt = time.Now()
 	s.mu.Unlock()
 	s.app.emit("session:state", s.info())
 }
@@ -184,7 +242,7 @@ func (s *session) onDown(reason error) {
 	s.app.emit("session:state", s.info())
 }
 
-// setError 记录一条不影响连接状态的信息。
+// setError 记下一条不影响连接状态的信息。
 func (s *session) setError(msg string) {
 	s.mu.Lock()
 	s.errMsg = msg
@@ -200,6 +258,7 @@ func (s *session) info() SessionInfo {
 }
 
 // close 断开连接并停止接入管道。主题树和历史消息保留，页签关掉时才释放；之后可以就地重新连接。
+// 录制开着的话先把它停掉，文件在该停的地方结尾。
 func (s *session) close() {
 	s.mu.Lock()
 	if s.closing {
@@ -210,6 +269,7 @@ func (s *session) close() {
 	s.state, s.errMsg = StateDisconnected, ""
 	sess := s.sess
 	s.mu.Unlock()
+	s.app.finishRecord(s)
 	if sess != nil {
 		_ = sess.Close()
 	}
@@ -220,6 +280,8 @@ func (s *session) close() {
 		cancel()
 	}
 	s.pipe.Stop()
+	// 连接断了，之前记下的其他客户端就不作数了
+	s.forgetClients()
 	s.app.emit("session:state", s.info())
 }
 
@@ -228,6 +290,17 @@ func (s *session) get() (adapter.Session, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.sess, s.sess != nil && !s.closing
+}
+
+// status 返回适配器报告的连接信息。适配器不支持时返回零值。
+func (s *session) status() adapter.Status {
+	s.mu.Lock()
+	sess := s.sess
+	s.mu.Unlock()
+	if r, ok := sess.(adapter.Reporter); ok {
+		return r.Status()
+	}
+	return adapter.Status{}
 }
 
 // watch 记录一批节点正在被界面显示，并记下它们此刻的修订号和子节点数。
@@ -239,13 +312,12 @@ func (s *session) watch(infos []core.NodeInfo) {
 	s.mu.Unlock()
 }
 
-// updated 返回被显示的节点里自上次以来需要刷新的那些。
+// updated 返回被显示的节点里自上次以来有变化的那些。
 //
-// 各主题的频率和数量统计开着时，节点有任何变化都要刷新。关着时数字不显示，只有子节点数变了才需要刷新：
-// 界面靠它发现一个节点下面新冒出来的下级。消息密、主题多的时候，这一项决定了界面每秒要重画多少行。
+// 主题树上每个节点都显示名下最新的消息，所以节点只要变了就要刷新。被显示的节点只有屏幕上那几十个，
+// 每一轮轮询把这一小撮节点过一遍，代价和消息量、主题总数都没关系。
 func (s *session) updated() []core.NodeInfo {
 	var out []core.NodeInfo
-	statsOn := s.pipe.StatsOn()
 	s.pipe.Read(func(t *core.Tree, _ *core.Store) {
 		s.mu.Lock()
 		defer s.mu.Unlock()
@@ -256,7 +328,7 @@ func (s *session) updated() []core.NodeInfo {
 				continue
 			}
 			kids := n.Kids()
-			if (statsOn && n.Mod != w.mod) || kids != w.kids {
+			if n.Mod != w.mod || kids != w.kids {
 				out = append(out, t.Info(n))
 			}
 			s.watched[id] = watchInfo{mod: n.Mod, kids: kids}
@@ -272,6 +344,199 @@ func (s *session) unwatch(ids []uint64) {
 		delete(s.watched, id)
 	}
 	s.mu.Unlock()
+}
+
+// unvalidate 把被显示的节点都标成“要刷新”，下一轮轮询会把它们整体报上去。切换了显示内容之后用，例如打开频率统计。
+func (s *session) unvalidate() {
+	s.mu.Lock()
+	for id, w := range s.watched {
+		w.mod = ^uint32(0)
+		s.watched[id] = w
+	}
+	s.mu.Unlock()
+}
+
+// listeningClientEvents 返回这个会话是不是在监听 Broker 的客户端上下线事件。
+func (s *session) listeningClientEvents() bool {
+	s.clientsMu.Lock()
+	defer s.clientsMu.Unlock()
+	return s.clientEvents
+}
+
+// setClientEvents 打开或关闭对客户端上下线事件的监听。打开时先清掉之前记下的客户端，免得把上一回的旧状态当成现在的。
+func (s *session) setClientEvents(on bool) {
+	s.clientsMu.Lock()
+	defer s.clientsMu.Unlock()
+	s.clientEvents = on
+	if on {
+		s.clients = make(map[string]*ClientInfo)
+	}
+}
+
+// onClientEvent 判断一条消息是不是 Broker 报告的客户端上下线事件，是的话记进客户端列表并返回 true。
+// 只在监听开着的时候认这些消息；没监听时它们和普通消息一样进主题树。
+func (s *session) onClientEvent(env *core.Envelope) bool {
+	if !s.listeningClientEvents() {
+		return false
+	}
+	id, event, ok := parseClientEvent(env.Addr)
+	if !ok {
+		return false
+	}
+	info := &ClientInfo{ID: id, Source: "event"}
+	switch event {
+	case "connected":
+		info.State = "connected"
+	case "disconnected":
+		info.State = "disconnected"
+	}
+	// 不同 Broker 发出来的内容差别很大，能认出多少算多少，认不出的留空
+	var p clientEventPayload
+	if json.Unmarshal(env.Payload, &p) == nil && p.ClientID != "" {
+		info.ID = p.ClientID
+	}
+	info.Username, info.IP, info.Node = p.Username, clientEventIP(p.IP), p.Node
+	info.ProtoVer, info.KeepAlive = clientEventProto(p.ProtoVer), p.KeepAlive
+	if at := clientEventTime(p.ConnectedAt); at > 0 {
+		info.ConnectedAt = at
+	} else if event == "connected" {
+		info.ConnectedAt = env.RecvAt.UnixMilli()
+	}
+	s.clientsMu.Lock()
+	if old := s.clients[info.ID]; old != nil {
+		// 下线事件里没有地址、版本这些，沿用之前记下的；从管理接口拿到的订阅也只有那里有，一样留着
+		if info.Subs = old.Subs; info.IP == "" {
+			info.IP = old.IP
+		}
+		if info.Username == "" {
+			info.Username = old.Username
+		}
+		if info.ProtoVer == "" {
+			info.ProtoVer = old.ProtoVer
+		}
+		if info.KeepAlive == 0 {
+			info.KeepAlive = old.KeepAlive
+		}
+		if info.Node == "" {
+			info.Node = old.Node
+		}
+		if info.ConnectedAt == 0 {
+			info.ConnectedAt = old.ConnectedAt
+		}
+	}
+	s.clients[info.ID] = info
+	s.clientsMu.Unlock()
+	return true
+}
+
+// clientEventPayload 是客户端上下线事件的内容。EMQX 发的是 JSON，字段名各版本略有出入，这里取交集。
+// 数值型的字段有的版本发数字、有的发文本，所以先用原样的 JSON 接住再分别解析。
+// 事件的内容不是 JSON 时各项都是零值，客户端标识就用主题里的那一段。
+type clientEventPayload struct {
+	ClientID    string          `json:"clientid"`
+	Username    string          `json:"username"`
+	IP          json.RawMessage `json:"ipaddress"`
+	ProtoVer    json.RawMessage `json:"proto_ver"`
+	KeepAlive   int             `json:"keepalive"`
+	ConnectedAt json.RawMessage `json:"connected_at"`
+	Node        string          `json:"node"`
+}
+
+// parseClientEvent 认出 Broker 的客户端上下线事件：$SYS/brokers/{节点}/clients/{客户端标识}/connected 或 disconnected。
+// 客户端标识里可以有斜杠，所以不能直接按斜杠切开，按开头和结尾来认，中间整段都是客户端标识。
+func parseClientEvent(topic string) (id, event string, ok bool) {
+	const head = "$SYS/brokers/"
+	if !strings.HasPrefix(topic, head) {
+		return "", "", false
+	}
+	rest := topic[len(head):]
+	slash := strings.IndexByte(rest, '/')
+	if slash < 0 {
+		return "", "", false
+	}
+	rest = rest[slash+1:]
+	const kids = "clients/"
+	if !strings.HasPrefix(rest, kids) {
+		return "", "", false
+	}
+	rest = rest[len(kids):]
+	for _, ev := range []string{"connected", "disconnected"} {
+		if strings.HasSuffix(rest, "/"+ev) {
+			return strings.TrimSuffix(rest, "/"+ev), ev, true
+		}
+	}
+	return "", "", false
+}
+
+// clientEventIP 把事件里的 ipaddress 写成常见的点分形式。EMQX 把 IPv4 的四个字节拼成一个整数发出来，
+// 有的版本直接发文本。认不出来时返回空串。
+func clientEventIP(raw json.RawMessage) string {
+	if len(raw) == 0 {
+		return ""
+	}
+	var n float64
+	if json.Unmarshal(raw, &n) == nil {
+		if n < 0 || n >= 1<<32 {
+			return ""
+		}
+		u := uint32(n)
+		return fmt.Sprintf("%d.%d.%d.%d", u>>24, (u>>16)&255, (u>>8)&255, u&255)
+	}
+	var s string
+	if json.Unmarshal(raw, &s) == nil {
+		return s
+	}
+	return ""
+}
+
+// clientEventProto 把事件里的协议版本号写成用户熟悉的样子，认不出来时返回空串。
+func clientEventProto(raw json.RawMessage) string {
+	if len(raw) == 0 {
+		return ""
+	}
+	var n float64
+	if json.Unmarshal(raw, &n) != nil {
+		var s string
+		if json.Unmarshal(raw, &s) == nil {
+			return s
+		}
+		return ""
+	}
+	switch int(n) {
+	case 3:
+		return "3.1"
+	case 4:
+		return "3.1.1"
+	case 5:
+		return "5.0"
+	}
+	return strconv.Itoa(int(n))
+}
+
+// clientEventTime 把事件里的 connected_at 换成毫秒时间戳。可能是秒或者毫秒的整数，也可能是文本。认不出来时返回 0。
+func clientEventTime(raw json.RawMessage) int64 {
+	if len(raw) == 0 {
+		return 0
+	}
+	var n float64
+	if json.Unmarshal(raw, &n) == nil {
+		switch {
+		case n >= 1e12:
+			return int64(n)
+		case n >= 1e8:
+			return int64(n * 1000)
+		}
+		return 0
+	}
+	var s string
+	if json.Unmarshal(raw, &s) == nil {
+		for _, layout := range []string{"2006-01-02 15:04:05", time.RFC3339} {
+			if t, err := time.ParseInLocation(layout, s, time.Local); err == nil {
+				return t.UnixMilli()
+			}
+		}
+	}
+	return 0
 }
 
 // mqttConfig 把界面上填的 MQTT 参数整理成适配器的配置。
