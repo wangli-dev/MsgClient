@@ -15,6 +15,9 @@ import (
 	"github.com/wangli-dev/MsgClient/internal/adapter"
 	"github.com/wangli-dev/MsgClient/internal/adapter/kafka"
 	"github.com/wangli-dev/MsgClient/internal/adapter/mqtt"
+	"github.com/wangli-dev/MsgClient/internal/adapter/rabbitmq"
+	"github.com/wangli-dev/MsgClient/internal/adapter/redis"
+	"github.com/wangli-dev/MsgClient/internal/adapter/rocketmq"
 	"github.com/wangli-dev/MsgClient/internal/adapter/ws"
 	"github.com/wangli-dev/MsgClient/internal/core"
 )
@@ -67,6 +70,15 @@ type session struct {
 	clientsMu    sync.Mutex
 	clientEvents bool                   // 是不是在监听 Broker 的客户端上下线事件
 	clients      map[string]*ClientInfo // 知道的其他客户端，按客户端标识；本程序自己不在里面
+
+	logMu  sync.Mutex
+	logs   []LogEntry // 这个连接的操作日志，从旧到新
+	server []LogEntry // 从服务器的日志追踪读回来的日志，从旧到新
+	logSeq int64      // 日志的流水号，两份日志共用
+	dialAt time.Time  // 最近一次开始建立连接的时间，连上之后用它在日志里写用时
+
+	traceMu sync.Mutex
+	trace   *traceRun // 正在进行的服务器日志追踪，没有时为空
 }
 
 // newSession 建立连接并启动接入管道。失败时不留下任何后台协程。
@@ -77,11 +89,15 @@ func (a *App) newSession(c Connection, password string) (*session, error) {
 	s.pipe = core.NewPipeline(storeCfg)
 	s.pipe.SetFilter(&c.Filter)
 	s.pipe.SetLatencyField(c.LatencyField)
+	// 配了翻译规则才解析载荷；进来之前先把规则装好，第一条消息就能带上翻译
+	s.pipe.SetMappings(c.Mappings)
 	// 各主题的频率统计默认是关的：它每秒要把所有活跃的节点过一遍，消息密、主题多时开销不小
 	s.pipe.SetRates(a.store.Settings().TreeRates)
 	s.pipe.Start()
+	s.log(LogConnect, LogInfo, "开始连接："+protocolLabel(c)+" "+connAddress(c))
 	a.emit("session:state", s.info())
 	if err := a.dial(s, c, password); err != nil {
+		s.log(LogConnect, LogFault, "连接失败："+err.Error())
 		s.pipe.Stop()
 		return nil, err
 	}
@@ -111,9 +127,15 @@ func (a *App) dial(s *session, c Connection, password string) error {
 		},
 		OnUp:   s.onUp,
 		OnDown: s.onDown,
-		// 适配器报告的是错误值，界面上的状态说明收的是文本
-		OnError: func(err error) { s.setError(err.Error()) },
+		// 适配器报告的是错误值，界面上的状态说明收的是文本。这类问题不常来，每条都记进日志
+		OnError: func(err error) {
+			s.setError(err.Error())
+			s.log(LogError, LogFault, err.Error())
+		},
 	}
+	s.mu.Lock()
+	s.dialAt = time.Now()
+	s.mu.Unlock()
 	var sess adapter.Session
 	var err error
 	switch c.Protocol {
@@ -123,6 +145,18 @@ func (a *App) dial(s *session, c Connection, password string) error {
 		}, ev)
 	case ProtocolKafka:
 		sess, err = kafka.Dial(ctx, kafkaConfig(c, password), ev)
+	case ProtocolRedis:
+		var cfg redis.Config
+		if cfg, err = redisConfig(c, password); err == nil {
+			sess, err = redis.Dial(ctx, cfg, ev)
+		}
+	case ProtocolRabbitMQ:
+		var cfg rabbitmq.Config
+		if cfg, err = rabbitConfig(c, password); err == nil {
+			sess, err = rabbitmq.Dial(ctx, cfg, ev)
+		}
+	case ProtocolRocketMQ:
+		sess, err = rocketmq.Dial(ctx, rocketConfig(c, password), ev)
 	default:
 		var cfg mqtt.Config
 		if cfg, err = mqttConfig(c, password); err == nil {
@@ -147,7 +181,8 @@ func (a *App) dial(s *session, c Connection, password string) error {
 	if old != nil {
 		old()
 	}
-	// Kafka 的主题和分区在建连时就都知道了：先在主题树上把位置占好，还没有消息的主题也看得见
+	// Kafka 的主题和分区在建连时就都知道了：先在主题树上把位置占好，还没有消息的主题也看得见。
+	// 别的协议里知道自己有哪些地址的（Redis 的数据流、RabbitMQ 的订阅、RocketMQ 的主题）也照这个办
 	if layout, ok := sess.(interface{ Partitions() map[string]int32 }); ok {
 		s.pipe.Write(func(t *core.Tree, _ *core.Store) {
 			for topic, n := range layout.Partitions() {
@@ -161,7 +196,19 @@ func (a *App) dial(s *session, c Connection, password string) error {
 	for _, sub := range c.Subscriptions {
 		if err := sess.Subscribe(sub.Filter, sub.QoS); err != nil {
 			s.setError(err.Error())
+			s.logTopic(LogSub, LogFault, sub.Filter, "恢复订阅失败："+err.Error())
+		} else {
+			s.logTopic(LogSub, LogInfo, sub.Filter, "恢复了保存的订阅")
 		}
+	}
+	// 有的协议是按订阅才知道有哪些地址的（Redis 的数据流、RabbitMQ 的交换机和队列、RocketMQ 的主题）：
+	// 订阅恢复完了再在主题树上把位置占好，还没有消息的也看得见
+	if seeder, ok := sess.(adapter.Seeder); ok {
+		s.pipe.Write(func(t *core.Tree, _ *core.Store) {
+			for _, addr := range seeder.Seeds() {
+				t.Touch(addr)
+			}
+		})
 	}
 	// 之前开着客户端上下线事件的监听，换了一条连接之后要重新订阅
 	if s.listeningClientEvents() {
@@ -189,6 +236,7 @@ func (a *App) redial(id string, s *session) error {
 	s.dialing, s.closing = true, false
 	s.state, s.errMsg = StateConnecting, ""
 	s.mu.Unlock()
+	s.log(LogConnect, LogInfo, "重新连接")
 	a.emit("session:state", s.info())
 
 	s.pipe.Start()
@@ -201,6 +249,9 @@ func (a *App) redial(id string, s *session) error {
 		s.errMsg = err.Error()
 	}
 	s.mu.Unlock()
+	if err != nil {
+		s.log(LogConnect, LogFault, "重新连接失败："+err.Error())
+	}
 	if err != nil {
 		s.pipe.Stop()
 	}
@@ -220,7 +271,16 @@ func (s *session) onUp() {
 	s.mu.Lock()
 	s.state, s.errMsg = StateConnected, ""
 	s.upAt = time.Now()
+	took, since := time.Since(s.dialAt), !s.dialAt.IsZero()
 	s.mu.Unlock()
+	text := "已连接"
+	if since {
+		text += fmt.Sprintf("，用时 %s", took.Round(time.Millisecond))
+	}
+	if st := s.status(); st.LocalAddr != "" || st.RemoteAddr != "" {
+		text += fmt.Sprintf("（本机 %s → 服务器 %s）", st.LocalAddr, st.RemoteAddr)
+	}
+	s.log(LogConnect, LogOK, text)
 	s.app.emit("session:state", s.info())
 }
 
@@ -238,7 +298,12 @@ func (s *session) onDown(reason error) {
 	}
 	s.state = StateReconnecting
 	s.errMsg = msg
+	s.dialAt = time.Now()
 	s.mu.Unlock()
+	if msg == "" {
+		msg = "原因不明"
+	}
+	s.log(LogConnect, LogWarn, "连接断开："+msg+"。正在自动重连")
 	s.app.emit("session:state", s.info())
 }
 
@@ -269,7 +334,10 @@ func (s *session) close() {
 	s.state, s.errMsg = StateDisconnected, ""
 	sess := s.sess
 	s.mu.Unlock()
+	// 连接断了，服务器上的日志追踪没有继续读的了，先停掉它（会在服务器上把追踪删掉）
+	s.app.stopTrace(s)
 	s.app.finishRecord(s)
+	s.log(LogConnect, LogInfo, "已断开")
 	if sess != nil {
 		_ = sess.Close()
 	}

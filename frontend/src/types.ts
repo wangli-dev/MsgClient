@@ -3,8 +3,10 @@ import type {
   Connection, MQTTConfig, WSConfig, BrokerAPI, KafkaConfig, KafkaTopic, Subscription, Settings, SessionInfo, SessionStats,
   MessageInfo, MessagePage, MessageDetail, PublishRequest, PublishRecord, KV, TestRecord, TreeSummary, ExplorerConnection, ExportRequest,
   Layout, BranchLevel, MessageDigest, RecordOptions, RecordState, ClientInfo, SelfClient, ClientList,
+  Highlight, BrokerTopic, BrokerTopicList, BrokerAPITest, BrokerOverview, BrokerNode, BrokerAlarm, LogEntry, LogPage, TraceState,
+  MQTTXConnection, MQTTXImportResult,
 } from '../bindings/github.com/wangli-dev/MsgClient/internal/app/models'
-import type { NodeInfo, CaptureFilter, StoreConfig, TopicStats, FieldStat, FieldPoint, ValueCount, FieldInfo } from '../bindings/github.com/wangli-dev/MsgClient/internal/core/models'
+import type { NodeInfo, CaptureFilter, StoreConfig, TopicStats, FieldStat, FieldPoint, ValueCount, FieldInfo, FieldMapping, FieldValue } from '../bindings/github.com/wangli-dev/MsgClient/internal/core/models'
 import type { ProbeReport, ProbeStep, TLSConfig } from '../bindings/github.com/wangli-dev/MsgClient/internal/adapter/models'
 
 export type {
@@ -13,6 +15,9 @@ export type {
   NodeInfo, CaptureFilter, StoreConfig, ProbeReport, ProbeStep, TLSConfig, ExplorerConnection,
   TopicStats, FieldStat, FieldPoint, ValueCount, FieldInfo, ExportRequest, Layout, BranchLevel, MessageDigest,
   RecordOptions, RecordState, ClientInfo, SelfClient, ClientList,
+  Highlight, BrokerTopic, BrokerTopicList, BrokerAPITest, BrokerOverview, BrokerNode, BrokerAlarm, LogEntry, LogPage, TraceState,
+  MQTTXConnection, MQTTXImportResult,
+  FieldMapping, FieldValue,
 }
 
 /** 各个抽屉的默认大小，单位是像素。上次的大小没有记住，或者记住的不合理时用这些值。
@@ -53,12 +58,17 @@ export const COLORS = [
 /** 连接图标可选的图标名。 */
 export const ICONS = ['cloud', 'server', 'factory', 'chip', 'router', 'database', 'bolt', 'home'] as const
 
+/** 详情里高亮规则能选的颜色，和桌面端的 HighlightColorList 一致。都是蓝、青、靛这一族的冷色。 */
+export const HIGHLIGHT_COLORS = ['blue', 'cyan', 'teal', 'indigo', 'violet', 'sky'] as const
+/** 高亮颜色的中文名。 */
+export const HIGHLIGHT_NAMES: Record<string, string> = { blue: '蓝', cyan: '青', teal: '绿青', indigo: '靛', violet: '紫', sky: '天蓝' }
+
 const emptyTls = (): TLSConfig => ({ insecure: false, caFile: '', certFile: '', keyFile: '' })
 
 /** 新建一个空白的 Kafka 参数。 */
 const emptyKafka = (): KafkaConfig => ({ brokers: [], secure: false, tls: null, username: '', mechanism: 'PLAIN', group: '', start: 'end', topics: [] })
 
-/** 新建一个空白的连接，字段都填好默认值。protocol 是 mqtt、ws 或 kafka。 */
+/** 新建一个空白的连接，字段都填好默认值。protocol 见 PROTOCOLS。 */
 export function newConnection(protocol: string = 'mqtt'): Connection {
   return {
     kafka: emptyKafka(),
@@ -78,6 +88,9 @@ export function newConnection(protocol: string = 'mqtt'): Connection {
       headers: [],
     },
     ws: { url: '', headers: [], subprotocols: [], tls: emptyTls(), binary: false },
+    redis: { address: '', db: 0, secure: false, mode: 'pubsub', start: 'end', sep: ':', username: '', tls: null },
+    rabbitmq: { url: '', vhost: '', sep: '/', username: '', manageUrl: '', tls: null },
+    rocketmq: { namesrv: [], group: '', start: 'end', topics: [], accessKey: '' },
     subscriptions: [],
     // 存储设置全填 0，表示用默认值，保存时由桌面端补齐
     store: { maxMsgs: 0, hardMaxMsgs: 0, maxBytes: 0, reserve: 0, perTopicMax: 0, maxPayload: 0, recentSize: 0 },
@@ -86,13 +99,23 @@ export function newConnection(protocol: string = 'mqtt'): Connection {
     latencyField: '',
     group: '',
     pins: [],
+    mappings: [],
   }
+}
+
+/** 协议在列表、页签和悬浮卡片上的叫法。 */
+const TYPE_NAMES: Record<string, string> = {
+  ws: 'WebSocket',
+  kafka: 'Kafka',
+  redis: 'Redis',
+  rabbitmq: 'RabbitMQ',
+  rocketmq: 'RocketMQ',
 }
 
 /** 连接的类型，显示在列表、页签和悬浮卡片上。 */
 export function typeOf(c: Connection): string {
-  if (c.protocol === 'ws') return 'WebSocket'
-  if (c.protocol === 'kafka') return 'Kafka'
+  const name = TYPE_NAMES[c.protocol]
+  if (name) return name
   return c.mqtt.version === '5' ? 'MQTT 5.0' : 'MQTT 3.1.1'
 }
 
@@ -106,12 +129,56 @@ export function leafOf(topic: string): string {
 export function addressOf(c: Connection): string {
   if (c.protocol === 'ws') return c.ws.url
   if (c.protocol === 'kafka') return (c.kafka.brokers ?? []).join('、')
+  if (c.protocol === 'redis') return c.redis?.address ?? ''
+  if (c.protocol === 'rabbitmq') return c.rabbitmq?.url ?? ''
+  if (c.protocol === 'rocketmq') return (c.rocketmq?.namesrv ?? []).join('、')
   return c.mqtt.broker
 }
 
 /** 连接地址给人看的写法：MQTT 默认的协议头 tcp:// 省掉，列表里省地方。 */
 export function addressText(c: Connection): string {
   return addressOf(c).replace(/^tcp:\/\//, '')
+}
+
+/** 这个协议能不能在连上之后随时加订阅、退订。Kafka 要消费的主题在连接的设置里选，通用 WebSocket 收什么由服务器决定。 */
+export function canSubscribe(protocol: string): boolean {
+  return protocol === 'mqtt' || protocol === 'redis' || protocol === 'rabbitmq' || protocol === 'rocketmq'
+}
+
+/** 这个协议能不能列出服务器上全部可订阅的主题。 */
+export function canListTopics(protocol: string): boolean {
+  return protocol === 'mqtt' || protocol === 'redis' || protocol === 'rabbitmq' || protocol === 'rocketmq'
+}
+
+/** 订阅输入框里的提示，按协议各给一个例子。 */
+export function subPlaceholder(protocol: string): string {
+  switch (protocol) {
+    case 'redis':
+      return '频道或模式，例如 sensor:*'
+    case 'rabbitmq':
+      return '交换机/路由键，例如 amq.topic/device.#；已有队列写 @队列名'
+    case 'rocketmq':
+      return '主题，或者 主题/标签，例如 order/create'
+    default:
+      return '主题过滤器，例如 thing/#'
+  }
+}
+
+/**
+ * 把“订阅这一整个分支”换算成这个协议的过滤器写法。full 是分支的地址。
+ * MQTT 用 #；Redis 用 glob 的 *；RabbitMQ 的路由键也认 #（交换机写在第一个斜杠前面）；RocketMQ 只能按主题订，标签不参与。
+ */
+export function branchFilter(protocol: string, full: string): string {
+  switch (protocol) {
+    case 'redis':
+      return full + '/*'
+    case 'rabbitmq':
+      return full + '/#'
+    case 'rocketmq':
+      return full.split('/')[0]
+    default:
+      return full + '/#'
+  }
 }
 
 /** 把键值列表整理成一行一行“键: 值”的文本，供多行输入框使用。 */

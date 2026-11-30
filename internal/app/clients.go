@@ -58,6 +58,18 @@ func protocolLabel(c Connection) string {
 	if c.Protocol == ProtocolKafka {
 		return "Kafka"
 	}
+	if c.Protocol == ProtocolRedis {
+		if c.Redis.Mode == "stream" {
+			return "Redis 数据流"
+		}
+		return "Redis 发布订阅"
+	}
+	if c.Protocol == ProtocolRabbitMQ {
+		return "RabbitMQ"
+	}
+	if c.Protocol == ProtocolRocketMQ {
+		return "RocketMQ"
+	}
 	if c.MQTT.Version == "5" {
 		return "MQTT 5.0"
 	}
@@ -82,7 +94,7 @@ func (a *App) Clients(id string) (ClientList, error) {
 	}
 	st := s.status()
 	self := SelfClient{
-		ID: st.ClientID, Username: conn.MQTT.Username, Protocol: protocolLabel(conn), Address: connAddress(conn),
+		ID: st.ClientID, Username: connUsername(conn), Protocol: protocolLabel(conn), Address: connAddress(conn),
 		Local: st.LocalAddr, KeepAlive: int(conn.MQTT.KeepAlive), CleanSession: conn.MQTT.CleanSession,
 		SessionPresent: st.SessionPresent, AssignedID: st.AssignedID, ServerRef: st.ServerRef,
 		State: state, Subs: append([]Subscription(nil), subs...),
@@ -118,6 +130,19 @@ func (a *App) Clients(id string) (ClientList, error) {
 	return list, nil
 }
 
+// connUsername 返回一个连接的账号。密码不在这里，也不发给界面以外的地方。
+func connUsername(c Connection) string {
+	switch c.Protocol {
+	case ProtocolRedis:
+		return c.Redis.Username
+	case ProtocolRabbitMQ:
+		return c.Rabbit.Username
+	case ProtocolRocketMQ:
+		return c.Rocket.AccessKey
+	}
+	return c.MQTT.Username
+}
+
 // connAddress 返回一个连接的地址。
 func connAddress(c Connection) string {
 	if c.Protocol == ProtocolWS {
@@ -125,6 +150,15 @@ func connAddress(c Connection) string {
 	}
 	if c.Protocol == ProtocolKafka {
 		return strings.Join(c.Kafka.Brokers, "、")
+	}
+	if c.Protocol == ProtocolRedis {
+		return c.Redis.Address
+	}
+	if c.Protocol == ProtocolRabbitMQ {
+		return c.Rabbit.URL
+	}
+	if c.Protocol == ProtocolRocketMQ {
+		return strings.Join(c.Rocket.Namesrv, "、")
 	}
 	return c.MQTT.Broker
 }
@@ -144,6 +178,7 @@ func (a *App) ListenClientEvents(id string, on bool) error {
 				_ = sess.Unsubscribe(f)
 			}
 		}
+		s.log(LogClient, LogInfo, "停止监听客户端上下线事件")
 		return nil
 	}
 	if s.conn.Protocol != ProtocolMQTT {
@@ -160,11 +195,13 @@ func (a *App) ListenClientEvents(id string, on bool) error {
 			for _, g := range done {
 				_ = sess.Unsubscribe(g)
 			}
+			s.log(LogClient, LogFault, "监听客户端上下线事件失败："+err.Error())
 			return fmt.Errorf("Broker 不支持订阅客户端上下线事件: %w", err)
 		}
 		done = append(done, f)
 	}
 	s.setClientEvents(true)
+	s.log(LogClient, LogOK, "开始监听客户端上下线事件")
 	return nil
 }
 
@@ -180,8 +217,13 @@ func (a *App) SetBrokerAPI(id string, api BrokerAPI, secret string) error {
 	default:
 		return fmt.Errorf("管理接口的版本只能选自动、4 或 5")
 	}
-	if api.URL != "" && !strings.Contains(api.URL, "://") {
-		return fmt.Errorf("管理接口的地址要带上 http:// 或 https://")
+	if api.URL != "" {
+		// 直接从浏览器里复制过来的控制台地址也能用：整理成接口的根地址再保存
+		normalized, err := NormalizeBrokerAPIURL(api.URL)
+		if err != nil {
+			return err
+		}
+		api.URL = normalized
 	}
 	if api.Key == "" {
 		// 没有账号就用不了接口，连同密码一起清掉

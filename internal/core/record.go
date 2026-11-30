@@ -37,7 +37,8 @@ const (
 
 // recordHelp 是写在 JSON Lines 文件开头、说明这种文件怎么读的一段话，交给 AI 分析时它靠这段话理解文件。
 const recordHelp = "MsgClient 录制的消息。每行一条 JSON 记录：type 为 meta 的是这份说明，msg 的是一条消息" +
-	"（dir 为 in 是这个客户端收到的，out 是它发出的），summary 的是结尾的汇总。payload 是消息内容，encoding 为 base64 时内容是 Base64。"
+	"（dir 为 in 是这个客户端收到的，out 是它发出的），summary 的是结尾的汇总。payload 是消息内容，encoding 为 base64 时内容是 Base64。" +
+	"trans 是用户给数字取值配的翻译（格式“字段名: 含义”），分析时优先用它理解 payload 里的状态码。"
 
 // RecordItem 是交给录制器的一条消息。
 type RecordItem struct {
@@ -253,6 +254,7 @@ type recordMsgLine struct {
 	Truncated bool            `json:"truncated,omitempty"` // 载荷太长，只写了前一段
 	Encoding  string          `json:"encoding"`            // utf8 或 base64
 	Latency   *int64          `json:"latency,omitempty"`   // 从发送到到达经过的毫秒数
+	Trans     string          `json:"trans,omitempty"`     // 按翻译规则得出的文字，例如“设备状态: 运行”；没有翻译规则时不出现
 	Payload   json.RawMessage `json:"payload"`             // 载荷是合法 JSON 时原样嵌入，否则是一个字符串
 }
 
@@ -359,6 +361,7 @@ func (r *Recorder) writeOne(w *bufio.Writer, it *RecordItem) (int, error) {
 			lat := it.Latency
 			l.Latency = &lat
 		}
+		l.Trans = it.Env.Trans
 		switch {
 		case binary:
 			l.Encoding, l.Payload = "base64", jsonString(base64.StdEncoding.EncodeToString(payload))
@@ -379,6 +382,10 @@ func (r *Recorder) writeOne(w *bufio.Writer, it *RecordItem) (int, error) {
 		note = "，内容太长只录了前一段"
 	}
 	fmt.Fprintf(&b, "[%s] %s %s  %s%s\n", at.Format("2006-01-02 15:04:05.000"), dir, it.Env.Addr, recordSizeText(int64(size)), note)
+	// 翻译出来的说明写在内容前面：看文件的人（或者 AI）先知道“设备状态: 运行”，再去读里面的数字
+	if it.Env.Trans != "" {
+		fmt.Fprintf(&b, "翻译：%s\n", it.Env.Trans)
+	}
 	switch {
 	case size == 0:
 		b.WriteString("(空)\n\n")

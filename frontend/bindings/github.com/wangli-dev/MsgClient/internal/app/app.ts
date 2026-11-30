@@ -22,6 +22,22 @@ import * as core$0 from "../core/models.js";
 import * as $models from "./models.js";
 
 /**
+ * BrokerOverview 取回服务器的概况，目前支持 EMQX 4 和 5。
+ */
+export function BrokerOverview(id: string): $CancellablePromise<$models.BrokerOverview> {
+    return $Call.ByID(834899438, id);
+}
+
+/**
+ * BrokerTopics 列出服务器上所有可以订阅的主题，给界面挑着订阅用。
+ * MQTT 的 Broker 通过管理接口取（目前支持 EMQX 4 和 5）；管理接口没有配置或者用不了时，退回到这条连接收到过消息的主题，并在说明里写明原因。
+ * Kafka 取全部的主题。
+ */
+export function BrokerTopics(id: string): $CancellablePromise<$models.BrokerTopicList> {
+    return $Call.ByID(553126217, id);
+}
+
+/**
  * ChooseFile 弹出打开文件对话框，让用户手动指定一个配置文件。用户取消时返回空。
  */
 export function ChooseFile(title: string): $CancellablePromise<string[] | null> {
@@ -41,6 +57,13 @@ export function ClearBranch(id: string, node: number): $CancellablePromise<void>
  */
 export function ClearHistoryItems(id: string): $CancellablePromise<void> {
     return $Call.ByID(1078955217, id);
+}
+
+/**
+ * ClearLogs 清空一个连接的日志。正在进行的日志追踪不受影响，之后读到的内容接着记。
+ */
+export function ClearLogs(id: string): $CancellablePromise<void> {
+    return $Call.ByID(3190061510, id);
 }
 
 /**
@@ -179,6 +202,14 @@ export function FieldSchema(id: string, node: number): $CancellablePromise<[core
 }
 
 /**
+ * FieldValues 列出最近的消息里某个字段出现过的取值和各出现的次数，给用户填写翻译对照表时参考。
+ * node 是主题树里选中的节点，0 表示整个连接；看的是它名下最近的一批消息。第二个值表示取值太多、没有列全。
+ */
+export function FieldValues(id: string, node: number, field: string): $CancellablePromise<[core$0.FieldValue[] | null, boolean]> {
+    return $Call.ByID(3028822650, id, node, field);
+}
+
+/**
  * GetSettings 返回全局设置。
  */
 export function GetSettings(): $CancellablePromise<$models.Settings> {
@@ -207,6 +238,15 @@ export function ImportExplorerConnections(path: string, sourceIds: string[] | nu
  */
 export function ImportFromClipboard(): $CancellablePromise<$models.Connection[] | null> {
     return $Call.ByID(1786563841);
+}
+
+/**
+ * ImportMQTTXConnections 把 MQTTX 里的连接导入 MsgClient，启用着的订阅原样带过来。
+ * path 是数据库的路径，为空时用默认位置；sourceIds 是要导入的连接编号，为空表示全部；withPasswords 为 true 时把密码也存进系统钥匙串。
+ * MsgClient 里已经有同名同地址的连接时不重复导入，只把它的订阅列表换成 MQTTX 里的，其余设置不动。
+ */
+export function ImportMQTTXConnections(path: string, sourceIds: string[] | null, withPasswords: boolean): $CancellablePromise<$models.MQTTXImportResult> {
+    return $Call.ByID(1133091026, path, sourceIds, withPasswords);
 }
 
 /**
@@ -296,6 +336,14 @@ export function PrevSeq(id: string, seq: number): $CancellablePromise<number> {
 }
 
 /**
+ * ProtocolTopics 列出服务器上可以订阅的目标，给界面挑选用：Redis 列出频道和数据流，RabbitMQ 列出队列和交换机，
+ * RocketMQ 列出主题。只读。conn 里只要这个协议的参数填好，密码是这次要用的。
+ */
+export function ProtocolTopics(conn: $models.Connection, password: string): $CancellablePromise<$models.BrokerTopic[] | null> {
+    return $Call.ByID(2172132720, conn, password);
+}
+
+/**
  * Publish 发出一条消息，并把这次发送记进历史。发送失败不返回错误，而是记在结果的 error 字段里。
  * 通用 WebSocket 没有主题，req.Topic 可以是空的。
  */
@@ -310,6 +358,14 @@ export function Publish(id: string, req: $models.PublishRequest): $CancellablePr
  */
 export function ReadExplorerConnections(path: string): $CancellablePromise<[$models.ExplorerConnection[] | null, string]> {
     return $Call.ByID(624588992, path);
+}
+
+/**
+ * ReadMQTTXConnections 读取 MQTTX 的数据库，返回其中的连接和实际读取的路径。
+ * path 为空时用默认位置；找不到文件时返回的错误里会写明去哪里找。这个操作只读，不会改动 MQTTX 的数据。
+ */
+export function ReadMQTTXConnections(path: string): $CancellablePromise<[$models.MQTTXConnection[] | null, string]> {
+    return $Call.ByID(2447033559, path);
 }
 
 /**
@@ -370,10 +426,33 @@ export function SaveLayout(l: $models.Layout): $CancellablePromise<void> {
 }
 
 /**
+ * SaveLogs 把一个连接的日志存成文本文件，一行一条，可以直接发给别人排查问题。用户取消保存时返回空串。
+ */
+export function SaveLogs(id: string): $CancellablePromise<string> {
+    return $Call.ByID(2170686198, id);
+}
+
+/**
+ * SaveMappings 保存一个连接的字段翻译规则，立即生效：之后进来的消息按新规则翻译，已经在历史里的消息也补上翻译。
+ * rules 是全部规则，按给出的样子替换原来保存的。
+ */
+export function SaveMappings(id: string, rules: core$0.FieldMapping[] | null): $CancellablePromise<void> {
+    return $Call.ByID(2636750962, id, rules);
+}
+
+/**
  * SaveSettings 保存全局设置。
  */
 export function SaveSettings(st: $models.Settings): $CancellablePromise<void> {
     return $Call.ByID(2103059288, st);
+}
+
+/**
+ * SessionLogs 返回一个连接的日志里流水号大于 after 的记录，从旧到新，最多 limit 条；limit 不大于 0 时按 500 算。
+ * 操作日志和服务器日志各存一份，这里按流水号合在一起。一次返回不完时，调用方用最后一条的流水号接着拉取。
+ */
+export function SessionLogs(id: string, after: number, limit: number): $CancellablePromise<$models.LogPage> {
+    return $Call.ByID(1547658495, id, after, limit);
 }
 
 /**
@@ -450,6 +529,18 @@ export function StartRecord(id: string, opt: $models.RecordOptions): $Cancellabl
 }
 
 /**
+ * StartTrace 在 EMQX 服务器上开一个日志追踪，把服务器记下来的这个客户端（或者某个主题）收发的报文实时读回来，放进这条连接的日志里。
+ * kind 是追踪的对象：clientid（value 为空时用这条连接自己的客户端标识）、topic（value 是主题过滤器）、ip（value 是客户端的地址）。
+ * encode 是服务器记录内容的方式：text 原样记、hex 记成十六进制、hidden 不记内容。minutes 是追踪在服务器上自动到期的时长，不大于 0 时按 60 分钟算。
+ * 
+ * 这会在服务器上新建一条追踪、往服务器上写一个日志文件。停止追踪时（用户点停止、断开连接、关掉页签、退出程序）会把它删掉；
+ * 到了时长服务器自己也会停。只支持 EMQX 5.8 及以上的管理接口。
+ */
+export function StartTrace(id: string, kind: string, value: string, encode: string, minutes: number): $CancellablePromise<$models.TraceState> {
+    return $Call.ByID(2027100341, id, kind, value, encode, minutes);
+}
+
+/**
  * StopRecord 停止录制并收尾：还没写完的消息写完，在文件结尾写上汇总。没有在录制时什么都不做。
  */
 export function StopRecord(id: string): $CancellablePromise<$models.RecordState> {
@@ -457,10 +548,26 @@ export function StopRecord(id: string): $CancellablePromise<$models.RecordState>
 }
 
 /**
+ * StopTrace 停止一个连接上的日志追踪，并在服务器上把它删掉。没有在追踪时什么都不做，返回零值。
+ */
+export function StopTrace(id: string): $CancellablePromise<$models.TraceState> {
+    return $Call.ByID(1728519081, id);
+}
+
+/**
  * Subscribe 订阅一个过滤器，并把它记进这个连接的订阅列表，下次连接时自动恢复。
  */
 export function Subscribe(id: string, filter: string, qos: number): $CancellablePromise<void> {
     return $Call.ByID(524256576, id, filter, qos);
+}
+
+/**
+ * TestBrokerAPI 用界面上填的地址、账号和密码试一下管理接口，告诉用户连没连上、是哪个版本的服务器。
+ * connID 是它属于的连接，地址没填时按这条连接的地址推算；secret 是这次要试的密码，为空时用这条连接已经保存的。
+ * 连不上不算调用出错：结果照样返回，原因写在 message 里。
+ */
+export function TestBrokerAPI(connID: string, api: $models.BrokerAPI, secret: string): $CancellablePromise<$models.BrokerAPITest> {
+    return $Call.ByID(1320119439, connID, api, secret);
 }
 
 /**
@@ -500,6 +607,13 @@ export function ToggleTestConnection(id: string): $CancellablePromise<void> {
  */
 export function TopicStats(id: string, node: number, fields: string[] | null, maxMessages: number): $CancellablePromise<core$0.TopicStats> {
     return $Call.ByID(2281953946, id, node, fields, maxMessages);
+}
+
+/**
+ * TraceStateOf 返回一个连接上日志追踪的状态，正在追踪时带着最新的行数。没有在追踪时返回零值。
+ */
+export function TraceStateOf(id: string): $CancellablePromise<$models.TraceState> {
+    return $Call.ByID(3462294211, id);
 }
 
 /**

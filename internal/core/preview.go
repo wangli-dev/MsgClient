@@ -8,7 +8,7 @@ import (
 )
 
 const (
-	previewRunes   = 48  // 文本缩略内容最多保留的字符数
+	PreviewRunes   = 240 // 文本缩略内容最多保留的字符数。消息列表一行里显示多少由设置决定，这里留够用就行
 	previewHexByte = 16  // 二进制缩略内容最多保留的字节数
 	sniffLen       = 512 // 判断是否为二进制时最多检查的开头字节数
 )
@@ -62,8 +62,8 @@ func previewText(p []byte) string {
 		return ""
 	}
 	var b strings.Builder
-	b.Grow(previewRunes * utf8.UTFMax)
-	for i, count := 0, 0; i < len(p) && count < previewRunes; count++ {
+	b.Grow(PreviewRunes * utf8.UTFMax)
+	for i, count := 0, 0; i < len(p) && count < PreviewRunes; count++ {
 		r, size := utf8.DecodeRune(p[i:])
 		if r == utf8.RuneError && size == 1 {
 			// 非法的单个字节，用替换符占位后继续

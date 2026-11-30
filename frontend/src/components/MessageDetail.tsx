@@ -1,15 +1,18 @@
-// 详情抽屉：显示一个主题名下最新的一条消息，来了新的就跟着换；用户在消息列表里点了某一条时，就停在那一道上。
-// 内容可以按格式化、文本、十六进制、Base64 查看，也能和同主题的上一条对比。格式化只展开前几层，更深的层收成一行。
+// 详情：显示一个主题名下最新的一条消息，来了新的就跟着换；用户在消息列表里点了某一条时，就停在那一道上。没有选中主题时这里不放消息。
+// 内容可以按格式化、文本、十六进制、Base64 查看，也能和同主题的上一条对比。
+// 格式化视图是一棵可以折起来的内容树：默认展开前几层，能全部展开、全部收起，也能单独折起某一个键；可以显示行号、隔行铺底色，
+// 可以查找（上一个、下一个），还能按自己配的规则把某些文字着色高亮。翻译出来的说明（例如“设备状态: 运行”）显示在内容上面。
 import { createContext, useContext, useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react'
 import { b64ToBytes, bytesToB64, svc } from '../api'
-import { decodeText, diffLines, fmtAgo, fmtLatency, fmtTime, hexDump, prettyJson, tryJson, type DiffLine } from '../format'
+import { decodeText, diffLines, fmtLatency, fmtTime, hexDump, prettyJson, tryJson, type DiffLine } from '../format'
 import { useStore } from '../store'
 import { useTree } from '../tree'
-import type { MessageDetail, MessageInfo, NodeInfo } from '../types'
+import type { Highlight, MessageDetail, MessageInfo, NodeInfo } from '../types'
 import { TopicPath } from './bits'
 import { Icon } from './Icon'
+import { HighlightRules } from './HighlightRules'
 import { LatencyControl } from './LatencyControl'
-import { Button, ContextMenu, IconButton, SegTabs, useDismiss, type MenuItem } from './ui'
+import { Button, ContextMenu, IconButton, Popover, SegTabs, Switch, useDismiss, type MenuItem } from './ui'
 
 type View = 'pretty' | 'text' | 'hex' | 'b64' | 'diff'
 type Encoding = 'utf-8' | 'gb18030'
@@ -17,8 +20,10 @@ type Encoding = 'utf-8' | 'gb18030'
 /** 默认展开的层数能调的范围。 */
 const DEPTH_MIN = 0
 const DEPTH_MAX = 12
-/** 一个对象或数组最多列出这么多项，再多的先收成一行，免得一个几千项的数组把界面拖住。 */
+/** 一个对象或数组超过这么多项时先收成一行，点一下才全部列出，免得一个几千项的数组把界面拖住。 */
 const MAX_ITEMS = 300
+/** 格式化视图里一次最多画这么多行。再多的内容只列出前面这些，把展开层数调小一点就都列出来了。 */
+const MAX_ROWS = 20000
 
 interface Props {
   connId: string
@@ -35,18 +40,32 @@ interface Props {
   onReuse: (topic: string, text: string, format: string) => void
   /** 用户要统计某个字段，path 是字段在载荷里的路径。 */
   onStatField: (path: string) => void
+  /** 用户要给某个字段配翻译，path 是字段在载荷里的路径。 */
+  onMapping: (topic: string, field?: string) => void
 }
 
 /** MessageDetail 显示一条消息的详情。 */
-export function MessageDetail({ connId, node, latest, pinnedSeq, onUnpin, onPickTopic, onReuse, onStatField }: Props) {
+export function MessageDetail({ connId, node, latest, pinnedSeq, onUnpin, onPickTopic, onReuse, onStatField, onMapping }: Props) {
   const [view, setView] = useState<View>('text')
   const [encoding, setEncoding] = useState<Encoding>('utf-8')
   const [pinned, setPinned] = useState<{ info: MessageInfo; bytes: Uint8Array } | null>(null)
   const [pinnedMissing, setPinnedMissing] = useState(false)
   const [prevBytes, setPrevBytes] = useState<Uint8Array | null>(null)
   const [menu, setMenu] = useState<{ x: number; y: number; path: string; value: string } | null>(null)
+  // 内容树的展开状态：auto 按层数设置来，all 全部展开，none 全部收起；force 是用户单独折起或者展开过的键
+  const [mode, setMode] = useState<'auto' | 'all' | 'none'>('auto')
+  const [force, setForce] = useState<Map<string, boolean>>(() => new Map())
+  const [showAll, setShowAll] = useState<Set<string>>(() => new Set())
+  const [find, setFind] = useState('')
+  const [findIdx, setFindIdx] = useState(0)
+  const [hlOn, setHlOn] = useState(true)
   const depth = useStore((s) => s.settings?.detailDepth ?? 3)
-  const toast = useStore((s) => s.toast)
+  const lineNo = useStore((s) => s.settings?.detailLines ?? false)
+  const zebra = useStore((s) => s.settings?.detailZebra ?? false)
+  const highlights = useStore((s) => s.settings?.highlights ?? [])
+  const saveSettings = useStore((s) => s.saveSettings)
+  const findRef = useRef<HTMLInputElement>(null)
+  const bodyRef = useRef<HTMLDivElement>(null)
   // 上一次是按哪条消息挑的查看方式
   const lastPick = useRef('')
 
@@ -71,7 +90,7 @@ export function MessageDetail({ connId, node, latest, pinnedSeq, onUnpin, onPick
   }, [connId, pinnedSeq])
 
   const latestBytes = useMemo(() => (latest ? b64ToBytes(latest.payload ?? '') : null), [latest])
-  // 停在某一条上就显示它，否则跟着最新的走
+  // 停在某条上就显示它，否则跟着最新的走
   const info: MessageInfo | null = pinnedSeq ? (pinned?.info ?? null) : (latest?.info ?? null)
   const bytes = pinnedSeq ? (pinned?.bytes ?? null) : latestBytes
   const topic = info?.topic ?? ''
@@ -83,6 +102,8 @@ export function MessageDetail({ connId, node, latest, pinnedSeq, onUnpin, onPick
     if (!info || pickKey === lastPick.current) return
     lastPick.current = pickKey
     setView(info.format === 'json' ? 'pretty' : info.format === 'binary' ? 'hex' : 'text')
+    // 换了一条消息，上一个内容树上折起过的地方不再作数
+    setForce(new Map())
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pickKey, info])
 
@@ -112,17 +133,67 @@ export function MessageDetail({ connId, node, latest, pinnedSeq, onUnpin, onPick
     return diffLines(prettyJson(prevText) ?? prevText, pretty ?? text)
   }, [view, prevBytes, bytes, encoding, text, pretty])
 
+  /** 现在生效的高亮规则。总开关关着，或者一条都没配时是空的。 */
+  const rules: Highlight[] = hlOn ? highlights : []
+
+  // 内容树的各行：每一行的文字、在哪里着色、有没有查找到的地方
+  const model = useMemo(() => {
+    if (view === 'pretty' && json !== undefined) return buildTree(json as JsonValue, { mode, force, openDepth: depth, showAll }, find, rules)
+    if (view === 'text') return buildPlain(text, find, rules)
+    return { rows: [], matches: [], truncated: false }
+  }, [view, json, text, mode, force, depth, showAll, find, rules])
+
+  // 查找的文字变了，回到第一处；匹配的处数变了（例如来了新消息），把当前位置限制在范围内
+  useEffect(() => {
+    setFindIdx((i) => (model.matches.length === 0 ? 0 : Math.min(i, model.matches.length - 1)))
+  }, [model.matches.length, find])
+
+  // 当前这一处滚动到看得见的地方。用户自己滚动去看别处之后就不再跟着拽回来，换到下一处时再跟
+  const cur = model.matches[Math.min(findIdx, model.matches.length - 1)]
+  const followFind = useRef(true)
+  useEffect(() => {
+    if (!find || !cur || !followFind.current) return
+    followFind.current = false
+    bodyRef.current?.querySelector(`[data-line="${model.rows[cur.row]?.n}"]`)?.scrollIntoView({ block: 'nearest' })
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [cur?.row, view])
+
+  // Ctrl+Shift+F 把焦点送到这里的查找框上（Ctrl+F 是主题树的过滤框）
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => {
+      if (!(e.ctrlKey || e.metaKey) || !e.shiftKey || e.key.toLowerCase() !== 'f') return
+      const tag = ((e.target as HTMLElement).tagName ?? '').toLowerCase()
+      if (tag === 'textarea') return
+      e.preventDefault()
+      useStore.getState().setUi(connId, { main: true, pane: 'detail' })
+      window.setTimeout(() => findRef.current?.focus(), 60)
+    }
+    document.addEventListener('keydown', key)
+    return () => document.removeEventListener('keydown', key)
+  }, [connId])
+
   /** 改默认展开的层数，立刻生效并且记下来。delta 是加几层。 */
   const changeDepth = async (delta: number) => {
-    const st = useStore.getState().settings
-    if (!st) return
-    const next = { ...st, detailDepth: Math.min(DEPTH_MAX, Math.max(DEPTH_MIN, st.detailDepth + delta)) }
-    useStore.setState({ settings: next })
-    try {
-      await svc.SaveSettings(next)
-    } catch (e) {
-      toast(`保存设置失败：${e instanceof Error ? e.message : String(e)}`)
+    setForce(new Map())
+    setMode('auto')
+    await saveSettings({ detailDepth: Math.min(DEPTH_MAX, Math.max(DEPTH_MIN, depth + delta)) })
+  }
+
+  /** 折起或者展开一个键下面的内容。path 是这个键的路径。 */
+  const toggleKey = (path: string, open: boolean) => {
+    setForce((old) => {
+      const next = new Map(old)
+      next.set(path, !open)
+      return next
+    })
+  }
+
+  /** 把收成一行的内容展开一层。项数太多的先全部列出来。 */
+  const expandInline = (r: DetailRow) => {
+    if (r.big) {
+      setShowAll((old) => new Set(old).add(r.path))
     }
+    setForce((old) => new Map(old).set(r.path, true))
   }
 
   const keyMenu = (path: string, value: string): MenuItem[] => [
@@ -134,6 +205,12 @@ export function MessageDetail({ connId, node, latest, pinnedSeq, onUnpin, onPick
       title: '到统计抽屉里看这个字段的出现次数、取值和变化',
       onClick: () => onStatField(statPath(path)),
     },
+    {
+      label: '翻译这个字段…',
+      icon: 'translate',
+      title: '把这个字段的取值换成人看得懂的说明，例如 1 → 运行',
+      onClick: () => onMapping(topic, statPath(path)),
+    },
   ]
 
   // 格式化视图里的各个值右键时，把菜单交给这里来弹
@@ -143,17 +220,38 @@ export function MessageDetail({ connId, node, latest, pinnedSeq, onUnpin, onPick
     setMenu({ x: e.clientX, y: e.clientY, path, value: JSON.stringify(value) })
   }
 
+  const searchable = view === 'pretty' || view === 'text'
+  const canSearch = searchable && !!info && (view === 'text' || json !== undefined)
+
+  /** 查找框里按回车找下一处，Shift+回车找上一处。换了位置就把它滚到看得见的地方。 */
+  const stepFind = (delta: number) => {
+    const n = model.matches.length
+    if (n === 0) return
+    followFind.current = true
+    setFindIdx((i) => (i + delta + n) % n)
+  }
+
   let body: ReactNode
   if (!info || !bytes) {
     body = (
-      <div className="empty small">
-        {pinnedSeq && pinnedMissing ? '这条消息已经被淘汰出历史，取不到内容了。' : node ? '这个主题名下还没有消息。' : '在主题树里选一个主题，这里显示它最新的消息。'}
+      <div className="empty detail-empty">
+        {pinnedSeq && pinnedMissing ? (
+          '这条消息已经被淘汰出历史，取不到内容了。'
+        ) : node ? (
+          '这个主题名下还没有消息。'
+        ) : (
+          <>
+            <Icon name="panelRight" size={28} />
+            <div>还没有选中主题</div>
+            <div className="small">在左边的主题抽屉里点一个主题，这里显示它最新的一条消息；也可以点上面的按钮挑一个。</div>
+          </>
+        )}
       </div>
     )
-  } else if (view === 'pretty') {
-    body = json !== undefined ? <JsonTree value={json as JsonValue} path="$" depth={0} openDepth={depth} /> : <pre>{text || '(空)'}</pre>
-  } else if (view === 'text') {
+  } else if (view === 'pretty' && json === undefined) {
     body = <pre>{text || '(空)'}</pre>
+  } else if (view === 'pretty' || view === 'text') {
+    body = <TreeRows model={model} view={view} lineNo={lineNo} zebra={zebra} cur={canSearch ? cur : undefined} onToggle={toggleKey} onExpand={expandInline} onMenu={openMenu} />
   } else if (view === 'hex') {
     body = <pre>{hexDump(bytes) || '(空)'}</pre>
   } else if (view === 'b64') {
@@ -183,66 +281,146 @@ export function MessageDetail({ connId, node, latest, pinnedSeq, onUnpin, onPick
             停在这一条
             <span className="follow-back">回到最新</span>
           </button>
-        ) : (
+        ) : node ? (
           <span className="follow-pill" title="来了新消息就换成最新的那一条。在消息列表里点一条，可以停在它上面">
             <i className="follow-dot" />
             跟随最新
           </span>
-        )}
+        ) : null}
       </div>
-      <div className="detail-tools">
-        <SegTabs<View>
-          value={view}
-          onChange={setView}
-          items={[
-            { value: 'pretty', label: '格式化' },
-            { value: 'text', label: '文本' },
-            { value: 'hex', label: 'Hex' },
-            { value: 'b64', label: 'Base64' },
-            { value: 'diff', label: '对比', title: '和同主题的上一条消息对比' },
-          ]}
-        />
-        {/* 展开几层的设置挨着它管的内容 */}
-        {view === 'pretty' && json !== undefined && (
-          <span className="depth-step" title="前几层按层展开、格式化，更深的层收成一行能换行的文字">
-            <IconButton icon="close" title="少展开一层" disabled={depth <= DEPTH_MIN} onClick={() => void changeDepth(-1)} />
-            <span className="depth-num">展开 {depth} 层</span>
-            <IconButton icon="plus" title="多展开一层" disabled={depth >= DEPTH_MAX} onClick={() => void changeDepth(1)} />
+      {info && (
+        <div className="detail-meta">
+          <span className="tag">{info.format}</span>
+          {info.qos > 0 && <span className="tag">q{info.qos}</span>}
+          {info.retain && <span className="tag tag-retain">retain</span>}
+          {info.out && <span className="tag tag-out">发出</span>}
+          <span className="muted nowrap" title={new Date(info.recvAt).toLocaleString()}>
+            {fmtTime(info.recvAt, true)} · {info.size} 字节
           </span>
-        )}
-        <span className="spacer" />
-        {info && (
-          <span className="panel-meta">
-            <span className="tag">{info.format}</span>
-            {info.qos > 0 && <span className="tag">q{info.qos}</span>}
-            {info.retain && <span className="tag tag-retain">retain</span>}
-            {info.out && <span className="tag tag-out">发出</span>}
-            <span className="muted nowrap" title={new Date(info.recvAt).toLocaleString()}>
-              {fmtTime(info.recvAt, true)} · {info.size} 字节
-            </span>
-            {info.latency >= 0 && <span className="tag tag-latency" title="从发送方发出，到这个客户端收到，经过的时间">延迟 {fmtLatency(info.latency)}</span>}
-            {info.truncated && <span className="warn-text">载荷超过存储上限，只保留了前一段</span>}
+          {info.latency >= 0 && <span className="tag tag-latency" title="从发送方发出，到这个客户端收到，经过的时间">延迟 {fmtLatency(info.latency)}</span>}
+          {info.truncated && <span className="warn-text">载荷超过存储上限，只保留了前一段</span>}
+        </div>
+      )}
+      {/* 翻译出来的说明：这条消息里的数字取值按规则换成了文字 */}
+      {info && info.trans && (
+        <div className="detail-trans">
+          <span className="detail-trans-label">
+            <Icon name="translate" size={13} />
+            翻译
           </span>
-        )}
-        <select className="input input-sm" title="文本编码" value={encoding} onChange={(e) => setEncoding(e.target.value as Encoding)}>
-          <option value="utf-8">UTF-8</option>
-          <option value="gb18030">GB18030</option>
-        </select>
-        <LatencyControl connId={connId} />
-        <Button icon="copy" title="复制完整主题" disabled={!info} onClick={() => info && void svc.ClipboardSetText(info.topic)}>
-          主题
-        </Button>
-        <Button icon="copy" title="复制内容" disabled={!info} onClick={() => void svc.ClipboardSetText(text)}>
-          内容
-        </Button>
-        <IconButton
-          icon="send"
-          title="用作发送内容：把这条消息的主题和内容填进发布抽屉"
-          disabled={!info}
-          onClick={() => info && onReuse(info.topic, text, info.format === 'json' ? 'json' : 'text')}
-        />
-      </div>
-      <div className="detail-body">
+          {info.trans.split('  ').map((item, i) => {
+            const c = item.indexOf(': ')
+            const name = c > 0 ? item.slice(0, c) : ''
+            const val = c > 0 ? item.slice(c + 2) : item
+            return (
+              <span key={i} className={'trans-item' + (val.startsWith('?') ? ' is-unmapped' : '')} title={val.startsWith('?') ? '这个取值还没有翻译。在格式化视图里右键这个字段，选“翻译这个字段”可以补上' : undefined}>
+                {name && <span className="trans-name">{name}</span>}
+                {val}
+              </span>
+            )
+          })}
+        </div>
+      )}
+      {info && (
+        <>
+          <div className="detail-tools">
+            <SegTabs<View>
+              value={view}
+              onChange={setView}
+              items={[
+                { value: 'pretty', label: '格式化' },
+                { value: 'text', label: '文本' },
+                { value: 'hex', label: 'Hex' },
+                { value: 'b64', label: 'Base64' },
+                { value: 'diff', label: '对比', title: '和同主题的上一条消息对比' },
+              ]}
+            />
+            {/* 展开的层数、全部展开和收起，挨着它管的内容树 */}
+            {view === 'pretty' && json !== undefined && (
+              <>
+                <span className="depth-step" title="前几层按层展开、格式化，更深的层收成一行能换行的文字">
+                  <IconButton icon="close" title="少展开一层" disabled={depth <= DEPTH_MIN} onClick={() => void changeDepth(-1)} />
+                  <span className="depth-num">展开 {depth} 层</span>
+                  <IconButton icon="plus" title="多展开一层" disabled={depth >= DEPTH_MAX} onClick={() => void changeDepth(1)} />
+                </span>
+                <IconButton icon="unfold" active={mode === 'all'} title="全部展开：每一层都展开" onClick={() => (setForce(new Map()), setMode('all'))} />
+                <IconButton
+                  icon="fold"
+                  active={mode === 'none'}
+                  title="全部收起：只留最上面一层，下面都收成一行"
+                  onClick={() => {
+                    setForce(new Map())
+                    setMode('none')
+                  }}
+                />
+              </>
+            )}
+            <span className="spacer" />
+            <select className="input input-sm" title="文本编码" value={encoding} onChange={(e) => setEncoding(e.target.value as Encoding)}>
+              <option value="utf-8">UTF-8</option>
+              <option value="gb18030">GB18030</option>
+            </select>
+          </div>
+          <div className="detail-tools detail-tools-sub">
+            {canSearch && (
+              <div className="j-find">
+                <Icon name="search" size={13} />
+                <input
+                  ref={findRef}
+                  className="input"
+                  placeholder="查找…（Ctrl+Shift+F）"
+                  spellCheck={false}
+                  value={find}
+                  onChange={(e) => {
+                    setFind(e.target.value)
+                    setFindIdx(0)
+                    followFind.current = true
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') stepFind(e.shiftKey ? -1 : 1)
+                    if (e.key === 'Escape') setFind('')
+                  }}
+                />
+                {find && (
+                  <>
+                    <IconButton icon="arrowLeftSm" title="上一处（Shift+回车）" disabled={model.matches.length === 0} onClick={() => stepFind(-1)} />
+                    <span className="j-find-count" title={model.matches.length === 0 ? '没有找到' : '第几处 / 一共几处'}>
+                      {model.matches.length === 0 ? '0' : `${Math.min(findIdx, model.matches.length - 1) + 1}/${model.matches.length}`}
+                    </span>
+                    <IconButton icon="arrowRightSm" title="下一处（回车）" disabled={model.matches.length === 0} onClick={() => stepFind(1)} />
+                    <IconButton icon="close" title="清除" onClick={() => setFind('')} />
+                  </>
+                )}
+              </div>
+            )}
+            {/* 行号、斑马纹、高亮规则都在这一个弹出面板里，改了就记下来 */}
+            {searchable && (
+              <Popover
+                icon="eye"
+                active={lineNo || zebra || (hlOn && highlights.length > 0)}
+                title="显示方式：行号、斑马纹、高亮规则"
+                width={360}
+              >
+                <Switch checked={lineNo} onChange={(on) => void saveSettings({ detailLines: on })} label="行号" />
+                <Switch checked={zebra} onChange={(on) => void saveSettings({ detailZebra: on })} label="斑马纹" hint="隔一行铺一层淡底色，看长内容时不容易串行" />
+                <Switch checked={hlOn} onChange={setHlOn} label="高亮" hint="把指定的文字着色。规则在下面，随设置保存" />
+                {hlOn && <HighlightRules value={highlights} onChange={(next) => void saveSettings({ highlights: next })} />}
+              </Popover>
+            )}
+            <span className="spacer" />
+            <LatencyControl connId={connId} />
+            <Button icon="copy" title="复制完整主题" onClick={() => void svc.ClipboardSetText(info.topic)}>
+              主题
+            </Button>
+            <Button icon="copy" title="复制内容" onClick={() => void svc.ClipboardSetText(text)}>
+              内容
+            </Button>
+            <IconButton icon="send" title="用作发送内容：把这条消息的主题和内容填进发布抽屉" onClick={() => onReuse(info.topic, text, info.format === 'json' ? 'json' : 'text')} />
+          </div>
+        </>
+      )}
+      <div className="detail-body" ref={bodyRef}>
+        {info && model.truncated && <div className="j-note">内容太大，只列出了前 {MAX_ROWS} 行。把“展开”的层数调小一点，或者全部收起后再单独展开要看的部分。</div>}
         <MenuCtx.Provider value={openMenu}>{body}</MenuCtx.Provider>
       </div>
 
@@ -251,7 +429,7 @@ export function MessageDetail({ connId, node, latest, pinnedSeq, onUnpin, onPick
   )
 }
 
-/** 把格式化视图里的路径换成字段统计用的写法：去掉开头的 $.，数组下标写成 []。 */
+/** 把格式化视图里的路径换成字段统计和翻译用的写法：去掉开头的 $.，数组下标写成 []。 */
 function statPath(jsonPath: string): string {
   if (jsonPath === '$') return '$'
   return jsonPath.replace(/^\$\.?/, '').replace(/\[\d+\]/g, '[]')
@@ -259,106 +437,288 @@ function statPath(jsonPath: string): string {
 
 type JsonValue = null | boolean | number | string | JsonValue[] | { [k: string]: JsonValue }
 
+/** 判断一个值是不是可以直接显示的基本值。 */
+function isPrimitive(v: unknown): v is null | boolean | number | string {
+  return v === null || typeof v !== 'object'
+}
+
+/** 一个值显示用的文字：字符串带引号写成一行，数字和布尔值照写，空值是 null。 */
+function valueText(v: JsonValue): string {
+  if (v === null) return 'null'
+  if (typeof v === 'string') return JSON.stringify(v)
+  return String(v)
+}
+
+/** Mark 是文字里要着色的一段：find 是查找到的，其余是高亮规则配的。 */
+interface Mark {
+  start: number
+  end: number
+  cls: string
+  find: boolean
+}
+
+/** DetailRow 是内容里的一行（格式化视图的、文本视图的都算）。 */
+interface DetailRow {
+  /** 行号，从 1 起，也是这一行的标识。 */
+  n: number
+  path: string
+  /** 缩进几层。 */
+  depth: number
+  /** 键名的文字（已经带引号）；数组的元素和文本视图的行没有。 */
+  label: string
+  kind: 'leaf' | 'inline' | 'empty' | 'head' | 'plain'
+  /** 值的文字：基本值、收成一行的内容、空的容器、文本视图里的一行。 */
+  text: string
+  /** 收成一行的内容和展开着的容器有几项。 */
+  count?: number
+  /** 项数太多先不列出的那种。 */
+  big?: boolean
+  /** 这个键下面的容器此刻是不是展开着（只对 head 行有意义）。 */
+  open?: boolean
+  value?: JsonValue
+  labelMarks: Mark[]
+  textMarks: Mark[]
+}
+
+interface RowModel {
+  rows: DetailRow[]
+  /** 查找到的每一处：在第几行、是哪个标记。 */
+  matches: { row: number; mark: Mark }[]
+  truncated: boolean
+}
+
+/** collectMarks 找出一段文字里要着色的所有地方：查找的文字，和高亮规则里的文字。互相压着的只留优先级高的（查找优先，其次是排在前面的规则）。 */
+function collectMarks(text: string, find: string, rules: Highlight[]): Mark[] {
+  const marks: Mark[] = []
+  const add = (needle: string, cls: string, ignoreCase: boolean, isFind: boolean) => {
+    if (!needle) return
+    const hay = ignoreCase ? text.toLowerCase() : text
+    const n = ignoreCase ? needle.toLowerCase() : needle
+    if (n.length > hay.length) return
+    for (let i = hay.indexOf(n); i >= 0; i = hay.indexOf(n, i + n.length)) marks.push({ start: i, end: i + n.length, cls, find: isFind })
+  }
+  add(find, 'is-find', true, true)
+  for (const r of rules) add(r.text, 'hl-' + r.color, r.ignoreCase, false)
+  if (marks.length < 2) return marks
+  marks.sort((a, b) => a.start - b.start || b.end - a.end || Number(b.find) - Number(a.find))
+  const out: Mark[] = []
+  let last = -1
+  for (const m of marks) {
+    if (m.start >= last) {
+      out.push(m)
+      last = m.end
+    }
+  }
+  return out
+}
+
+/** 内容树的展开状态。 */
+interface TreeState {
+  mode: 'auto' | 'all' | 'none'
+  force: Map<string, boolean>
+  openDepth: number
+  showAll: Set<string>
+}
+
+/** buildTree 按展开状态把一个 JSON 值摊平成一行一行，顺便找出每行里要着色的地方。
+ * 对象的键下面是容器时，键名单独占一行（带一个能折起的箭头）；数组的元素直接排在下面。
+ * 默认展开不到 setting 里的层数就收成一行；全部展开、全部收起是整体覆盖；用户单独折起或者展开过的键，以用户的为准。 */
+function buildTree(root: JsonValue, st: TreeState, find: string, rules: Highlight[]): RowModel {
+  const rows: DetailRow[] = []
+  const matches: { row: number; mark: Mark }[] = []
+  let truncated = false
+  // 最上面那层键的 depth 是 0，整个内容自己也是 0。“展开 N 层”指的是前 N 层键按层展开：所以整个内容和它下面第 N 层键的容器都展开，
+  // 再深一层的收起来。把整个内容当成第 0 层来比就对了
+  const isOpen = (path: string, depth: number) => {
+    const f = st.force.get(path)
+    if (f !== undefined) return f
+    if (st.mode === 'all') return true
+    if (st.mode === 'none') return path === '$'
+    return (path === '$' ? 0 : depth + 1) < st.openDepth
+  }
+  const push = (r: Omit<DetailRow, 'n' | 'labelMarks' | 'textMarks'>) => {
+    if (rows.length >= MAX_ROWS) {
+      truncated = true
+      return
+    }
+    const row: DetailRow = { ...r, n: rows.length + 1, labelMarks: collectMarks(r.label, find, rules), textMarks: collectMarks(r.text, find, rules) }
+    rows.push(row)
+    for (const m of row.textMarks) if (m.find) matches.push({ row: rows.length - 1, mark: m })
+    for (const m of row.labelMarks) if (m.find) matches.push({ row: rows.length - 1, mark: m })
+  }
+  const walk = (v: JsonValue, path: string, depth: number, key: string | null) => {
+    if (truncated) return
+    const label = key === null ? '' : JSON.stringify(key)
+    if (isPrimitive(v)) {
+      push({ path, depth, label, kind: 'leaf', text: valueText(v), value: v })
+      return
+    }
+    const isArray = Array.isArray(v)
+    const count = isArray ? v.length : Object.keys(v).length
+    if (count === 0) {
+      push({ path, depth, label, kind: 'empty', text: isArray ? '[]' : '{}', value: v })
+      return
+    }
+    // 项数太多的先收成一行：一个几千项的数组展开会把界面拖住。点一下才全部列出
+    const big = count > MAX_ITEMS && !st.showAll.has(path)
+    const open = isOpen(path, depth) && !big
+    if (!open) {
+      push({ path, depth, label, kind: 'inline', text: JSON.stringify(v), count, big, value: v })
+      return
+    }
+    if (key !== null) push({ path, depth, label, kind: 'head', text: '', count, open: true, value: v })
+    const childDepth = key !== null ? depth + 1 : depth
+    if (isArray) {
+      for (let i = 0; i < v.length && !truncated; i++) walk(v[i], `${path}[${i}]`, childDepth, null)
+      return
+    }
+    for (const k of Object.keys(v)) {
+      if (truncated) break
+      walk((v as { [k: string]: JsonValue })[k], path === '$' ? k : `${path}.${k}`, childDepth, k)
+    }
+  }
+  walk(root, '$', 0, null)
+  return { rows, matches, truncated }
+}
+
+/** buildPlain 把文本视图的内容按行拆开，同样找出要着色的地方。 */
+function buildPlain(text: string, find: string, rules: Highlight[]): RowModel {
+  const lines = text === '' ? [''] : text.split('\n')
+  const truncated = lines.length > MAX_ROWS
+  const rows: DetailRow[] = lines.slice(0, MAX_ROWS).map((line, i) => ({
+    n: i + 1, path: '', depth: 0, label: '', kind: 'plain' as const, text: line,
+    labelMarks: [], textMarks: collectMarks(line, find, rules),
+  }))
+  const matches: { row: number; mark: Mark }[] = []
+  rows.forEach((r, i) => r.textMarks.forEach((m) => m.find && matches.push({ row: i, mark: m })))
+  return { rows, matches, truncated }
+}
+
+/** Marked 把一段文字按着色标记切成几截，要着色的地方包成 <mark>。 */
+function Marked({ text, marks, current }: { text: string; marks: Mark[]; current?: Mark }) {
+  if (marks.length === 0) return <>{text}</>
+  const out: ReactNode[] = []
+  let pos = 0
+  marks.forEach((m, i) => {
+    if (m.start > pos) out.push(text.slice(pos, m.start))
+    out.push(
+      <mark key={i} className={'mk ' + m.cls + (m === current ? ' is-current' : '')}>
+        {text.slice(m.start, m.end)}
+      </mark>,
+    )
+    pos = m.end
+  })
+  if (pos < text.length) out.push(text.slice(pos))
+  return <>{out}</>
+}
+
+interface RowsProps {
+  model: RowModel
+  view: View
+  lineNo: boolean
+  zebra: boolean
+  /** 当前查找到的那一处，没有时为空。 */
+  cur?: { row: number; mark: Mark }
+  onToggle: (path: string, open: boolean) => void
+  onExpand: (r: DetailRow) => void
+  onMenu: (e: ReactMouseEvent, path: string, value: JsonValue) => void
+}
+
+/** TreeRows 画出内容树的各行（文本视图的各行也走这里）。隔行铺底色，左边一栏是行号和折起的箭头。 */
+function TreeRows({ model, view, lineNo, zebra, cur, onToggle, onExpand, onMenu }: RowsProps) {
+  const plain = view === 'text'
+  return (
+    <div className={'j-tree' + (lineNo ? ' has-line-no' : '')}>
+      {model.rows.map((r, i) => {
+        const isCur = !!cur && cur.row === i
+        // 文本视图里保留系统自己的右键菜单，选中的文字可以直接复制
+        const ctx = (e: ReactMouseEvent) => {
+          if (!plain) onMenu(e, r.path, r.value as JsonValue)
+        }
+        return (
+          <div
+            key={r.n}
+            data-line={r.n}
+            className={'j-line' + (zebra && i % 2 === 1 ? ' is-odd' : '') + (r.kind === 'inline' ? ' is-inline' : '') + (isCur ? ' is-cur' : '')}
+            style={{ paddingLeft: r.depth * 14 }}
+            onContextMenu={ctx}
+          >
+            <span className="j-gutter">
+              {lineNo && <span className="j-ln">{r.n}</span>}
+              {r.kind === 'head' && (
+                <button
+                  type="button"
+                  className="j-twisty"
+                  title={r.open ? '折起这个键下面的内容' : '展开这个键下面的内容'}
+                  onClick={() => r.open && onToggle(r.path, r.open)}
+                >
+                  <Icon name={r.open ? 'chevronDown' : 'chevronRight'} size={12} />
+                </button>
+              )}
+            </span>
+            {r.label !== '' && (
+              <>
+                <Key path={r.path} label={r.label} value={r.value as JsonValue} marks={r.labelMarks} current={isCur ? cur?.mark : undefined} />
+                <span className="j-punct">: </span>
+              </>
+            )}
+            {r.kind === 'leaf' && <Primitive value={r.value as JsonValue} path={r.path} marks={r.textMarks} current={isCur ? cur?.mark : undefined} />}
+            {r.kind === 'empty' && <span className="j-punct">{r.text}</span>}
+            {r.kind === 'head' && <span className="j-count">{fmtCount(r.count ?? 0)}</span>}
+            {r.kind === 'inline' && (
+              <span
+                className={'j-inline' + (r.big ? ' is-big' : '')}
+                title={r.big ? `${r.count} 项。点一下全部列出` : `${r.count} 项。点一下展开`}
+                onClick={() => onExpand(r)}
+              >
+                <Marked text={r.text} marks={r.textMarks} current={isCur ? cur?.mark : undefined} />
+              </span>
+            )}
+            {r.kind === 'plain' && <Marked text={r.text} marks={r.textMarks} current={isCur ? cur?.mark : undefined} />}
+          </div>
+        )
+      })}
+    </div>
+  )
+}
+
+/** fmtCount 把项数写成简短的文字。 */
+function fmtCount(n: number): string {
+  return n >= 10000 ? `${(n / 10000).toFixed(1)} 万项` : `${n} 项`
+}
+
+/** Key 是一个键名。点一下复制它的路径，右键有复制值、统计这个字段、翻译这个字段。value 是这个键下面的值。 */
+function Key({ path, label, value, marks, current }: { path: string; label: string; value: JsonValue; marks: Mark[]; current?: Mark }) {
+  const openMenu = useContext(MenuCtx)
+  return (
+    <span className="j-key" title={`${path}\n点击复制路径`} onClick={() => void svc.ClipboardSetText(path)} onContextMenu={(e) => openMenu(e, path, value)}>
+      <Marked text={label} marks={marks} current={current} />
+    </span>
+  )
+}
+
+/** Primitive 显示一个基本值。右键可以复制路径、复制值，或者拿它去做统计、翻译。 */
+function Primitive({ value, path, marks, current }: { value: JsonValue; path: string; marks: Mark[]; current?: Mark }) {
+  const openMenu = useContext(MenuCtx)
+  const text = valueText(value)
+  let cls = 'j-bool'
+  if (value === null) cls = 'j-null'
+  else if (typeof value === 'string') cls = 'j-string'
+  else if (typeof value === 'number') cls = 'j-number'
+  return (
+    <span className={'j-val ' + cls} onContextMenu={(e) => openMenu(e, path, value)}>
+      <Marked text={text} marks={marks} current={current} />
+    </span>
+  )
+}
+
 /** 格式化视图里右键一个值时的回调：参数是鼠标事件、这个值的路径和值本身。 */
 type MenuFn = (e: ReactMouseEvent, path: string, value: JsonValue) => void
 
 /** MenuCtx 把右键菜单从树的深处交给最外面一层去弹，免得一层层往下传回调。 */
 const MenuCtx = createContext<MenuFn>(() => undefined)
 
-/** 判断一个值是不是可以直接显示的基本值。 */
-function isPrimitive(v: unknown): boolean {
-  return v === null || typeof v !== 'object'
-}
-
-interface TreeProps {
-  value: JsonValue
-  /** 这一节的 JSON 路径。 */
-  path: string
-  /** 离最上面一层的深度，最上面是 0。 */
-  depth: number
-  /** 展开到第几层：深度不到它的按层展开、格式化，到了的收成一行。 */
-  openDepth: number
-}
-
-/**
- * JsonTree 把解析后的 JSON 显示成树。只有前 openDepth 层是展开的；更深的层不格式化，把整个值写成一行能换行的文字，
- * 点一下这一行才多展开一层。这样深层嵌套的大消息不会一上来就铺满整个面板。
- */
-export function JsonTree({ value, path, depth, openDepth }: TreeProps) {
-  const openMenu = useContext(MenuCtx)
-  // 在这一节上点了几次“再展开一层”
-  const [more, setMore] = useState(0)
-  if (isPrimitive(value)) return <Primitive value={value} path={path} />
-  const isArray = Array.isArray(value)
-  const entries: [string, JsonValue][] = isArray ? (value as JsonValue[]).map((v, i) => [String(i), v] as [string, JsonValue]) : Object.entries(value as { [k: string]: JsonValue })
-  if (entries.length === 0) return <span className="j-punct">{isArray ? '[]' : '{}'}</span>
-  const ctx = (e: ReactMouseEvent) => openMenu(e, path, value)
-  // 深度到了，或者项数太多：收成一行。点一下多展开一层
-  if (depth >= openDepth + more || entries.length > MAX_ITEMS) {
-    return (
-      <span className={'j-inline' + (entries.length > MAX_ITEMS ? ' is-big' : '')} title={`${entries.length} 项。点一下多展开一层`} onClick={() => setMore((m) => m + 1)} onContextMenu={ctx}>
-        {JSON.stringify(value)}
-      </span>
-    )
-  }
-  const childPath = (k: string) => (isArray ? `${path}[${k}]` : `${path}.${k}`)
-  return (
-    <div className="j-node">
-      {entries.map(([k, v]) =>
-        isPrimitive(v) ? (
-          // 基本值一行显示
-          <div className="j-line j-child" key={k}>
-            {!isArray && (
-              <>
-                <Key path={childPath(k)} name={k} />
-                <span className="j-punct">: </span>
-              </>
-            )}
-            <Primitive value={v} path={childPath(k)} />
-          </div>
-        ) : (
-          // 对象和数组另起一棵子树，键名单独占一行
-          <div className="j-child" key={k}>
-            {!isArray && (
-              <div className="j-line">
-                <Key path={childPath(k)} name={k} />
-                <span className="j-punct">: </span>
-              </div>
-            )}
-            <JsonTree value={v} path={childPath(k)} depth={depth + 1} openDepth={openDepth + more} />
-          </div>
-        ),
-      )}
-    </div>
-  )
-}
-
-/** Key 是一个键名。点一下复制它的路径，右键有复制值、统计这个字段。 */
-function Key({ path, name }: { path: string; name: string }) {
-  const openMenu = useContext(MenuCtx)
-  return (
-    <span className="j-key" title={`${path}\n点击复制路径`} onClick={() => void svc.ClipboardSetText(path)} onContextMenu={(e) => openMenu(e, path, name)}>
-      {JSON.stringify(name)}
-    </span>
-  )
-}
-
-/** Primitive 显示一个基本值。右键可以复制路径、复制值，或者拿它去做统计。 */
-function Primitive({ value, path }: { value: JsonValue; path: string }) {
-  const openMenu = useContext(MenuCtx)
-  let node: React.ReactNode
-  if (value === null) node = <span className="j-null">null</span>
-  else if (typeof value === 'string') node = <span className="j-string">{JSON.stringify(value)}</span>
-  else if (typeof value === 'number') node = <span className="j-number">{value}</span>
-  else node = <span className="j-bool">{String(value)}</span>
-  return (
-    <span className="j-val" onContextMenu={(e) => openMenu(e, path, value)}>
-      {node}
-    </span>
-  )
-}
-
-/** TopicPicker 是详情抽屉上选主题的按钮和弹出层：在这里选了哪个主题，详情就显示它的最新消息，主题树里也跟着选中。 */
+/** TopicPicker 是详情上选主题的按钮和弹出层：在这里选了哪个主题，详情就显示它的最新消息，主题树里也跟着选中。 */
 function TopicPicker({ connId, current, onPick }: { connId: string; current: string; onPick: (full: string) => void }) {
   const model = useTree(connId)
   const [open, setOpen] = useState(false)
@@ -393,12 +753,12 @@ function TopicPicker({ connId, current, onPick }: { connId: string; current: str
   }, [open, q, connId])
 
   return (
-    <div className="anchor topic-picker" ref={ref}>
+    <div className={'anchor topic-picker' + (current ? '' : ' is-empty')} ref={ref}>
       <button
         type="button"
         data-pop-toggle
         className="topic-picker-btn mono"
-        title={current ? `显示的是这个主题名下最新的消息：\n${current}\n点击换一个主题` : '选一个主题，显示它名下最新的消息'}
+        title={current ? `显示的是这个主题名下最新的消息：\n${current}\n点击换一个主题` : '点这里选一个主题，显示它名下最新的消息'}
         onClick={() => {
           setQ('')
           setOpen((o) => !o)
@@ -429,7 +789,7 @@ function TopicPicker({ connId, current, onPick }: { connId: string; current: str
                 }}
               >
                 <TopicPath topic={n.full} className="ellipsis" />
-                <span className="muted small nowrap">{fmtAgo(n.lastAt)}</span>
+                <span className="muted small nowrap">{ago(n.lastAt)}</span>
               </button>
             ))}
           </div>
@@ -437,4 +797,15 @@ function TopicPicker({ connId, current, onPick }: { connId: string; current: str
       )}
     </div>
   )
+}
+
+/** 最近一条消息离现在多久，写成简短的说法。 */
+function ago(ms: number): string {
+  if (!ms) return '还没有消息'
+  const diff = Math.max(0, Date.now() - ms)
+  if (diff < 5000) return '刚刚'
+  if (diff < 60000) return `${Math.floor(diff / 1000)} 秒前`
+  if (diff < 3600000) return `${Math.floor(diff / 60000)} 分钟前`
+  if (diff < 86400000) return `${Math.floor(diff / 3600000)} 小时前`
+  return new Date(ms).toLocaleString()
 }

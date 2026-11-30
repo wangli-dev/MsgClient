@@ -77,6 +77,11 @@ func (a *App) StartRecord(id string, opt RecordOptions) (RecordState, error) {
 	a.records[id] = run
 	a.mu.Unlock()
 	s.pipe.SetRecorder(rec)
+	scope := "整个连接"
+	if len(topics) > 0 {
+		scope = strings.Join(topics, "、")
+	}
+	s.log(LogRecord, LogOK, "开始录制 "+scope+"，文件："+path)
 	return a.RecordState(id), nil
 }
 
@@ -192,6 +197,12 @@ func (a *App) finishRecord(s *session) RecordState {
 	run.state.On, run.state.Until = false, time.Now().UnixMilli()
 	state := run.state
 	a.mu.Unlock()
+	text := fmt.Sprintf("录制结束，共 %d 条，%s，文件：%s", t.Messages, recordSize(t.Bytes), state.Path)
+	if t.Err != "" {
+		s.log(LogRecord, LogFault, text+"。中途停止："+t.Err)
+	} else {
+		s.log(LogRecord, LogInfo, text)
+	}
 	return state
 }
 
@@ -210,4 +221,16 @@ func (a *App) recordDir() string {
 	dir := filepath.Join(a.store.Dir(), "recordings")
 	_ = os.MkdirAll(dir, 0o755)
 	return dir
+}
+
+// recordSize 把字节数写成带单位的简写，用在日志里。
+func recordSize(n int64) string {
+	switch {
+	case n < 1024:
+		return fmt.Sprintf("%d 字节", n)
+	case n < 1024*1024:
+		return fmt.Sprintf("%.1f KB", float64(n)/1024)
+	default:
+		return fmt.Sprintf("%.2f MB", float64(n)/1024/1024)
+	}
 }

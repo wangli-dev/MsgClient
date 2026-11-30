@@ -32,6 +32,7 @@ type exportLine struct {
 	Size      int             `json:"size"`                // 载荷的原始字节数
 	Truncated bool            `json:"truncated,omitempty"` // 载荷超过存储上限，只保留了一部分
 	Encoding  string          `json:"encoding"`            // utf8 或 base64
+	Trans     string          `json:"trans,omitempty"`     // 按翻译规则得出的文字，例如“设备状态: 运行”；没有翻译时不出现
 	Payload   json.RawMessage `json:"payload"`             // 载荷是合法 JSON 时原样嵌入，否则是一个字符串
 }
 
@@ -139,7 +140,7 @@ func (e *exportWriter) setup() error {
 		if err != nil {
 			return err
 		}
-		return e.csv.Write([]string{"time", "topic", "qos", "retain", "size", "encoding", "payload"})
+		return e.csv.Write([]string{"time", "topic", "qos", "retain", "size", "encoding", "trans", "payload"})
 	}
 	return nil
 }
@@ -155,7 +156,7 @@ func (e *exportWriter) write(m *core.Stored) error {
 	case "jsonl":
 		line := exportLine{
 			Time: m.RecvAt.Format(time.RFC3339Nano), Topic: m.Topic, QoS: m.QoS, Retain: m.Retain,
-			Size: m.Size, Truncated: m.Truncated, Encoding: encoding,
+			Size: m.Size, Truncated: m.Truncated, Encoding: encoding, Trans: m.Trans,
 		}
 		if encoding == "utf8" && json.Valid(m.Payload) {
 			line.Payload = json.RawMessage(text)
@@ -166,7 +167,7 @@ func (e *exportWriter) write(m *core.Stored) error {
 	case "csv":
 		return e.csv.Write([]string{
 			m.RecvAt.Format("2006-01-02 15:04:05.000"), m.Topic, strconv.Itoa(int(m.QoS)),
-			strconv.FormatBool(m.Retain), strconv.Itoa(m.Size), encoding, payload,
+			strconv.FormatBool(m.Retain), strconv.Itoa(m.Size), encoding, m.Trans, payload,
 		})
 	default:
 		note := ""
@@ -174,9 +175,17 @@ func (e *exportWriter) write(m *core.Stored) error {
 			note = "，内容是 Base64"
 		}
 		_, err := fmt.Fprintf(e.w, "[%s] %s  q%d  %d 字节%s\n%s\n\n",
-			m.RecvAt.Format("2006-01-02 15:04:05.000"), m.Topic, m.QoS, m.Size, note, payload)
+			m.RecvAt.Format("2006-01-02 15:04:05.000"), m.Topic, m.QoS, m.Size, note, transLine(m)+payload)
 		return err
 	}
+}
+
+// transLine 把一条消息的翻译写成文本导出里的一行（带换行），没有翻译时是空串。
+func transLine(m *core.Stored) string {
+	if m.Trans == "" {
+		return ""
+	}
+	return "翻译：" + m.Trans + "\n"
 }
 
 // flush 把缓冲里的内容写进文件。

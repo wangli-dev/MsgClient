@@ -3,12 +3,12 @@
 // 支持变量替换（时间戳、自增数、随机数）和定时发送。
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { errMsg, hexToBytes, svc } from '../api'
-import { fmtDateTime, fmtTime, prettyJson, tryJson } from '../format'
+import { fmtBytes, fmtDateTime, fmtTime, tryJson } from '../format'
 import { useStore } from '../store'
 import { treeOf } from '../tree'
 import { type PublishRecord, type PublishRequest } from '../types'
 import { Icon } from './Icon'
-import { Button, IconButton } from './ui'
+import { askConfirm, Button, IconButton } from './ui'
 
 type Mode = 'text' | 'json' | 'hex'
 
@@ -127,7 +127,10 @@ export function PublishPanel({ connId, protocol, live, topicHint, reuse, onClose
     // 通用 WebSocket 没有主题，其余的协议必须有
     if (protocol !== 'ws' && topic.trim() === '') return false
     const body = varsOn ? expandVars(payload, ++counter.current) : payload
-    if (mode === 'json' && tryJson(body) === undefined && !quiet && !window.confirm('内容不是合法的 JSON，仍然发送吗？')) return false
+    if (mode === 'json' && tryJson(body) === undefined && !quiet) {
+      const ok = await askConfirm({ title: '内容不是合法的 JSON', body: '仍然按现在这样发送吗？想先改好就点取消。', ok: '仍然发送' })
+      if (!ok) return false
+    }
     setSending(true)
     try {
       const rec = await svc.Publish(connId, {
@@ -208,18 +211,28 @@ export function PublishPanel({ connId, protocol, live, topicHint, reuse, onClose
 
   const shown = starredOnly ? history.filter((r) => r.starred) : history
 
-  /** 把发送内容整理一下：JSON 美化缩进，十六进制整理成两个字一组。内容不合法时提示，不动原内容。 */
-  const formatPayload = () => {
-    if (mode === 'json') {
-      const pretty = prettyJson(payload)
-      if (pretty === null) toast('内容不是合法的 JSON，没法格式化', 'error')
-      else setPayload(pretty)
-    } else if (mode === 'hex') {
+  /** 把发送内容整理一下：JSON 美化缩进或者压成一行，十六进制整理成两个字一组。内容不合法时提示，不动原内容。 */
+  const formatPayload = (how: 'pretty' | 'minify' = 'pretty') => {
+    if (mode === 'hex') {
       const bytes = hexToBytes(payload)
       if (!bytes) toast('内容不是合法的十六进制，没法格式化', 'error')
       else setPayload(Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join(' '))
+      return
     }
+    const value = tryJson(payload)
+    if (value === undefined) {
+      toast('内容不是合法的 JSON，没法格式化', 'error')
+      return
+    }
+    setPayload(how === 'minify' ? JSON.stringify(value) : JSON.stringify(value, null, 2))
   }
+
+  // 内容看着像 JSON（JSON 模式，或者文本模式里以 { 或者 [ 开头）时才给出格式化的按钮
+  const jsonLike = mode === 'json' || (mode === 'text' && /^\s*[\[{]/.test(payload))
+
+  // 发送内容的大小：按真正发出去的字节算
+  const byteSize = useMemo(() => new TextEncoder().encode(mode === 'hex' ? (hexToBytes(payload) ? payload : '') : varsOn ? expandVars(payload, counter.current) : payload).length, [payload, mode, varsOn, counter])
+  const lineCount = payload === '' ? 0 : payload.split('\n').length
 
   // JSON 模式下顺手校验一下内容，不用等到发送时才发现写错了
   const jsonState = useMemo(() => {
@@ -302,14 +315,17 @@ export function PublishPanel({ connId, protocol, live, topicHint, reuse, onClose
                   <option key={t} value={t} />
                 ))}
               </datalist>
-              <input
-                className="input mono input-key"
-                placeholder="键（可空）"
-                spellCheck={false}
-                value={key}
-                title="消息的键：同一个键的消息落进同一个分区，保证顺序；留空由 Broker 轮流分配"
-                onChange={(e) => setKey(e.target.value)}
-              />
+              {/* 消息的键只有 Kafka 有这个概念：同一个键的消息落进同一个分区，保证顺序 */}
+              {(protocol === 'kafka' || protocol === 'rocketmq') && (
+                <input
+                  className="input mono input-key"
+                  placeholder="键（可空）"
+                  spellCheck={false}
+                  value={key}
+                  title="消息的键：同一个键的消息落进同一个分区，保证顺序；留空由 Broker 轮流分配"
+                  onChange={(e) => setKey(e.target.value)}
+                />
+              )}
             </>
           )}
           <div className="seg">
@@ -319,30 +335,31 @@ export function PublishPanel({ connId, protocol, live, topicHint, reuse, onClose
               </button>
             ))}
           </div>
-          {protocol === 'mqtt' ? (
-            <select className="input input-sm" title="服务质量：0 至多一次，1 至少一次，2 恰好一次" value={qos} onChange={(e) => setQos(Number(e.target.value))}>
-              <option value={0}>QoS 0</option>
-              <option value={1}>QoS 1</option>
-              <option value={2}>QoS 2</option>
-            </select>
-          ) : (
+          {protocol === 'mqtt' && (
+            <>
+              <select className="input input-sm" title="服务质量：0 至多一次，1 至少一次，2 恰好一次" value={qos} onChange={(e) => setQos(Number(e.target.value))}>
+                <option value={0}>QoS 0</option>
+                <option value={1}>QoS 1</option>
+                <option value={2}>QoS 2</option>
+              </select>
+              <label className="check">
+                <input type="checkbox" checked={retain} onChange={(e) => setRetain(e.target.checked)} />
+                retain
+              </label>
+            </>
+          )}
+          {protocol === 'ws' && (
             <select className="input input-sm" title="帧类型。通用 WebSocket 不支持服务质量和保留标志" value={binary ? '1' : '0'} onChange={(e) => setBinary(e.target.value === '1')}>
               <option value="0">文本帧</option>
               <option value="1">二进制帧</option>
             </select>
-          )}
-          {protocol === 'mqtt' && (
-            <label className="check">
-              <input type="checkbox" checked={retain} onChange={(e) => setRetain(e.target.checked)} />
-              retain
-            </label>
           )}
         </div>
         <textarea
           className="input textarea mono publish-payload"
           spellCheck={false}
           placeholder={mode === 'hex' ? '十六进制内容，例如 01 02 ff' : mode === 'json' ? '{"key": "value"}' : '消息内容'}
-          title="Ctrl+Enter 发送；JSON 和十六进制内容可以按 Alt+Shift+F 格式化"
+          title="Ctrl+Enter 发送；Alt+Shift+F 格式化"
           value={payload}
           onChange={(e) => setPayload(e.target.value)}
           onKeyDown={(e) => {
@@ -354,22 +371,37 @@ export function PublishPanel({ connId, protocol, live, topicHint, reuse, onClose
             }
           }}
         />
-        {/* 操作都在编辑框的正下方：历史在左，发送在右 */}
+        {/* 操作都在编辑框的正下方：历史和格式化在左，发送在右 */}
         <div className="publish-foot">
           <button type="button" className={'chip-btn' + (historyOpen ? ' is-on' : '')} title={history.length > 0 ? `发送历史，共 ${history.length} 条` : '发送历史'} onClick={() => toggleHistory(!historyOpen)}>
             <Icon name="history" size={13} />
             历史{history.length > 0 ? ` ${history.length}` : ''}
             <Icon name={historyOpen ? 'chevronUp' : 'chevronDown'} size={12} />
           </button>
-          {(mode === 'json' || mode === 'hex') && (
-            <IconButton icon="format" title={mode === 'json' ? '格式化：美化 JSON 的缩进（Alt+Shift+F）' : '格式化：把十六进制整理成两个字一组（Alt+Shift+F）'} disabled={payload.trim() === ''} onClick={formatPayload} />
-          )}
+          {mode === 'hex' ? (
+            <Button icon="format" disabled={payload.trim() === ''} title="把十六进制整理成两个字一组（Alt+Shift+F）" onClick={() => formatPayload()}>
+              整理
+            </Button>
+          ) : jsonLike ? (
+            <>
+              <Button icon="format" disabled={payload.trim() === ''} title="格式化：美化 JSON 的缩进，一层一层排清楚（Alt+Shift+F）" onClick={() => formatPayload('pretty')}>
+                格式化
+              </Button>
+              <Button icon="layers" disabled={payload.trim() === ''} title="压缩：去掉 JSON 里所有的换行和空格，压成一行" onClick={() => formatPayload('minify')}>
+                压缩
+              </Button>
+            </>
+          ) : null}
           {jsonState !== '' && (
             <span className={'json-state ' + jsonState} title={jsonState === 'ok' ? '内容是合法的 JSON' : '内容不是合法的 JSON，发送前会再确认一次'}>
               {jsonState === 'ok' ? 'JSON 合法' : '不是合法的 JSON'}
             </span>
           )}
           <span className="spacer" />
+          <span className="muted small publish-size nowrap" title={mode === 'hex' ? '按十六进制还原之后的字节数' : '发出去的字节数'}>
+            {lineCount > 0 && `${lineCount} 行 · `}
+            {fmtBytes(byteSize)}
+          </span>
           <Button kind="primary" icon="send" disabled={sending || (protocol !== 'ws' && topic.trim() === '') || !live} title="发送（Ctrl+Enter）" onClick={() => void send()}>
             发送
           </Button>
@@ -385,11 +417,12 @@ export function PublishPanel({ connId, protocol, live, topicHint, reuse, onClose
             <Button
               icon="trash"
               onClick={() => {
-                if (window.confirm('清空这个连接的发送历史？收藏的也会一起删除。')) {
+                void askConfirm({ title: '清空发送历史', body: '清空这个连接的发送历史？收藏的模板也会一起删掉，删掉之后收不回来。', ok: '清空', danger: true }).then((ok) => {
+                  if (!ok) return
                   svc.ClearHistoryItems(connId)
                     .then(() => loadHistory())
                     .catch(() => undefined)
-                }
+                })
               }}
             >
               清空

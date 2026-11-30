@@ -9,7 +9,7 @@ export function Button({
   icon,
   children,
   ...rest
-}: ButtonHTMLAttributes<HTMLButtonElement> & { kind?: 'normal' | 'primary' | 'danger'; active?: boolean; icon?: string }) {
+}: ButtonHTMLAttributes<HTMLButtonElement> & { kind?: 'normal' | 'primary' | 'danger' | 'danger-solid'; active?: boolean; icon?: string }) {
   return (
     <button type="button" className={`btn btn-${kind}${active ? ' is-active' : ''}`} {...rest}>
       {icon && <Icon name={icon} size={14} />}
@@ -498,4 +498,213 @@ export function useDismiss(ref: React.RefObject<HTMLElement>, open: boolean, onC
       document.removeEventListener('keydown', key)
     }
   }, [ref, open, onClose])
+}
+
+/** Switch 是一个开关：左边是滑块，右边是名称和一句说明。checked 是当前状态，onChange 在切换时调用。 */
+export function Switch({
+  checked,
+  onChange,
+  label,
+  hint,
+  title,
+  disabled = false,
+}: {
+  checked: boolean
+  onChange: (on: boolean) => void
+  label: string
+  hint?: string
+  title?: string
+  disabled?: boolean
+}) {
+  return (
+    <label className={'switch' + (disabled ? ' is-disabled' : '')} title={title}>
+      <input type="checkbox" checked={checked} disabled={disabled} onChange={(e) => onChange(e.target.checked)} />
+      <span className="switch-track">
+        <span className="switch-thumb" />
+      </span>
+      <span className="switch-text">
+        {label}
+        {hint && <span className="switch-hint">{hint}</span>}
+      </span>
+    </label>
+  )
+}
+
+/** Popover 是点一下按钮才浮出来的一块面板，里面可以放任何东西。点了面板外面或者按 Esc 就收起。
+ * label 是触发按钮上的文字，icon 是图标，title 是提示，active 表示现在有东西是开着的（按钮高亮）。
+ * inset 为真时面板贴着它所在那一栏的右边放：抽屉窄，按钮离右边近，面板跟着按钮走会伸出抽屉被裁掉。 */
+export function Popover({
+  label,
+  icon,
+  title,
+  active = false,
+  right = true,
+  inset = false,
+  width,
+  children,
+}: {
+  label?: string
+  icon?: string
+  title?: string
+  active?: boolean
+  /** 面板靠右对齐（免得伸出抽屉的右边）。面板内容比较宽、按钮又靠左时关掉它。 */
+  right?: boolean
+  inset?: boolean
+  width?: number
+  children: ReactNode
+}) {
+  const [open, setOpen] = useState(false)
+  const ref = useRef<HTMLDivElement>(null)
+  useDismiss(ref, open, () => setOpen(false))
+  return (
+    <div className={'anchor' + (right && !inset ? ' pop-right' : '') + (inset ? ' pop-inset' : '')} ref={ref}>
+      <button type="button" data-pop-toggle className={'btn' + (active ? ' is-active' : '') + (label ? '' : ' icon-btn')} title={title} onClick={() => setOpen((o) => !o)}>
+        {icon && <Icon name={icon} size={14} />}
+        {label}
+        {label && <Icon name="chevronDown" size={12} />}
+      </button>
+      {open && (
+        <div className="popover settings-pop" style={width ? { width } : undefined}>
+          {children}
+        </div>
+      )}
+    </div>
+  )
+}
+
+/** ConfirmOptions 是一个确认框要说的内容。 */
+export interface ConfirmOptions {
+  title: string
+  /** 正文，可以说清楚做了会发生什么。 */
+  body: ReactNode
+  /** 确认按钮上的文字，默认是“确定”。 */
+  ok?: string
+  /** 做了就收不回来的操作：确认按钮是红色的。 */
+  danger?: boolean
+}
+
+// 全局只有一个确认框（见 ConfirmHost），它把自己的实现登记在这里
+let confirmImpl: ((o: ConfirmOptions) => Promise<boolean>) | null = null
+
+/** askConfirm 弹出一个确认框，等用户点了确定或者取消之后再返回点了哪个。界面上没有挂确认框时直接当作取消。 */
+export function askConfirm(o: ConfirmOptions): Promise<boolean> {
+  return confirmImpl ? confirmImpl(o) : Promise.resolve(false)
+}
+
+interface Pending {
+  o: ConfirmOptions
+  done: (ok: boolean) => void
+}
+
+/** ConfirmHost 是整个界面共用的确认框。别的窗口里弹出的系统对话框又丑又会打断操作，换成这个：同一个时刻只显示一个，后来的排队。 */
+export function ConfirmHost() {
+  const [queue, setQueue] = useState<Pending[]>([])
+  // 队列同时放在这里：下面收尾时要在改状态之外把结果告诉等着的那一方
+  const pending = useRef<Pending[]>([])
+
+  useEffect(() => {
+    confirmImpl = (o) =>
+      new Promise<boolean>((done) => {
+        pending.current = [...pending.current, { o, done }]
+        setQueue(pending.current)
+      })
+    return () => {
+      confirmImpl = null
+    }
+  }, [])
+
+  // 按顺序一个一个来
+  const finish = (ok: boolean) => {
+    const [head, ...rest] = pending.current
+    pending.current = rest
+    setQueue(rest)
+    head?.done(ok)
+  }
+  const cur = queue[0]
+  if (!cur) return null
+  const close = () => finish(false)
+  return (
+    <div
+      className="modal-mask"
+      onMouseDown={(e) => {
+        if (e.target === e.currentTarget) close()
+      }}
+    >
+      <div className="modal confirm" style={{ width: 460 }}>
+        <div className="confirm-main">
+          <span className={'confirm-icon' + (cur.o.danger ? ' is-danger' : '')}>
+            <Icon name={cur.o.danger ? 'warn' : 'help'} size={20} />
+          </span>
+          <div className="confirm-text">
+            <div className="confirm-title">{cur.o.title}</div>
+            <div className="confirm-body">{cur.o.body}</div>
+          </div>
+        </div>
+        <div className="confirm-foot">
+          <Button onClick={close}>取消</Button>
+          <Button kind={cur.o.danger ? 'danger-solid' : 'primary'} onClick={() => finish(true)}>
+            {cur.o.ok ?? '确定'}
+          </Button>
+        </div>
+      </div>
+    </div>
+  )
+}
+
+/** SideModal 是一种左边带分类导航的对话框：左边一列是分类，右边是选中的那一类的内容。设置、采集过滤这类项目多的窗口用它，
+ *  一屏只看一类，边距也能放宽。nav 是分类，value 是选中的那个，foot 是最下面一行按钮。 */
+export function SideModal<T extends string>({
+  title,
+  nav,
+  value,
+  onChange,
+  onClose,
+  width = 820,
+  foot,
+  children,
+}: {
+  title: string
+  nav: { value: T; label: string; icon?: string }[]
+  value: T
+  onChange: (v: T) => void
+  onClose: () => void
+  width?: number
+  foot?: ReactNode
+  children: ReactNode
+}) {
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && (e.target as HTMLElement).tagName !== 'SELECT') onClose()
+    }
+    document.addEventListener('keydown', key)
+    return () => document.removeEventListener('keydown', key)
+  }, [onClose])
+
+  return (
+    <div
+      className="modal-mask"
+      onMouseDown={(e) => {
+        if (e.target === e.currentTarget) onClose()
+      }}
+    >
+      <div className="modal side-modal" style={{ width }}>
+        <div className="modal-head">
+          <span>{title}</span>
+          <IconButton icon="close" title="关闭" onClick={onClose} />
+        </div>
+        <div className="side-body">
+          <nav className="side-nav">
+            {nav.map((n) => (
+              <button key={n.value} type="button" className={'side-nav-item' + (n.value === value ? ' is-active' : '')} onClick={() => onChange(n.value)}>
+                {n.icon && <Icon name={n.icon} size={15} />}
+                {n.label}
+              </button>
+            ))}
+          </nav>
+          <div className="side-content">{children}</div>
+        </div>
+        {foot && <div className="dialog-foot">{foot}</div>}
+      </div>
+    </div>
+  )
 }

@@ -19,8 +19,8 @@ interface TestEvent {
   report: ProbeReport
 }
 
-/** 右边一列里显示的内容。详情和统计跟着选中的主题走，客户端和录制是针对整条连接的。 */
-export type MainPane = 'detail' | 'stats' | 'clients' | 'record'
+/** 右边一列里显示的内容。详情和统计跟着选中的主题走，客户端、录制和日志是针对整条连接的。 */
+export type MainPane = 'detail' | 'stats' | 'clients' | 'record' | 'log'
 
 /** 一个会话在界面上的状态：哪几列开着、右边一列显示什么。切到别的页签再切回来时照旧。 */
 export interface SessionUi {
@@ -74,10 +74,12 @@ export interface StoreState {
   reorderConnections: (ids: string[]) => Promise<void>
   /** 取一个会话的界面状态。还没打开过的，按上次记住的样子给默认值。 */
   uiOf: (id: string) => SessionUi
-  /** 改一个会话的界面状态。连接抽屉、右边一列和发布抽屉开没关会记下来，以后新打开的连接照这个来。 */
+  /** 改一个会话的界面状态。各个抽屉、右边一列和发布抽屉开没关、右边显示哪一页，都会记下来，以后新打开的连接照这个来。 */
   setUi: (id: string, patch: Partial<SessionUi>) => void
   /** 记下某个连接现在是不是在录制。值没变的时候什么都不做，不触发重画。 */
   markRecording: (id: string, on: boolean) => void
+  /** 改一项全局设置：界面立刻按新的来，然后存盘。 */
+  saveSettings: (patch: Partial<Settings>) => Promise<void>
 }
 
 let toastSeq = 0
@@ -95,9 +97,11 @@ let removeListeners: (() => void)[] = []
 let layoutTimer = 0
 let layoutDraft: Partial<Layout> | null = null
 
-/** 按上次的布局给一个会话的界面状态定默认值：连接和主题抽屉开着，消息抽屉耗性能，默认关着；右边一列和发布抽屉上回开着就还开着。 */
+/** 按上次的布局给一个会话的界面状态定默认值：连接和主题抽屉默认开着；消息抽屉耗性能，默认关着，上回开着就还开着；
+ *  右边一列和发布抽屉上回开着就还开着，右边显示上回看的那一页。 */
 export function defaultUi(layout: Layout | undefined): SessionUi {
-  return { conn: !layout?.connClosed, tree: true, messages: false, main: !layout?.detailClosed, pane: 'detail', publish: !layout?.publishClosed }
+  const pane = (layout?.pane ?? '') as MainPane
+  return { conn: !layout?.connClosed, tree: !layout?.treeClosed, messages: !!layout?.messagesOpen, main: !layout?.detailClosed, pane: pane === 'stats' || pane === 'clients' || pane === 'record' || pane === 'log' ? pane : 'detail', publish: !layout?.publishClosed }
 }
 
 export const useStore = create<StoreState>((set, get) => ({
@@ -180,10 +184,14 @@ export const useStore = create<StoreState>((set, get) => ({
       set((s) => ({ sessionStates: { ...s.sessionStates, [id]: info } }))
     } catch (e) {
       get().toast(errMsg(e), 'error')
-      // 连接没建立起来就不留一个空页签
+      // 连接没建立起来就不留一个空页签；连接列表上的状态也不能停在“连接中”
       set((s) => {
         const tabs = s.tabs.filter((t) => t !== id)
-        return { tabs, activeTab: s.activeTab === id ? (tabs[tabs.length - 1] ?? null) : s.activeTab }
+        return {
+          tabs,
+          sessionStates: { ...s.sessionStates, [id]: { connId: id, state: 'disconnected', error: errMsg(e) } },
+          activeTab: s.activeTab === id ? (tabs[tabs.length - 1] ?? null) : s.activeTab,
+        }
       })
     }
   },
@@ -264,14 +272,33 @@ export const useStore = create<StoreState>((set, get) => ({
       sessionUi[id] = { ...defaultUi(s.settings?.layout), ...(sessionUi[id] ?? {}), ...patch }
       return { sessionUi }
     })
-    // 这几块开着还是关着，记成以后新打开的连接的默认样子
+    // 这几块开着还是关着、右边显示哪一页，都记成以后新打开的连接的默认样子
     if (patch.conn !== undefined) get().saveLayout({ connClosed: !patch.conn })
+    if (patch.tree !== undefined) get().saveLayout({ treeClosed: !patch.tree })
+    if (patch.messages !== undefined) get().saveLayout({ messagesOpen: patch.messages })
     if (patch.main !== undefined) get().saveLayout({ detailClosed: !patch.main })
     if (patch.publish !== undefined) get().saveLayout({ publishClosed: !patch.publish })
+    if (patch.pane !== undefined) get().saveLayout({ pane: patch.pane })
   },
 
   markRecording: (id, on) => {
     if (useStore.getState().recording[id] === on) return
     set((s) => ({ recording: { ...s.recording, [id]: on } }))
+  },
+
+  saveSettings: async (patch) => {
+    const st = get().settings
+    if (!st) return
+    const next = { ...st, ...patch }
+    // 先按新的显示，不用等写盘
+    set({ settings: next })
+    try {
+      await svc.SaveSettings(next)
+      // 桌面端存的时候会整理一遍（去掉空的高亮规则之类），以它存下来的为准；布局那一项界面手里的是最新的，不覆盖
+      const saved = await svc.GetSettings()
+      if (saved) set((s) => ({ settings: { ...saved, layout: s.settings?.layout ?? saved.layout } }))
+    } catch (e) {
+      get().toast(`保存设置失败：${errMsg(e)}`, 'error')
+    }
   },
 }))

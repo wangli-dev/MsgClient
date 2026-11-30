@@ -9,9 +9,12 @@ import (
 
 // 协议常量，对应 Connection.Protocol。
 const (
-	ProtocolMQTT  = "mqtt"  // MQTT，含经 WebSocket 传输
-	ProtocolWS    = "ws"    // 通用 WebSocket 收发
-	ProtocolKafka = "kafka" // Kafka：按消费组消费选定的主题
+	ProtocolMQTT     = "mqtt"     // MQTT，含经 WebSocket 传输
+	ProtocolWS       = "ws"       // 通用 WebSocket 收发
+	ProtocolKafka    = "kafka"    // Kafka：按消费组消费选定的主题
+	ProtocolRedis    = "redis"    // Redis：订阅发布订阅的频道，或者读取数据流
+	ProtocolRabbitMQ = "rabbitmq" // RabbitMQ：用临时队列绑定交换机，或者消费已有的队列
+	ProtocolRocketMQ = "rocketmq" // RocketMQ：按消费组消费选定的主题
 )
 
 // KV 是一对键值，用于请求头这类需要保持顺序、可以增删的列表。
@@ -82,25 +85,79 @@ type KafkaTopic struct {
 	Partitions int32  `json:"partitions"` // 分区数
 }
 
+// RedisConfig 是 Redis 连接的参数。密码存在系统钥匙串里，这里不出现。
+type RedisConfig struct {
+	Address  string             `json:"address"`  // 地址，host:port；只写主机名时默认端口 6379；也可以写 redis://host:port/库编号
+	DB       int                `json:"db"`       // 库的编号；地址里写了库编号时以地址为准
+	Secure   bool               `json:"secure"`   // 是不是加密连接
+	Mode     string             `json:"mode"`     // pubsub：订阅频道（默认）；stream：读取数据流
+	Start    string             `json:"start"`    // 数据流从哪里开始读：end 只读订阅之后新写入的（默认），start 从头读
+	Sep      string             `json:"sep"`      // 频道名、数据流名里的层级分隔符，界面上换成 / 分级显示；默认 :
+	Username string             `json:"username"` // 用户名，可为空
+	TLS      *adapter.TLSConfig `json:"tls"`      // 加密连接的证书设置
+}
+
+// RabbitConfig 是 RabbitMQ 连接的参数。密码存在系统钥匙串里，这里不出现。
+type RabbitConfig struct {
+	URL       string             `json:"url"`       // 地址，amqp://host:5672 或 amqps://host:5671；只写 host:5672 时按 amqp 算
+	Vhost     string             `json:"vhost"`     // 虚拟主机；为空时用地址路径里的，再没有就是默认的 /
+	Sep       string             `json:"sep"`       // 路由键里的层级分隔符，界面上换成 / 分级显示；默认 .
+	ManageURL string             `json:"manageUrl"` // 管理插件的地址，列出队列和交换机时用；为空时按主机和 15672 端口推算
+	Username  string             `json:"username"`  // 账号
+	TLS       *adapter.TLSConfig `json:"tls"`       // 加密连接（amqps）的证书设置
+}
+
+// RocketConfig 是 RocketMQ 连接的参数。ACL 的 SecretKey 和别的协议的密码一样存在系统钥匙串里，这里不出现。
+type RocketConfig struct {
+	Namesrv   []string `json:"namesrv"`   // NameServer 的地址，host:9876；只写主机名时默认端口 9876
+	Group     string   `json:"group"`     // 消费组，为空时每次打开自动生成一个新的
+	Start     string   `json:"start"`     // 消费组还没有位点时从哪里开始：start 从最早的消息读起，其余（默认）只看建连之后到达的
+	Topics    []string `json:"topics"`    // 要消费的主题，每一项写成 主题 或者 主题/标签
+	AccessKey string   `json:"accessKey"` // ACL 的 AccessKey，为空表示不认证
+}
+
 // Connection 是一条连接的配置。
 type Connection struct {
-	ID            string             `json:"id"`
-	Name          string             `json:"name"`
-	Protocol      string             `json:"protocol"` // mqtt、ws 或 kafka
-	Icon          string             `json:"icon"`     // 图标名
-	Color         string             `json:"color"`    // 图标颜色，#RRGGBB
-	MQTT          MQTTConfig         `json:"mqtt"`
-	WS            WSConfig           `json:"ws"`
-	Kafka         KafkaConfig        `json:"kafka"`
-	Subscriptions []Subscription     `json:"subscriptions"` // 连接后自动订阅
-	Store         core.StoreConfig   `json:"store"`         // 历史消息存储设置，零值表示用默认
-	Filter        core.CaptureFilter `json:"filter"`        // 采集过滤条件
-	HasPassword   bool               `json:"hasPassword"`   // 是否已保存密码，只读
-	LatencyField  string             `json:"latencyField"`  // 载荷里哪个字段是发送时间，用来算延迟，例如 data.timestamp；为空不算
-	Group         string             `json:"group"`         // 所属的自定义分组，为空表示没有分组
-	Pins          []string           `json:"pins"`          // 收藏的主题，显示在主题树的最上面
-	LastTest      *TestRecord        `json:"lastTest,omitempty"`
+	ID            string              `json:"id"`
+	Name          string              `json:"name"`
+	Protocol      string              `json:"protocol"` // mqtt、ws、kafka、redis、rabbitmq 或 rocketmq
+	Icon          string              `json:"icon"`     // 图标名
+	Color         string              `json:"color"`    // 图标颜色，#RRGGBB
+	MQTT          MQTTConfig          `json:"mqtt"`
+	WS            WSConfig            `json:"ws"`
+	Kafka         KafkaConfig         `json:"kafka"`
+	Redis         RedisConfig         `json:"redis"`
+	Rabbit        RabbitConfig        `json:"rabbitmq"`
+	Rocket        RocketConfig        `json:"rocketmq"`
+	Subscriptions []Subscription      `json:"subscriptions"` // 连接后自动订阅
+	Store         core.StoreConfig    `json:"store"`         // 历史消息存储设置，零值表示用默认
+	Filter        core.CaptureFilter  `json:"filter"`        // 采集过滤条件
+	HasPassword   bool                `json:"hasPassword"`   // 是否已保存密码，只读
+	LatencyField  string              `json:"latencyField"`  // 载荷里哪个字段是发送时间，用来算延迟，例如 data.timestamp；为空不算
+	Group         string              `json:"group"`         // 所属的自定义分组，为空表示没有分组
+	Pins          []string            `json:"pins"`          // 收藏的主题，显示在主题树的最上面
+	Mappings      []core.FieldMapping `json:"mappings"`      // 字段翻译规则，把消息里的数字取值换成人看得懂的说明
+	LastTest      *TestRecord         `json:"lastTest,omitempty"`
 }
+
+// Highlight 是详情里的一条高亮规则：内容里出现 Text 的地方用 Color 着色，方便在一大段内容里一眼找到。
+type Highlight struct {
+	Text       string `json:"text"`       // 要找的文字
+	IgnoreCase bool   `json:"ignoreCase"` // 不区分英文字母的大小写
+	Color      string `json:"color"`      // 着色的类名，是 HighlightColorList 里的一个
+}
+
+// HighlightColorList 是高亮规则能选的颜色。都是蓝、青、靛这一族的冷色，和界面其它地方的用色一致。
+var HighlightColorList = []string{"blue", "cyan", "teal", "indigo", "violet", "sky"}
+
+// HighlightColors 是 HighlightColorList 的集合，用来核对设置里填的颜色。
+var HighlightColors = func() map[string]bool {
+	m := make(map[string]bool, len(HighlightColorList))
+	for _, c := range HighlightColorList {
+		m[c] = true
+	}
+	return m
+}()
 
 // Settings 是全局设置。
 type Settings struct {
@@ -111,26 +168,39 @@ type Settings struct {
 	UiRefreshMs   int              `json:"uiRefreshMs"`   // 界面刷新间隔，毫秒
 	TreeCounts    bool             `json:"treeCounts"`    // 新打开的连接是否显示各主题的消息数
 	TreeRates     bool             `json:"treeRates"`     // 新打开的连接是否统计各主题的频率
+	TreeLast      bool             `json:"treeLast"`      // 主题树的每一行下面是否显示名下最新的一条消息。默认关着，关着时一行只有一个主题
 	DetailDepth   int              `json:"detailDepth"`   // 消息详情里的 JSON 默认展开到第几层，更深的层不格式化
-	Layout        Layout           `json:"layout"`        // 上次关闭时窗口和各个面板的大小
-	ConnGrouping  string           `json:"connGrouping"`  // 连接列表的分组方式：none 不分组，type 按类型，custom 自定义分组
+	DetailLines   bool             `json:"detailLines"`   // 消息详情的格式化视图里是否显示行号
+	DetailZebra   bool             `json:"detailZebra"`   // 消息详情的格式化视图里是否隔行加深底色
+	Highlights    []Highlight      `json:"highlights"`    // 消息详情里要着色高亮的文字
+	// 消息列表的显示方式
+	MsgDesc      bool   `json:"msgDesc"`      // 最新的排在最上面（时间倒序）；关着时最新的在下面
+	MsgContent   bool   `json:"msgContent"`   // 每一行是否显示消息内容
+	MsgFont      int    `json:"msgFont"`      // 消息列表的字号，磅
+	MsgLen       int    `json:"msgLen"`       // 一行里最多显示多少个字符的内容，超出的截掉
+	MsgHover     bool   `json:"msgHover"`     // 鼠标停在一行上时是否浮出完整内容
+	Layout       Layout `json:"layout"`       // 上次关闭时窗口和各个面板的大小
+	ConnGrouping string `json:"connGrouping"` // 连接列表的分组方式：none 不分组，type 按类型，custom 自定义分组
 }
 
 // Layout 是界面上各个部分的大小和位置。关闭程序时记下来，下次打开时恢复；为零值的项用默认值。
-// 抽屉关没关也记在这里：用“关着”而不是“开着”来记，这样从没记过的旧配置读出来是开着的。
+// 抽屉关没关也记在这里：默认开着的抽屉记“关着”，默认关着的记“开着”，这样从没记过的旧配置读出来就是默认的样子。
 type Layout struct {
-	WindowW       int  `json:"windowW"` // 窗口宽
-	WindowH       int  `json:"windowH"` // 窗口高
-	WindowX       int  `json:"windowX"` // 窗口左上角在屏幕上的位置
-	WindowY       int  `json:"windowY"`
-	Maximized     bool `json:"maximized"`     // 关闭时窗口是不是最大化着
-	Sidebar       int  `json:"sidebar"`       // 连接抽屉的宽度
-	Tree          int  `json:"tree"`          // 主题抽屉的宽度
-	Messages      int  `json:"messages"`      // 消息抽屉的宽度
-	Publish       int  `json:"publish"`       // 发布抽屉展开时的高度
-	ConnClosed    bool `json:"connClosed"`    // 连接抽屉是不是关着的
-	DetailClosed  bool `json:"detailClosed"`  // 右边一列（详情、统计、客户端、录制）是不是关着的
-	PublishClosed bool `json:"publishClosed"` // 发布抽屉是不是关着的
+	WindowW       int    `json:"windowW"` // 窗口宽
+	WindowH       int    `json:"windowH"` // 窗口高
+	WindowX       int    `json:"windowX"` // 窗口左上角在屏幕上的位置
+	WindowY       int    `json:"windowY"`
+	Maximized     bool   `json:"maximized"`     // 关闭时窗口是不是最大化着
+	Sidebar       int    `json:"sidebar"`       // 连接抽屉的宽度
+	Tree          int    `json:"tree"`          // 主题抽屉的宽度
+	Messages      int    `json:"messages"`      // 消息抽屉的宽度
+	Publish       int    `json:"publish"`       // 发布抽屉展开时的高度
+	ConnClosed    bool   `json:"connClosed"`    // 连接抽屉是不是关着的
+	TreeClosed    bool   `json:"treeClosed"`    // 主题抽屉是不是关着的
+	MessagesOpen  bool   `json:"messagesOpen"`  // 消息抽屉是不是开着的。它耗性能，默认关着，所以这一项记“开着”而不是“关着”
+	DetailClosed  bool   `json:"detailClosed"`  // 右边一列（详情、统计、客户端、录制、日志）是不是关着的
+	PublishClosed bool   `json:"publishClosed"` // 发布抽屉是不是关着的
+	Pane          string `json:"pane"`          // 右边一列最后显示的是哪一页：detail、stats、clients、record、log；为空按 detail
 }
 
 // DefaultSettings 返回默认的全局设置。
@@ -138,7 +208,11 @@ func DefaultSettings() Settings {
 	return Settings{
 		Theme: "system", Language: "zh", Store: core.DefaultStoreConfig(), HideSysTopics: false, UiRefreshMs: 250,
 		// 各主题的消息数本来就有，显示出来不额外花力气；频率要每秒扫一遍活跃节点，默认关着
-		TreeCounts: true, TreeRates: false, DetailDepth: 3,
+		TreeCounts: true, TreeRates: false, TreeLast: false, DetailDepth: 3,
+		// 消息列表默认最新的在上面、显示内容；悬浮卡片也开着，嫌它挡东西可以在消息抽屉里关掉。
+		// 桌面端的缩略内容最多留 240 个字符，所以内容的长度最多也设到 240
+		MsgDesc: true, MsgContent: true, MsgFont: 13, MsgLen: 120, MsgHover: true,
+		Highlights: []Highlight{},
 	}
 }
 

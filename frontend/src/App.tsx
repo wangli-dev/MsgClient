@@ -7,9 +7,9 @@ import { ConnectionList } from './components/ConnectionList'
 import { SettingsDialog } from './components/SettingsDialog'
 import { SessionView } from './components/SessionView'
 import { ConnHoverCard } from './components/ConnectionList'
-import { ConnectionIcon, HoverCard, IconButton, useHoverAnchor } from './components/ui'
+import { ConnectionIcon, ConfirmHost, HoverCard, IconButton, useHoverAnchor } from './components/ui'
 import { useStore } from './store'
-import { newConnection, type Layout } from './types'
+import type { Layout } from './types'
 
 /** App 是整个界面。 */
 export default function App() {
@@ -23,10 +23,10 @@ export default function App() {
   const toasts = useStore((s) => s.toasts)
   const setActiveTab = useStore((s) => s.setActiveTab)
   const closeTab = useStore((s) => s.closeTab)
-  const setEditing = useStore((s) => s.setEditing)
-  const setSettingsOpen = useStore((s) => s.setSettingsOpen)
   const setTheme = useStore((s) => s.setTheme)
   const saveLayout = useStore((s) => s.saveLayout)
+  const setEditing = useStore((s) => s.setEditing)
+  const setSettingsOpen = useStore((s) => s.setSettingsOpen)
 
   useEffect(() => {
     void init()
@@ -91,7 +91,7 @@ export default function App() {
           </div>
         )}
         {tabs.length === 0 && <span className="spacer" />}
-        <IconButton icon="plus" title="新建连接" onClick={() => setEditing(newConnection())} />
+        {/* 新建连接的加号在会话页面最左边的图标栏上（连接图标下面）；一个页签都没打开时，连接列表自己的工具栏上有“新建连接” */}
         <IconButton
           icon={theme === 'dark' ? 'sun' : 'moon'}
           title={theme === 'dark' ? '切换到浅色' : '切换到深色'}
@@ -114,6 +114,8 @@ export default function App() {
 
       {editing && <ConnectionDialog key={editing.id || 'new'} conn={editing} onClose={() => setEditing(null)} />}
       {settingsOpen && <SettingsDialog onClose={() => setSettingsOpen(false)} />}
+      {/* 各处的确认框都由它来弹 */}
+      <ConfirmHost />
 
       <div className="toasts">
         {toasts.map((t) => (

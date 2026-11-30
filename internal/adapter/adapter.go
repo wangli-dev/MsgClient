@@ -6,6 +6,7 @@ import (
 	"crypto/x509"
 	"fmt"
 	"os"
+	"strings"
 
 	"github.com/wangli-dev/MsgClient/internal/core"
 )
@@ -57,6 +58,38 @@ type Status struct {
 type Reporter interface {
 	// Status 返回这条连接当前的信息。
 	Status() Status
+}
+
+// TopicInfo 是服务器上一个可以订阅的目标，给界面挑选用。各协议的包自己提供列出来的函数，
+// 例如 kafka.Metadata；只读，不在服务器上留下任何东西。
+type TopicInfo struct {
+	Name  string // 目标的名字，协议自己的写法
+	Kind  string // 种类，由协议自己定，例如 queue、exchange、stream、channel；只有一种时为空
+	Count int64  // 相关的数量，例如数据流的长度、队列里的消息数；不知道时为 0
+}
+
+// Seeder 由知道“哪些地址一开始就该出现在主题树上”的会话实现，
+// 例如连接时选好的主题、订阅的数据流。上层在连接建立后用它们占位，还没有消息时也看得见。
+type Seeder interface {
+	// Seeds 返回要预先放在主题树上的地址，用 / 分级。
+	Seeds() []string
+}
+
+// ToAddr 把协议自己的名字写成主题树里的地址：把 sep 换成 /。sep 为空或者本来就是 / 时原样返回。
+// 各协议定出自己的层级分隔符（例如 Redis 的 :、RabbitMQ 路由键里的 .），主题树才能按层级显示。
+func ToAddr(name, sep string) string {
+	if sep == "" || sep == "/" {
+		return name
+	}
+	return strings.ReplaceAll(name, sep, "/")
+}
+
+// FromAddr 是 ToAddr 的反操作：把地址里的 / 换回协议自己的分隔符。
+func FromAddr(addr, sep string) string {
+	if sep == "" || sep == "/" {
+		return addr
+	}
+	return strings.ReplaceAll(addr, "/", sep)
 }
 
 // TLSConfig 是 TLS 相关的设置。

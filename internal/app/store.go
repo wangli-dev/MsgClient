@@ -6,16 +6,21 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"sort"
+	"strings"
 	"sync"
 
 	"github.com/zalando/go-keyring"
+
+	"github.com/wangli-dev/MsgClient/internal/core"
 )
 
 const (
 	configVersion  = 1             // 配置文件的格式版本
 	keyringService = "MsgClient"   // 系统钥匙串里的服务名
 	configFile     = "config.json" // 连接和设置的保存位置
+	maxHighlights  = 50            // 详情里最多配多少条高亮规则
 )
 
 // fileData 是配置文件的内容。
@@ -35,6 +40,21 @@ type settingsV1 struct {
 	} `json:"settings"`
 }
 
+// settingsV2 是第五轮之前的设置里没有、后来新加的几项。旧配置里没有它们，解出来是指针为空，要补上默认值：
+// 其中有几项默认是开着的，不补的话从旧版本升上来会被当成关着。
+type settingsV2 struct {
+	Settings struct {
+		TreeLast    *bool `json:"treeLast"`
+		MsgDesc     *bool `json:"msgDesc"`
+		MsgContent  *bool `json:"msgContent"`
+		MsgHover    *bool `json:"msgHover"`
+		MsgFont     *int  `json:"msgFont"`
+		MsgLen      *int  `json:"msgLen"`
+		DetailLines *bool `json:"detailLines"`
+		DetailZebra *bool `json:"detailZebra"`
+	} `json:"settings"`
+}
+
 // migrateSettings 把旧配置里的设置迁移到现在的写法。raw 是配置文件的原始内容。
 func migrateSettings(raw []byte, st *Settings) {
 	var old settingsV1
@@ -49,6 +69,36 @@ func migrateSettings(raw []byte, st *Settings) {
 	if oldSt.TreeStats != nil && *oldSt.TreeStats {
 		st.TreeRates = true
 	}
+	// 后来新加的项：旧配置里没有的按默认值来
+	var v2 settingsV2
+	if json.Unmarshal(raw, &v2) != nil {
+		return
+	}
+	d := DefaultSettings()
+	if v2.Settings.TreeLast == nil {
+		st.TreeLast = d.TreeLast
+	}
+	if v2.Settings.MsgDesc == nil {
+		st.MsgDesc = d.MsgDesc
+	}
+	if v2.Settings.MsgContent == nil {
+		st.MsgContent = d.MsgContent
+	}
+	if v2.Settings.MsgHover == nil {
+		st.MsgHover = d.MsgHover
+	}
+	if v2.Settings.MsgFont == nil {
+		st.MsgFont = d.MsgFont
+	}
+	if v2.Settings.MsgLen == nil {
+		st.MsgLen = d.MsgLen
+	}
+	if v2.Settings.DetailLines == nil {
+		st.DetailLines = d.DetailLines
+	}
+	if v2.Settings.DetailZebra == nil {
+		st.DetailZebra = d.DetailZebra
+	}
 }
 
 // normalizeSettings 把设置里不合法的取值修正为默认值。
@@ -60,7 +110,59 @@ func normalizeSettings(st *Settings) {
 	if st.DetailDepth <= 0 || st.DetailDepth > 20 {
 		st.DetailDepth = d.DetailDepth
 	}
+	if st.MsgFont < 11 || st.MsgFont > 18 {
+		st.MsgFont = d.MsgFont
+	}
+	if st.MsgLen < 30 || st.MsgLen > core.PreviewRunes {
+		st.MsgLen = d.MsgLen
+	}
+	st.Highlights = cleanHighlights(st.Highlights)
+	switch st.Layout.Pane {
+	case "", "detail", "stats", "clients", "record", "log":
+	default:
+		st.Layout.Pane = ""
+	}
 	st.Store.Normalize()
+}
+
+// cleanHighlights 整理高亮规则：去掉没填文字的和重复的，最多留 50 条，没选颜色的按第一种算。总是返回一个非空的切片，界面上用起来省事。
+func cleanHighlights(rules []Highlight) []Highlight {
+	out := make([]Highlight, 0, len(rules))
+	seen := make(map[string]bool, len(rules))
+	for _, r := range rules {
+		r.Text = strings.TrimSpace(r.Text)
+		if r.Text == "" || len(out) >= maxHighlights {
+			continue
+		}
+		key := strings.ToLower(r.Text)
+		if r.IgnoreCase {
+			key = "i:" + key
+		}
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		if !HighlightColors[r.Color] {
+			r.Color = HighlightColorList[0]
+		}
+		out = append(out, r)
+	}
+	return out
+}
+
+// settingsBlank 判断一组设置是不是全是零值，也就是配置文件里根本没有设置这一项。
+// 设置里带着切片，不能整体比较，只能一项一项看。
+func settingsBlank(st *Settings) bool {
+	if len(st.Highlights) > 0 {
+		return false
+	}
+	v := reflect.ValueOf(*st)
+	for i := 0; i < v.NumField(); i++ {
+		if v.Type().Field(i).Name != "Highlights" && !v.Field(i).IsZero() {
+			return false
+		}
+	}
+	return true
 }
 
 // Store 把连接列表和设置保存到本地文件，密码存系统钥匙串。
@@ -91,7 +193,7 @@ func OpenStore(dir string) (*Store, error) {
 		_ = os.Rename(s.path, s.path+".broken")
 		return s, nil
 	}
-	if data.Settings == (Settings{}) {
+	if settingsBlank(&data.Settings) {
 		data.Settings = DefaultSettings()
 	} else {
 		migrateSettings(raw, &data.Settings)
@@ -123,6 +225,9 @@ func normalize(c *Connection) {
 	}
 	if c.Pins == nil {
 		c.Pins = []string{}
+	}
+	if c.Mappings == nil {
+		c.Mappings = []core.FieldMapping{}
 	}
 }
 

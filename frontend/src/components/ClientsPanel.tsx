@@ -4,7 +4,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { errMsg, svc } from '../api'
 import { fmtAgo, fmtDateTime, fmtElapsed, fmtNum } from '../format'
 import { useStore } from '../store'
-import type { BrokerAPI, ClientInfo, ClientList } from '../types'
+import type { BrokerAPI, BrokerAPITest, ClientInfo, ClientList } from '../types'
 import { Icon } from './Icon'
 import { Button, Field, IconButton, Modal } from './ui'
 
@@ -25,6 +25,8 @@ export function ClientsPanel({ connId }: Props) {
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [settings, setSettings] = useState<BrokerAPI>({ url: '', key: '', version: '' })
   const [secret, setSecret] = useState('')
+  // “测试并识别”的结果；没测过，或者改了上面的输入框之后为空
+  const [test, setTest] = useState<BrokerAPITest | null>(null)
   // 面板开着的时候界面上的时间要跟着走
   const [now, setNow] = useState(Date.now())
 
@@ -80,6 +82,7 @@ export function ClientsPanel({ connId }: Props) {
   const openSettings = () => {
     setSettings({ url: list?.api?.url ?? '', key: list?.api?.key ?? '', version: list?.api?.version ?? '' })
     setSecret('')
+    setTest(null)
     setSettingsOpen(true)
   }
 
@@ -232,27 +235,86 @@ export function ClientsPanel({ connId }: Props) {
       {settingsOpen && (
         <Modal title="Broker 的管理接口" onClose={() => setSettingsOpen(false)} width={600}>
           <div className="muted small dialog-intro">
-            用来列出 Broker 上全部的客户端和它们的订阅。目前支持 EMQX 4 和 5：在 EMQX 的控制台里新建一对 API 密钥，把密钥和密码填在这里（EMQX 4 填控制台的用户名和密码）。
-            密码存在系统钥匙串里，不进配置文件。
+            用来列出 Broker 上全部的客户端和它们的订阅、服务器上全部的主题，以及在服务器上追踪日志。目前支持 EMQX 4 和 5：
+            在 EMQX 的控制台里新建一对 API 密钥，把密钥和密码填在这里（EMQX 4 填控制台的用户名和密码）。密码存在系统钥匙串里，不进配置文件。
           </div>
           <Field label="接口地址" hint="留空时按连接的地址推算，同一台主机的 18083 端口">
-            <input className="input mono" value={settings.url ?? ''} placeholder="http://192.168.1.10:18083" onChange={(e) => setSettings({ ...settings, url: e.target.value })} />
+            <input
+              className="input mono"
+              value={settings.url ?? ''}
+              placeholder="http://192.168.1.10:18083"
+              spellCheck={false}
+              onChange={(e) => {
+                setSettings({ ...settings, url: e.target.value })
+                setTest(null)
+              }}
+            />
+            <span className="field-hint">也可以直接把浏览器里控制台页面的地址粘贴进来，或者只填“主机:端口”。</span>
           </Field>
           <div className="grid-2">
             <Field label="EMQX 版本">
-              <select className="input" value={settings.version ?? ''} onChange={(e) => setSettings({ ...settings, version: e.target.value })}>
+              <select
+                className="input"
+                value={settings.version ?? ''}
+                onChange={(e) => {
+                  setSettings({ ...settings, version: e.target.value })
+                  setTest(null)
+                }}
+              >
                 <option value="">自动识别</option>
                 <option value="5">5.x</option>
                 <option value="4">4.x</option>
               </select>
             </Field>
             <Field label="账号" hint="API 密钥">
-              <input className="input mono" autoComplete="off" value={settings.key ?? ''} onChange={(e) => setSettings({ ...settings, key: e.target.value })} />
+              <input
+                className="input mono"
+                autoComplete="off"
+                value={settings.key ?? ''}
+                onChange={(e) => {
+                  setSettings({ ...settings, key: e.target.value })
+                  setTest(null)
+                }}
+              />
             </Field>
           </div>
           <Field label="密码" hint={list?.hasSecret ? (secret === '' ? '已保存，留空则不修改' : '已保存，可以直接改') : 'API 密钥的密码'}>
-            <input className="input" type="password" autoComplete="new-password" spellCheck={false} value={secret} onChange={(e) => setSecret(e.target.value)} />
+            <input
+              className="input"
+              type="password"
+              autoComplete="new-password"
+              spellCheck={false}
+              value={secret}
+              onChange={(e) => {
+                setSecret(e.target.value)
+                setTest(null)
+              }}
+            />
           </Field>
+          {/* 先试一下再保存：连没连上、是哪个版本的服务器、上面有多少个客户端 */}
+          <div className="api-test">
+            <Button
+              disabled={busy}
+              onClick={async () => {
+                setBusy(true)
+                try {
+                  setTest(await svc.TestBrokerAPI(connId, { url: settings.url ?? '', key: settings.key ?? '', version: settings.version ?? '' }, secret))
+                } catch (e) {
+                  setTest({ ok: false, message: errMsg(e), version: '', clients: 0, millis: 0 })
+                } finally {
+                  setBusy(false)
+                }
+              }}
+            >
+              测试并识别
+            </Button>
+            {test && (
+              <span className={'api-test-result ' + (test.ok ? 'is-ok' : 'is-bad')} title={test.ok && test.clients > 0 ? `服务器上现在有 ${test.clients} 个客户端` : undefined}>
+                {test.message}
+                {test.millis > 0 && `（${test.millis} 毫秒）`}
+              </span>
+            )}
+          </div>
           <div className="dialog-foot">
             {list?.api && (
               <Button disabled={busy} onClick={() => void clearSettings()}>

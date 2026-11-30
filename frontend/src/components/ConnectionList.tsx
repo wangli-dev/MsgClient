@@ -5,9 +5,9 @@ import { errMsg, svc } from '../api'
 import { fmtDateTime } from '../format'
 import { useStore } from '../store'
 import { addressOf, addressText, newConnection, type Connection, typeOf } from '../types'
-import { ExplorerImportDialog } from './ExplorerImportDialog'
+import { ImportDialog, type ImportSource } from './ImportDialog'
 import { Icon } from './Icon'
-import { Button, ConnectionIcon, ContextMenu, HoverCard, IconButton, Menu, StateBadge, useHoverAnchor, type MenuItem } from './ui'
+import { askConfirm, Button, ConnectionIcon, ContextMenu, HoverCard, IconButton, Menu, StateBadge, useHoverAnchor, type MenuItem } from './ui'
 
 /** 连接列表的分组方式：不分组、按连接类型自动分组、用户自己的分组。 */
 type Grouping = 'none' | 'type' | 'custom'
@@ -42,7 +42,7 @@ export function ConnectionList({ embedded = false, onOpened }: ListProps) {
   const toggleTest = useStore((s) => s.toggleTest)
   const reorderConnections = useStore((s) => s.reorderConnections)
   const [selected, setSelected] = useState<string | null>(null)
-  const [explorerOpen, setExplorerOpen] = useState(false)
+  const [importSource, setImportSource] = useState<ImportSource | null>(null)
   const [query, setQuery] = useState('')
   const [menu, setMenu] = useState<{ x: number; y: number; conn?: Connection; group?: string } | null>(null)
   const [groups, setGroups] = useState<string[]>([])
@@ -162,7 +162,8 @@ export function ConnectionList({ embedded = false, onOpened }: ListProps) {
   }
 
   const deleteGroup = async (name: string) => {
-    if (!window.confirm(`删除分组“${name}”？分组里的连接会变成未分组，连接本身不受影响。`)) return
+    const ok = await askConfirm({ title: '删除分组', body: `删除分组“${name}”？分组里的连接会变成未分组，连接本身不受影响。`, ok: '删除', danger: true })
+    if (!ok) return
     await run(async () => {
       await svc.DeleteGroup(name)
       await Promise.all([loadGroups(), refresh()])
@@ -205,8 +206,18 @@ export function ConnectionList({ embedded = false, onOpened }: ListProps) {
     await reorderConnections(order)
   }
 
-  const doDelete = (c: Connection) => {
-    if (!window.confirm(`确定删除连接“${c.name}”吗？它保存的密码和发送历史也会一起删除。`)) return
+  const doDelete = async (c: Connection) => {
+    const ok = await askConfirm({
+      title: '删除连接',
+      body: (
+        <>
+          确定删除连接“{c.name}”吗？它保存的密码和发送历史也会一起删除，删掉之后收不回来。
+        </>
+      ),
+      ok: '删除',
+      danger: true,
+    })
+    if (!ok) return
     const id = c.id
     void run(async () => {
       await svc.DeleteConnection(id)
@@ -217,8 +228,8 @@ export function ConnectionList({ embedded = false, onOpened }: ListProps) {
   }
 
   /** 复制连接配置到剪贴板。带密码时先确认，因为剪贴板里会有明文密码。 */
-  const doCopy = (c: Connection, withPasswords: boolean) => {
-    if (withPasswords && !window.confirm('剪贴板里会有明文密码，用完之后记得复制点别的内容把它冲掉。确定复制吗？')) return
+  const doCopy = async (c: Connection, withPasswords: boolean) => {
+    if (withPasswords && !(await askConfirm({ title: '复制带密码的配置', body: '剪贴板里会有明文密码，用完之后记得复制点别的内容把它冲掉。', ok: '复制' }))) return
     void run(async () => {
       const n = await svc.CopyConnections([c.id], withPasswords)
       toast(`已复制 ${n} 个连接的配置${withPasswords ? '（含密码）' : ''}，可以用“导入 → 从剪贴板导入”粘贴到别处`)
@@ -318,7 +329,10 @@ export function ConnectionList({ embedded = false, onOpened }: ListProps) {
           <button type="button" onClick={() => void run(async () => await importDone(await svc.ImportFromClipboard(), '从剪贴板'))}>
             从剪贴板导入
           </button>
-          <button type="button" onClick={() => setExplorerOpen(true)}>
+          <button type="button" onClick={() => setImportSource('mqttx')}>
+            从本机的 MQTTX 导入…
+          </button>
+          <button type="button" onClick={() => setImportSource('explorer')}>
             从本机的 MQTT Explorer 导入…
           </button>
         </Menu>
@@ -329,7 +343,9 @@ export function ConnectionList({ embedded = false, onOpened }: ListProps) {
           <button
             type="button"
             onClick={() => {
-              if (window.confirm('导出的文件里会有明文密码，请妥善保管。确定继续吗？')) void run(() => exportAll(true))
+              void askConfirm({ title: '导出带密码的配置', body: '导出的文件里会有明文密码，请妥善保管。', ok: '导出' }).then((ok) => {
+                if (ok) void run(() => exportAll(true))
+              })
             }}
           >
             导出全部连接（含密码）
@@ -345,7 +361,7 @@ export function ConnectionList({ embedded = false, onOpened }: ListProps) {
 
       <div className="conn-list">
         {connections.length === 0 && (
-          <div className="empty">还没有连接。点“新建连接”添加一个 MQTT 或 WebSocket 地址，或者从 MQTT Explorer 导入。</div>
+          <div className="empty">还没有连接。点“新建连接”添加一个 MQTT 或 WebSocket 地址，或者从 MQTTX、MQTT Explorer 导入。</div>
         )}
         {creating && (
           <div className="group-edit">
@@ -441,7 +457,7 @@ export function ConnectionList({ embedded = false, onOpened }: ListProps) {
           onClose={() => setMenu(null)}
         />
       )}
-      {explorerOpen && <ExplorerImportDialog onClose={() => setExplorerOpen(false)} />}
+      {importSource && <ImportDialog source={importSource} onClose={() => setImportSource(null)} />}
     </div>
   )
 }

@@ -8,6 +8,7 @@ type Envelope struct {
 	Addr    string    // 地址，用 / 分级，例如 thing/product/1581F8HGX259W00A0XRW/osd
 	Key     string    // 消息的键，协议有这个概念时才有，例如 Kafka；其余为空
 	Payload []byte    // 载荷的原始字节
+	Trans   string    // 按翻译规则得出的文字，例如“设备状态: 运行”；没有规则或没有命中时为空。由接入管道填写
 	QoS     byte      // 服务质量等级，协议不支持时为 0
 	Retain  bool      // 是否为保留消息
 	Binary  bool      // 发送方是否声明为二进制数据，例如 WebSocket 的二进制帧

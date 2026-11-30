@@ -21,6 +21,7 @@ type Node struct {
 	Leaves uint32 // 本节点及下级中有消息的末级主题数
 
 	Preview  string    // 发到本节点地址的最新一条消息的缩略内容
+	Trans    string    // 这条消息按翻译规则得出的文字，没有时为空
 	LastAt   time.Time // 发到本节点地址的最新一条消息的到达时间
 	LastSize int       // 这条消息的字节数
 	Retain   bool      // 这条消息是否为保留消息
@@ -48,6 +49,7 @@ type NodeInfo struct {
 	Leaves   uint32  `json:"leaves"`
 	Rate     float64 `json:"rate"`
 	Preview  string  `json:"preview"` // 名下最新一条消息的缩略内容，含所有下级
+	Trans    string  `json:"trans"`   // 这条消息按翻译规则得出的文字，没有时为空
 	LastAt   int64   `json:"lastAt"`  // 最新一条消息的到达时间，毫秒时间戳，0 表示还没有消息
 	LastSize int     `json:"lastSize"`
 	Retain   bool    `json:"retain"`
@@ -155,9 +157,9 @@ func (t *Tree) newNode(name, full string, parent *Node) *Node {
 
 // Add 把一条消息计入主题树：路径上每个节点的总数加一，末级节点另外记下自己的数量。
 // 地址用 / 分级。返回末级节点。
-// addr 是消息地址，retain 是保留标志，size 是消息字节数，preview 是缩略内容，at 是到达时间，
-// seq 是这条消息在历史里的流水号，沿途的节点都记下它，界面据此显示“主题下的最新消息”。
-func (t *Tree) Add(addr string, retain bool, size int, preview string, at time.Time, seq uint64) *Node {
+// addr 是消息地址，retain 是保留标志，size 是消息字节数，preview 是缩略内容，trans 是它按翻译规则得出的文字（没有时为空），
+// at 是到达时间，seq 是这条消息在历史里的流水号，沿途的节点都记下它，界面据此显示“主题下的最新消息”。
+func (t *Tree) Add(addr string, retain bool, size int, preview, trans string, at time.Time, seq uint64) *Node {
 	// 根节点不代表任何一级，但它的总数记整棵树收到的消息数。
 	// 修订号也要加一：界面盯着根节点，靠它的子节点数变化来发现新冒出来的顶层主题。
 	t.root.Total++
@@ -193,6 +195,7 @@ func (t *Tree) Add(addr string, retain bool, size int, preview string, at time.T
 		t.leaves++
 	}
 	n.Preview = preview
+	n.Trans = trans
 	n.LastAt = at
 	n.LastSize = size
 	n.Retain = retain
@@ -256,7 +259,7 @@ func (t *Tree) ClearBranch(id uint64) {
 	for _, n := range nodes {
 		inBranch[n] = true
 		n.Total, n.Own, n.Leaves = 0, 0, 0
-		n.Preview, n.LastAt, n.LastSize, n.Retain = "", time.Time{}, 0, false
+		n.Preview, n.Trans, n.LastAt, n.LastSize, n.Retain = "", "", time.Time{}, 0, false
 		n.last, n.lastSeq = nil, 0
 		n.rate, n.rateBase = 0, 0
 		n.Mod++
@@ -376,6 +379,25 @@ func (t *Tree) LeafIDs(id uint64) []uint64 {
 	return out
 }
 
+// Seen 列出整棵树里收到过消息的主题的完整地址，按地址排序，最多 limit 个。第二个返回值表示主题太多、没有列全。
+// 用来在没有别的办法时告诉界面这条连接见到过哪些主题。调用方要已经持有读锁。
+func (t *Tree) Seen(limit int) ([]string, bool) {
+	out := make([]string, 0, 256)
+	truncated := false
+	for _, n := range t.byID {
+		if n.ID == 0 || n.Own == 0 {
+			continue
+		}
+		if len(out) >= limit {
+			truncated = true
+			break
+		}
+		out = append(out, n.Full)
+	}
+	sort.Strings(out)
+	return out, truncated
+}
+
 // Info 把节点整理成发给界面的摘要。最新一条消息指的是它名下（含所有下级）最新的那条：
 // 父节点自己没有消息时，显示的是它下级里最新的那条。
 func (t *Tree) Info(n *Node) NodeInfo {
@@ -387,7 +409,7 @@ func (t *Tree) Info(n *Node) NodeInfo {
 		if !m.LastAt.IsZero() {
 			out.LastAt = m.LastAt.UnixMilli()
 		}
-		out.Preview, out.LastSize, out.Retain, out.LastSeq = m.Preview, m.LastSize, m.Retain, m.lastSeq
+		out.Preview, out.Trans, out.LastSize, out.Retain, out.LastSeq = m.Preview, m.Trans, m.LastSize, m.Retain, m.lastSeq
 		if m != n {
 			out.LastFull = m.Full
 		}

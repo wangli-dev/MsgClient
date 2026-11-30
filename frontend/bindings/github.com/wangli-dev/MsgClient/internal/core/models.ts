@@ -88,6 +88,33 @@ export interface FieldInfo {
 }
 
 /**
+ * FieldMapping 是一条字段翻译规则：在某个主题范围内，把一个字段的取值换成用户给的文字。
+ * 很多设备用数字表示状态（1 是运行、2 是停机……），消息里只看得到数字，不好记；翻译之后消息旁边多出一项人看得懂的说明。
+ * 规则随连接保存，由 CompileMappings 编译后交给接入管道，每条消息进来时翻译一次，翻译结果跟着消息进历史、录制文件和导出文件。
+ */
+export interface FieldMapping {
+    /**
+     * 主题过滤器，写法同 MQTT 的主题过滤器（+、#），为空表示整条连接
+     */
+    "topic": string;
+
+    /**
+     * 字段路径，例如 data.state，数组元素记作 []；$ 表示整个载荷
+     */
+    "field": string;
+
+    /**
+     * 这个字段给人看的名字，例如“设备状态”；为空时用字段路径的最后一段
+     */
+    "name": string;
+
+    /**
+     * 原值到翻译的对应
+     */
+    "values": { [_ in string]?: string } | null;
+}
+
+/**
  * FieldPoint 是图表上的一个点。
  */
 export interface FieldPoint {
@@ -165,6 +192,21 @@ export interface FieldStat {
 }
 
 /**
+ * FieldValue 是一个字段的一种取值，以及它在取样的消息里出现的次数。
+ */
+export interface FieldValue {
+    /**
+     * 取值，写法和翻译规则里的原值一致
+     */
+    "value": string;
+
+    /**
+     * 出现次数
+     */
+    "count": number;
+}
+
+/**
  * NodeInfo 是发给界面的节点摘要，不包含子节点和上级引用。
  */
 export interface NodeInfo {
@@ -180,6 +222,11 @@ export interface NodeInfo {
      * 名下最新一条消息的缩略内容，含所有下级
      */
     "preview": string;
+
+    /**
+     * 这条消息按翻译规则得出的文字，没有时为空
+     */
+    "trans": string;
 
     /**
      * 最新一条消息的到达时间，毫秒时间戳，0 表示还没有消息

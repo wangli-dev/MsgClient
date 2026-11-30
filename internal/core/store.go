@@ -85,6 +85,7 @@ type Stored struct {
 	Out       bool   // 是不是本程序发出去的消息
 	Format    string // 粗略判断的格式：json、xml、text、binary
 	Preview   string // 缩略内容
+	Trans     string // 按翻译规则得出的文字，例如“设备状态: 运行”；没有时为空
 	Latency   int64  // 从发送到到达经过的毫秒数，没有配置发送时间字段或算不出来时为 -1
 
 	refs int // 还被几个环形缓冲区引用，归零时从流水号索引里移除
@@ -423,7 +424,7 @@ func (s *Store) Add(env *Envelope, leaf *Node, seq uint64, preview, format strin
 	st := &Stored{
 		Seq: seq, Topic: env.Addr, Key: env.Key, RecvAt: env.RecvAt, QoS: env.QoS, Retain: env.Retain,
 		Size: len(env.Payload), Payload: payload, Truncated: truncated, Binary: env.Binary, Out: env.Out,
-		Preview: preview, Format: format, Latency: latency,
+		Preview: preview, Format: format, Trans: env.Trans, Latency: latency,
 	}
 	s.push(r, st)
 	s.pushRecent(st)

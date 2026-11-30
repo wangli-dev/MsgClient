@@ -4,7 +4,7 @@ import { useEffect, useState } from 'react'
 import { svc } from '../api'
 import { fmtAgo, fmtBytes, fmtNum, fmtRate, fmtTime } from '../format'
 import { useStore } from '../store'
-import type { MessageDigest, MessageDetail, MessageInfo, NodeInfo, SessionStats } from '../types'
+import { branchFilter, canSubscribe, type MessageDigest, type MessageDetail, type MessageInfo, type NodeInfo, type SessionStats } from '../types'
 import { DigestText, TopicPath } from './bits'
 import { Button } from './ui'
 
@@ -14,11 +14,13 @@ interface Props {
   node: NodeInfo | null
   /** 每秒取一次的运行数据。 */
   stats: SessionStats | null
-  /** 选中的主题名下最新的一条，没有选主题时是整条连接最新的一条。 */
+  /** 选中的主题名下最新的一条；没有选主题时为空（这时不放一条不知道属于谁的消息）。 */
   latest: MessageDetail | null
   /** 打开右边一列，看选中主题的详情。 */
   onOpenMain: () => void
   onOpenMessages: () => void
+  /** 打开底下的发布面板。 */
+  onOpenPublish: () => void
   onPublishTopic: (topic: string) => void
   onSubscribe: (filter: string) => void
   /** 打开录制抽屉，filter 是预先填好的录制范围；为空表示录整个连接。 */
@@ -31,7 +33,7 @@ interface Props {
 const RATE_SECONDS = 60
 
 /** Overview 是一个会话的概览。 */
-export function Overview({ connId, node, stats, latest, onOpenMain, onOpenMessages, onPublishTopic, onSubscribe, onRecord, onExport, onOpenFilter }: Props) {
+export function Overview({ connId, node, stats, latest, onOpenMain, onOpenMessages, onOpenPublish, onPublishTopic, onSubscribe, onRecord, onExport, onOpenFilter }: Props) {
   const protocol = useStore((s) => s.connections.find((c) => c.id === connId)?.protocol ?? 'mqtt')
   const theme = useStore((s) => s.theme)
   const [rates, setRates] = useState<number[]>([])
@@ -122,7 +124,7 @@ export function Overview({ connId, node, stats, latest, onOpenMain, onOpenMessag
 
       <div className="hero">
         <div className="hero-head">
-          <span className="hero-label">{node ? '当前主题' : '整个连接最新的消息'}</span>
+          <span className="hero-label">{node ? '当前主题' : '还没有选中主题'}</span>
           {/* 完整的主题写在这上面，不只有最后一段 */}
           {node && <TopicPath topic={node.full} className="hero-path mono" />}
           {node && (
@@ -150,24 +152,28 @@ export function Overview({ connId, node, stats, latest, onOpenMain, onOpenMessag
                 {info.latency >= 0 && ` · 延迟 ${info.latency < 1000 ? `${info.latency} 毫秒` : `${(info.latency / 1000).toFixed(1)} 秒`}`}
               </span>
             </div>
-            {/* 只显示开头的一段，完整的内容在详情抽屉里，或者把鼠标停在上面看 */}
+            {/* 只显示开头的一段，完整的内容在详情抽屉里 */}
             <pre className="hero-preview mono">{info.preview || '(空)'}</pre>
+            {info.trans && <div className="hero-trans">{info.trans}</div>}
             {digest && <DigestText d={digest} />}
           </div>
         ) : (
           <div className="muted small hero-empty">
-            {node ? '这个主题名下还没有消息。' : '在左边的主题抽屉里选一个主题，这里会显示它的数据和最新消息。'}
+            {node ? '这个主题名下还没有消息。' : '在左边的主题抽屉里点一个主题，这里会显示它的数据和最新的一条消息。'}
             {!node && (
-              <div>
+              <div className="hero-links">
                 <button type="button" className="link" onClick={onOpenMain}>
-                  展开详情一列
+                  展开详情
+                </button>
+                <button type="button" className="link" onClick={onOpenPublish}>
+                  打开发送面板
                 </button>
               </div>
             )}
           </div>
         )}
         <div className="hero-actions">
-          <Button icon="panelRight" onClick={onOpenMain} title="打开右边的一列，看这条消息的完整内容，格式化显示">
+          <Button icon="panelRight" onClick={onOpenMain} title={node ? '打开右边的一列，看这条消息的完整内容，格式化显示' : '打开右边的一列。在那里可以选一个主题，看它最新的消息'}>
             查看详情
           </Button>
           <Button icon="messages" disabled={!node} onClick={onOpenMessages} title={node ? '打开消息抽屉，看这个主题的全部历史消息' : '先选一个主题'}>
@@ -176,9 +182,9 @@ export function Overview({ connId, node, stats, latest, onOpenMain, onOpenMessag
           <Button icon="send" disabled={!node} onClick={() => node && onPublishTopic(node.full)} title={node ? '把这个主题填进发布抽屉' : '先选一个主题'}>
             发布到这个主题
           </Button>
-          {protocol === 'mqtt' && (
-            <Button icon="link" disabled={!node} onClick={() => node && onSubscribe(node.full + (branch ? '/#' : ''))} title={node ? `订阅${branch ? '这个分支' : '这个主题'}` : '先选一个主题'}>
-              订阅{branch ? '这个分支' : ''}
+          {canSubscribe(protocol) && (
+            <Button icon="link" disabled={!node} onClick={() => node && onSubscribe(branchFilter(protocol, node.full))} title={node ? `订阅${branch ? '这个分支' : '这个主题'}` : '先选一个主题'}>
+              订阅{branch ? '这个分支' : '这个主题'}
             </Button>
           )}
           <Button icon="record" onClick={() => onRecord(node ? node.full + (branch ? '/#' : '') : '')} title="录制这个范围的消息，存成文件">

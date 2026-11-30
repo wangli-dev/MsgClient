@@ -2601,3 +2601,1464 @@ button.topic-pop-item.is-active {
 .uplot.u-hz .u-cursor-x {
   border-right: 1px solid var(--fg-2);
 }
+
+/* ---------- 第五轮：通用的小控件 ---------- */
+
+/* 开关：左边滑块，右边名称和说明 */
+.switch {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 5px 6px;
+  border-radius: 8px;
+  cursor: pointer;
+  user-select: none;
+}
+
+.switch:hover {
+  background: var(--bg-2);
+}
+
+.switch input {
+  position: absolute;
+  opacity: 0;
+  width: 0;
+  height: 0;
+}
+
+.switch-track {
+  flex: none;
+  position: relative;
+  width: 34px;
+  height: 20px;
+  margin-top: 1px;
+  border-radius: 10px;
+  background: var(--bg-3);
+  border: 1px solid var(--line);
+  transition: background 0.15s, border-color 0.15s;
+}
+
+.switch-thumb {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: var(--fg-1);
+  transition: transform 0.15s, background 0.15s;
+}
+
+.switch input:checked + .switch-track {
+  background: var(--accent);
+  border-color: var(--accent);
+}
+
+.switch input:checked + .switch-track .switch-thumb {
+  transform: translateX(14px);
+  background: #ffffff;
+}
+
+.switch input:focus-visible + .switch-track {
+  box-shadow: 0 0 0 2px var(--accent-soft);
+}
+
+.switch.is-disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.switch-text {
+  flex: 1;
+  min-width: 0;
+  line-height: 1.45;
+}
+
+.switch-hint {
+  display: block;
+  color: var(--fg-2);
+  font-size: 12px;
+}
+
+/* 实心的红色按钮，只给做了就收不回来的操作用 */
+.btn-danger-solid {
+  background: var(--err);
+  border-color: var(--err);
+  color: #ffffff;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.12);
+}
+
+.btn-danger-solid:hover:not(:disabled) {
+  filter: brightness(1.1);
+}
+
+/* ---------- 确认框 ---------- */
+
+.modal.confirm {
+  width: 460px;
+}
+
+.confirm-main {
+  display: flex;
+  gap: 14px;
+  padding: 22px 22px 18px;
+}
+
+.confirm-icon {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 38px;
+  height: 38px;
+  border-radius: 50%;
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.confirm-icon.is-danger {
+  background: rgba(239, 68, 68, 0.14);
+  color: var(--err);
+}
+
+.confirm-text {
+  flex: 1;
+  min-width: 0;
+  user-select: text;
+}
+
+.confirm-title {
+  font-size: 15px;
+  font-weight: 650;
+  margin-bottom: 6px;
+}
+
+.confirm-body {
+  color: var(--fg-1);
+  line-height: 1.65;
+}
+
+.confirm-foot {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 12px 22px 18px;
+}
+
+.confirm-foot .btn {
+  min-width: 84px;
+  justify-content: center;
+}
+
+/* ---------- 左边带分类导航的对话框（设置、采集过滤） ---------- */
+
+.side-modal {
+  height: min(600px, calc(100vh - 80px));
+}
+
+.side-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+}
+
+/* 左边一列分类，底色比右边深一点，分得出两块 */
+.side-nav {
+  flex: none;
+  width: 168px;
+  padding: 12px 10px;
+  border-right: 1px solid var(--line);
+  background: var(--bg);
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.side-nav-item {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  height: 36px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--fg-1);
+  text-align: left;
+  font-size: 13px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 0.12s, color 0.12s;
+}
+
+.side-nav-item svg {
+  color: var(--fg-2);
+}
+
+.side-nav-item:hover {
+  background: var(--bg-3);
+  color: var(--fg);
+}
+
+.side-nav-item.is-active {
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.side-nav-item.is-active svg {
+  color: var(--accent);
+}
+
+/* 右边的内容：边距放宽，一屏只看一类 */
+.side-content {
+  flex: 1;
+  min-width: 0;
+  overflow: auto;
+  padding: 22px 28px 24px;
+}
+
+.settings-page .form-row {
+  min-height: 48px;
+  padding: 8px 0;
+}
+
+.settings-page .form-label {
+  width: 132px;
+}
+
+.settings-page .switch {
+  padding: 9px 10px;
+  margin: 2px 0;
+}
+
+.settings-page .switch-text {
+  padding-top: 1px;
+}
+
+.settings-intro {
+  margin-bottom: 14px;
+  color: var(--fg-1);
+  font-size: 12.5px;
+  line-height: 1.7;
+  user-select: text;
+}
+
+.settings-intro code,
+.form-note code {
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--bg-3);
+}
+
+.settings-sub-title {
+  margin: 18px 0 6px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--line);
+  font-weight: 650;
+}
+
+.side-content > .alert {
+  margin-top: 4px;
+}
+
+/* 弹出面板里的几行设置（字号、长度这类不是一个开关能表达的） */
+.settings-pop {
+  padding: 6px;
+}
+
+.settings-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 36px;
+  padding: 5px 10px;
+  border-radius: 8px;
+}
+
+.settings-row:hover {
+  background: var(--bg-2);
+}
+
+.settings-label {
+  flex: 1;
+  color: var(--fg);
+}
+
+.settings-step {
+  display: inline-flex;
+  align-items: center;
+  height: 26px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+
+.settings-step .icon-btn {
+  width: 22px;
+  height: 22px;
+}
+
+.settings-step b {
+  min-width: 22px;
+  text-align: center;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.settings-row .input-sm {
+  min-width: 128px;
+}
+
+/* 靠右对齐的弹出面板：按钮在抽屉右边时，面板不要伸到抽屉外面 */
+.anchor.pop-right .popover {
+  left: auto;
+  right: 0;
+}
+
+/* 面板贴着它所在那一栏的右边放：抽屉窄，按钮离右边近，面板跟着按钮走会伸出抽屉被裁掉。所在的那一行要是定位的 */
+.drawer-head,
+.msg-tools {
+  position: relative;
+}
+
+.anchor.pop-inset {
+  position: static;
+}
+
+.anchor.pop-inset .popover {
+  min-width: 0;
+  left: auto;
+  right: 6px;
+  top: calc(100% + 2px);
+  max-width: calc(100% - 12px);
+}
+
+/* ---------- 高亮规则的小编辑器 ---------- */
+
+.hl-rules {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 4px 10px 8px;
+}
+
+.hl-empty {
+  padding: 2px 0 6px;
+  line-height: 1.6;
+}
+
+.hl-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 28px;
+}
+
+.hl-text {
+  flex: 1;
+  min-width: 60px;
+}
+
+.hl-opt {
+  flex: none;
+  width: 26px;
+  height: 24px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--card);
+  color: var(--fg-2);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.hl-opt.is-on {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.hl-btn-color {
+  flex: none;
+  width: 26px;
+  height: 24px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--card);
+  color: var(--fg-1);
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.hl-btn-color:hover {
+  color: var(--fg);
+  border-color: var(--fg-2);
+}
+
+/* 色块：规则用的颜色，点一下换色或者按这个颜色添加 */
+.hl-swatch {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  border: 0;
+  cursor: pointer;
+}
+
+.hl-swatch.is-blank {
+  border: 1px dashed var(--line);
+  cursor: default;
+}
+
+.hl-swatch.hl-blue {
+  background: #3b82f6;
+}
+
+.hl-swatch.hl-cyan {
+  background: #06b6d4;
+}
+
+.hl-swatch.hl-teal {
+  background: #14b8a6;
+}
+
+.hl-swatch.hl-indigo {
+  background: #6366f1;
+}
+
+.hl-swatch.hl-violet {
+  background: #a855f7;
+}
+
+.hl-swatch.hl-sky {
+  background: #0ea5e9;
+}
+
+.hl-badge {
+  display: inline-flex;
+  gap: 2px;
+  align-items: center;
+}
+
+.hl-badge i {
+  width: 5px;
+  height: 12px;
+  border-radius: 2px;
+}
+
+.hl-badge .hl-blue {
+  background: #3b82f6;
+}
+
+.hl-badge .hl-cyan {
+  background: #06b6d4;
+}
+
+.hl-badge .hl-teal {
+  background: #14b8a6;
+}
+
+.hl-badge .hl-indigo {
+  background: #6366f1;
+}
+
+.hl-badge .hl-violet {
+  background: #a855f7;
+}
+
+.hl-badge .hl-sky {
+  background: #0ea5e9;
+}
+
+/* ---------- 图标栏上的加号（新建连接） ---------- */
+
+.rail-add {
+  width: 38px;
+  height: 20px;
+  margin: 0 0 2px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--fg-2);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: background 0.12s, color 0.12s;
+}
+
+.rail-add:hover {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.rail-add svg {
+  stroke-width: 2.4;
+}
+
+/* ---------- 主题树：斑马纹、选中、新消息的闪烁、订阅 ---------- */
+
+/* 主题树的斑马纹比别的列表明显一点：行高一些、又只有一行字，太淡了看不出来 */
+.tree-row.is-odd {
+  background: var(--zebra-strong);
+}
+
+/* 悬停和选中的底色要盖在斑马纹上面 */
+.tree-row.is-odd:hover {
+  background: var(--bg-2);
+}
+
+.tree-row.is-odd.is-selected {
+  background: var(--sel);
+}
+
+/* 选中的行：蓝底、左边一条蓝条、名字加粗 */
+.tree-row.is-selected .tree-name {
+  font-weight: 600;
+}
+
+/* 来了新消息时闪的一层：青绿色，盖在行的底色上面、内容的下面。平时透明 */
+.tree-flash {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.tree-line,
+.tree-sub {
+  position: relative;
+  z-index: 1;
+}
+
+/* 订阅摆在主题抽屉里，放不下就换行，最多占几行的高度 */
+.tree-subs {
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 4px;
+  max-height: 118px;
+  overflow-y: auto;
+  padding: 0 2px;
+}
+
+.tree-subs:empty {
+  display: none;
+}
+
+/* 一个订阅：左边是过滤器（点一下筛主题），右边的小叉是退订 */
+.sub-chip-sub {
+  display: inline-flex;
+  align-items: stretch;
+  height: 24px;
+  padding: 0;
+  max-width: 100%;
+}
+
+.sub-chip-main {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  padding: 0 4px 0 9px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sub-chip-main:disabled {
+  cursor: default;
+}
+
+.sub-chip-q {
+  color: var(--fg-2);
+  font-size: 10.5px;
+}
+
+.sub-chip-x {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  border: 0;
+  border-radius: 0 11px 11px 0;
+  background: transparent;
+  color: var(--fg-2);
+  cursor: pointer;
+}
+
+.sub-chip-x:hover {
+  background: rgba(239, 68, 68, 0.16);
+  color: var(--err);
+}
+
+/* 末尾的几个入口：订阅、服务器主题、字段翻译。虚线的框，看着像“加一个” */
+.sub-chip-add {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 24px;
+  border-style: dashed;
+  color: var(--fg-2);
+}
+
+.sub-chip-add:hover {
+  border-style: solid;
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.sub-chip-add.is-on,
+.sub-chip-add.is-set {
+  border-style: solid;
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+/* 添加订阅的输入框 */
+.tree-sub-add {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin: -2px 10px 6px;
+}
+
+/* 主题行里紧跟在消息后面的翻译 */
+.tree-trans {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 60%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--ok-text);
+  font-size: 11.5px;
+}
+
+/* ---------- 概览 ---------- */
+
+.hero-trans {
+  margin-top: 4px;
+  color: var(--ok-text);
+  user-select: text;
+}
+
+.hero-links {
+  display: flex;
+  justify-content: center;
+  gap: 14px;
+  margin-top: 6px;
+}
+
+/* ---------- 消息列表 ---------- */
+
+/* 一行里紧跟在内容后面的翻译 */
+.msg-trans {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 46%;
+  color: var(--ok-text);
+}
+
+/* ---------- 详情 ---------- */
+
+/* 没有选中主题时的空状态 */
+.detail-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  line-height: 1.7;
+}
+
+.detail-empty svg {
+  color: var(--fg-2);
+}
+
+/* 没有选中主题时，选主题的按钮用强调色描边，提示该从这儿下手 */
+.topic-picker.is-empty .topic-picker-btn {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+/* 这条消息的几项数据（格式、服务质量、时间、大小、延迟） */
+.detail-meta {
+  flex: none;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 5px 10px 0;
+  font-size: 12px;
+}
+
+/* 翻译出来的说明 */
+.detail-trans {
+  flex: none;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 8px 10px 2px;
+  user-select: text;
+}
+
+.detail-trans-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--fg-2);
+  font-size: 12px;
+}
+
+.trans-item {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 5px;
+  height: 24px;
+  padding: 0 10px;
+  border-radius: 12px;
+  background: rgba(34, 197, 94, 0.13);
+  color: var(--ok-text);
+  font-size: 12.5px;
+  user-select: text;
+}
+
+.trans-name {
+  color: var(--fg-1);
+}
+
+.trans-name::after {
+  content: '：';
+}
+
+/* 还没翻译的取值：琥珀色，提醒去补上 */
+.trans-item.is-unmapped {
+  background: rgba(245, 158, 11, 0.13);
+  color: var(--warn);
+}
+
+.detail-tools-sub {
+  border-top: 0;
+}
+
+/* 查找框 */
+.j-find {
+  flex: 1 1 180px;
+  min-width: 130px;
+  max-width: 320px;
+  height: 26px;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 0 3px 0 8px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--bg);
+  color: var(--fg-2);
+}
+
+.j-find:focus-within {
+  border-color: var(--accent);
+}
+
+.j-find .input {
+  flex: 1;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  padding: 0 4px;
+}
+
+.j-find .input:focus {
+  border: 0;
+  box-shadow: none;
+}
+
+.j-find .icon-btn {
+  width: 20px;
+  height: 20px;
+}
+
+.j-find-count {
+  min-width: 40px;
+  text-align: center;
+  color: var(--fg-1);
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+/* 内容树：一行一条，左边一栏是行号和折起的箭头 */
+.j-tree {
+  min-width: fit-content;
+}
+
+.j-line {
+  position: relative;
+  display: flex;
+  align-items: baseline;
+  gap: 2px;
+  min-height: 21px;
+  padding: 0 8px 0 4px;
+  border-radius: 6px;
+}
+
+.j-line.is-odd {
+  background: var(--zebra);
+}
+
+.j-line.is-cur {
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+
+.j-gutter {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 3px;
+  width: 14px;
+  margin-right: 6px;
+  color: var(--fg-2);
+  user-select: none;
+}
+
+.has-line-no .j-gutter {
+  width: 46px;
+}
+
+.j-ln {
+  min-width: 30px;
+  text-align: right;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  opacity: 0.75;
+}
+
+.j-twisty {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--fg);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  align-self: center;
+}
+
+.j-twisty svg {
+  stroke-width: 2.4;
+}
+
+.j-twisty:hover {
+  background: var(--bg-3);
+}
+
+/* 键名行后面的“N 项” */
+.j-count {
+  color: var(--fg-2);
+  font-size: 11.5px;
+  user-select: none;
+}
+
+/* 收成一行的内容里，文字要能折行；键名和它前面的东西不跟着下沉 */
+.j-line.is-inline {
+  align-items: baseline;
+}
+
+.j-line.is-inline .j-gutter,
+.j-line.is-inline .j-twisty {
+  align-self: baseline;
+}
+
+/* 查找到的地方和按规则高亮的地方 */
+.mk {
+  padding: 0 1px;
+  border-radius: 3px;
+  color: inherit;
+  background: var(--accent-soft);
+}
+
+.mk.is-find {
+  background: var(--accent);
+  color: #ffffff;
+}
+
+.mk.is-find.is-current {
+  box-shadow: 0 0 0 2px var(--accent-soft), inset 0 0 0 1px #ffffff;
+}
+
+.mk.hl-blue {
+  background: rgba(59, 130, 246, 0.3);
+}
+
+.mk.hl-cyan {
+  background: rgba(6, 182, 212, 0.3);
+}
+
+.mk.hl-teal {
+  background: rgba(20, 184, 166, 0.32);
+}
+
+.mk.hl-indigo {
+  background: rgba(99, 102, 241, 0.32);
+}
+
+.mk.hl-violet {
+  background: rgba(168, 85, 247, 0.3);
+}
+
+.mk.hl-sky {
+  background: rgba(14, 165, 233, 0.3);
+}
+
+:root[data-theme='light'] .mk.hl-blue {
+  background: rgba(37, 99, 235, 0.2);
+}
+
+:root[data-theme='light'] .mk.hl-cyan {
+  background: rgba(8, 145, 178, 0.2);
+}
+
+:root[data-theme='light'] .mk.hl-teal {
+  background: rgba(15, 118, 110, 0.2);
+}
+
+:root[data-theme='light'] .mk.hl-indigo {
+  background: rgba(79, 70, 229, 0.2);
+}
+
+:root[data-theme='light'] .mk.hl-violet {
+  background: rgba(147, 51, 234, 0.18);
+}
+
+:root[data-theme='light'] .mk.hl-sky {
+  background: rgba(2, 132, 199, 0.2);
+}
+
+/* 内容太大、没有列全时的说明 */
+.j-note {
+  margin-bottom: 8px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  background: rgba(245, 158, 11, 0.1);
+  color: var(--warn);
+  font-size: 12px;
+}
+
+/* ---------- 发布 ---------- */
+
+.publish-size {
+  margin-right: 4px;
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---------- 字段翻译的规则窗口 ---------- */
+
+.mapping-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+}
+
+.mapping-list {
+  flex: none;
+  width: 210px;
+  display: flex;
+  flex-direction: column;
+  border-right: 1px solid var(--line);
+  background: var(--bg);
+  overflow: auto;
+}
+
+.mapping-list-head {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 40px;
+  padding: 4px 8px 4px 14px;
+  font-weight: 600;
+}
+
+.mapping-item {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 1px;
+  margin: 0 8px 3px;
+  padding: 6px 10px;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--fg);
+  text-align: left;
+  cursor: pointer;
+}
+
+.mapping-item:hover {
+  background: var(--bg-3);
+}
+
+.mapping-item.is-active {
+  background: var(--accent-soft);
+}
+
+.mapping-item-name {
+  font-weight: 600;
+}
+
+.mapping-item-topic {
+  font-size: 11.5px;
+}
+
+.mapping-edit {
+  flex: 1;
+  min-width: 0;
+  overflow: auto;
+  padding: 16px 20px;
+}
+
+.mapping-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 30px 18px;
+  text-align: center;
+  line-height: 1.7;
+}
+
+.mapping-values {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  align-items: flex-start;
+  margin: 4px 0 10px 132px;
+}
+
+.mapping-values-head,
+.mapping-value-row {
+  display: grid;
+  grid-template-columns: minmax(120px, 200px) minmax(140px, 1fr) 26px;
+  gap: 6px;
+  align-items: center;
+  width: 100%;
+}
+
+.mapping-values-head {
+  color: var(--fg-2);
+  font-size: 12px;
+}
+
+.mapping-values .mapping-empty {
+  padding: 4px 0;
+  text-align: left;
+  align-items: flex-start;
+}
+
+.mapping-sample {
+  margin: 6px 0 0 132px;
+  color: var(--fg-1);
+}
+
+.mapping-edit > .muted.small {
+  margin-left: 132px;
+}
+
+/* ---------- 服务器上的主题 ---------- */
+
+.topics-bar {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 16px 8px;
+}
+
+.topics-bar .inline-filter {
+  height: 28px;
+  padding: 0 3px 0 8px;
+}
+
+.topics-bar .check {
+  margin: 0;
+  white-space: nowrap;
+}
+
+.topics-list {
+  flex: 1;
+  min-height: 120px;
+  overflow: auto;
+  padding: 0 10px 8px;
+}
+
+.topics-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 30px;
+  padding: 2px 8px;
+  border-radius: 8px;
+  cursor: default;
+}
+
+.topics-row:nth-child(even) {
+  background: var(--zebra);
+}
+
+.topics-row:hover {
+  background: var(--bg-2);
+}
+
+.topics-row .mono {
+  flex: 1;
+  min-width: 0;
+}
+
+.topics-row.is-done .mono {
+  color: var(--fg-1);
+}
+
+.topics-more {
+  padding: 6px 8px;
+}
+
+/* ---------- 日志 ---------- */
+
+.log-panel {
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.log-tools {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 8px 6px 10px;
+}
+
+.log-tools .inline-filter {
+  height: 28px;
+  padding: 0 3px 0 8px;
+}
+
+.log-body {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 0 8px 10px 10px;
+  user-select: text;
+}
+
+.log-list {
+  display: flex;
+  flex-direction: column;
+}
+
+.log-more {
+  padding: 4px 6px;
+}
+
+.log-row {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 2px 6px;
+  border-radius: 6px;
+  font-size: 12px;
+  line-height: 1.55;
+}
+
+.log-row:nth-child(even) {
+  background: var(--zebra);
+}
+
+.log-time {
+  flex: none;
+  color: var(--fg-2);
+  font-family: var(--mono);
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.log-level {
+  flex: none;
+  align-self: center;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--fg-2);
+}
+
+.log-row.is-ok .log-level {
+  background: var(--ok);
+}
+
+.log-row.is-warn .log-level {
+  background: var(--warn);
+}
+
+.log-row.is-error .log-level {
+  background: var(--err);
+}
+
+.log-row.is-error .log-text {
+  color: var(--err);
+}
+
+.log-kind {
+  flex: none;
+  min-width: 34px;
+  color: var(--fg-2);
+  font-size: 11px;
+}
+
+/* 订阅、发布的记录里写着是哪个主题 */
+.log-topic {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 40%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--mono);
+  font-size: 11.5px;
+  color: var(--fg-1);
+}
+
+.log-text {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+/* 从服务器读回来的日志行是等宽的原文，可以折行 */
+.log-text.is-server {
+  font-family: var(--mono);
+  font-size: 11.5px;
+  color: var(--fg-1);
+}
+
+/* 服务器概况这一块 */
+.server-card {
+  margin: 2px 0 10px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--bg);
+  overflow: hidden;
+}
+
+.server-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 38px;
+  padding: 4px 12px;
+  border: 0;
+  background: transparent;
+  color: var(--fg);
+  text-align: left;
+  cursor: pointer;
+}
+
+.server-head:hover {
+  background: var(--bg-2);
+}
+
+.server-head svg {
+  flex: none;
+  color: var(--fg-1);
+}
+
+.server-title {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  font-weight: 600;
+}
+
+.server-sum {
+  font-weight: 400;
+}
+
+.server-live {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--accent);
+  font-size: 12px;
+}
+
+.server-live .live-dot {
+  width: 7px;
+  height: 7px;
+  background: var(--accent);
+}
+
+.server-detail {
+  padding: 2px 12px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.server-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  line-height: 1.6;
+}
+
+.server-nodes {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
+  gap: 8px;
+}
+
+.server-node {
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--card);
+}
+
+.server-node-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 4px;
+}
+
+.server-node-kv {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  margin-top: 2px;
+}
+
+.server-node-kv b {
+  font-variant-numeric: tabular-nums;
+}
+
+.server-node-kv .storage-bar {
+  flex: 1;
+  min-width: 40px;
+}
+
+.server-alarms {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.server-alarm {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--fg-1);
+}
+
+.server-alarm i {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--fg-2);
+}
+
+.server-alarm.is-on {
+  color: var(--warn);
+}
+
+.server-alarm.is-on i {
+  background: var(--warn);
+}
+
+.trace-form {
+  margin-top: 4px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.trace-title {
+  font-weight: 600;
+}
+
+.trace-row,
+.trace-on {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.trace-row .input {
+  height: 26px;
+}
+
+/* ---------- 管理接口的测试结果 ---------- */
+
+.api-test {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 2px 0 12px;
+}
+
+.api-test-result {
+  min-width: 0;
+  line-height: 1.5;
+  user-select: text;
+}
+
+.api-test-result.is-ok {
+  color: var(--ok-text);
+}
+
+.api-test-result.is-bad {
+  color: var(--err);
+}
+
+/* ---------- 已经订阅的标记 ---------- */
+
+.tag-on {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+/* 主题树的斑马纹比别的列表深一点 */
+:root,
+:root[data-theme='dark'] {
+  --zebra-strong: rgba(255, 255, 255, 0.06);
+}
+
+:root[data-theme='light'] {
+  --zebra-strong: rgba(0, 0, 0, 0.05);
+}

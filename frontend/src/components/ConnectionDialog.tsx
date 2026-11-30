@@ -4,6 +4,7 @@ import { errMsg, svc } from '../api'
 import { useStore } from '../store'
 import { COLORS, ICONS, kvToText, linesToText, textToKv, textToLines, type Connection, type KafkaTopic, type ProbeReport, type Subscription } from '../types'
 import { Icon } from './Icon'
+import { RabbitForm, RedisForm, RocketForm } from './ProtocolForms'
 import { Button, Field, IconButton, KvEditor, Modal, SegTabs, StateBadge } from './ui'
 
 type Tab = 'basic' | 'subs' | 'store' | 'advanced'
@@ -29,6 +30,10 @@ export function ConnectionDialog({ conn, onClose }: { conn: Connection; onClose:
     const d = structuredClone(conn)
     // 旧的连接配置里还没有 Kafka 这一块，补上默认值
     if (!d.kafka) d.kafka = { brokers: [], secure: false, tls: null, username: '', mechanism: 'PLAIN', group: '', start: 'end', topics: [] }
+    // 第五轮之前存的配置里还没有 Redis、RabbitMQ、RocketMQ 这几块，补上默认值
+    if (!d.redis) d.redis = { address: '', db: 0, secure: false, mode: 'pubsub', start: 'end', sep: ':', username: '', tls: null }
+    if (!d.rabbitmq) d.rabbitmq = { url: '', vhost: '', sep: '/', username: '', manageUrl: '', tls: null }
+    if (!d.rocketmq) d.rocketmq = { namesrv: [], group: '', start: 'end', topics: [], accessKey: '' }
     return d
   })
   const [password, setPassword] = useState('')
@@ -89,6 +94,9 @@ export function ConnectionDialog({ conn, onClose }: { conn: Connection; onClose:
   const setWsTls = (patch: Partial<Connection['ws']['tls']>) =>
     setDraft((d) => ({ ...d, ws: { ...d.ws, tls: { ...d.ws.tls, ...patch } } }))
   const setKafka = (patch: Partial<Connection['kafka']>) => setDraft((d) => ({ ...d, kafka: { ...d.kafka, ...patch } }))
+  const setRedis = (patch: Partial<Connection['redis']>) => setDraft((d) => ({ ...d, redis: { ...d.redis, ...patch } }))
+  const setRabbit = (patch: Partial<Connection['rabbitmq']>) => setDraft((d) => ({ ...d, rabbitmq: { ...d.rabbitmq, ...patch } }))
+  const setRocket = (patch: Partial<Connection['rocketmq']>) => setDraft((d) => ({ ...d, rocketmq: { ...d.rocketmq, ...patch } }))
   const setKafkaTls = (patch: Partial<Exclude<Connection['kafka']['tls'], null>>) =>
     setDraft((d) => ({
       ...d,
@@ -186,15 +194,15 @@ export function ConnectionDialog({ conn, onClose }: { conn: Connection; onClose:
     )
   }
 
-  /** 用户名、密码和清除密码的那几项。MQTT 和 Kafka 都用，密码放在同一个状态里。 */
-  const authFields = (username: string, onUser: (v: string) => void): ReactNode => (
+  /** 账号、密码和清除密码的那几项，各协议都用，密码放在同一个状态里。labels 是这两个框的名字，默认是“用户名”“密码”。 */
+  const authFields = (username: string, onUser: (v: string) => void, labels: [string, string] = ['用户名', '密码']): ReactNode => (
     <>
       <div className="grid-2">
-        <Field label="用户名" hint="可空">
+        <Field label={labels[0]} hint="可空">
           <input className="input" autoComplete="off" value={username} onChange={(e) => onUser(e.target.value)} />
         </Field>
         <Field
-          label="密码"
+          label={labels[1]}
           hint={!draft.hasPassword ? undefined : passwordLoaded ? (password === '' ? '已清空，保存后不再保存密码' : '已保存，可以直接改') : '已保存，留空则不修改'}
         >
           <div className="input-group">
@@ -255,6 +263,9 @@ export function ConnectionDialog({ conn, onClose }: { conn: Connection; onClose:
                   <option value="mqtt">MQTT</option>
                   <option value="ws">通用 WebSocket</option>
                   <option value="kafka">Kafka</option>
+                  <option value="redis">Redis</option>
+                  <option value="rabbitmq">RabbitMQ</option>
+                  <option value="rocketmq">RocketMQ</option>
                 </select>
               </Field>
             </div>
@@ -282,7 +293,13 @@ export function ConnectionDialog({ conn, onClose }: { conn: Connection; onClose:
               </span>
             </div>
 
-            {draft.protocol === 'kafka' ? (
+            {draft.protocol === 'redis' ? (
+              <RedisForm value={draft.redis} onChange={setRedis} auth={authFields} />
+            ) : draft.protocol === 'rabbitmq' ? (
+              <RabbitForm value={draft.rabbitmq} onChange={setRabbit} auth={authFields} />
+            ) : draft.protocol === 'rocketmq' ? (
+              <RocketForm value={draft.rocketmq} onChange={setRocket} auth={authFields} conn={build()} password={password} />
+            ) : draft.protocol === 'kafka' ? (
               <>
                 <Field label="Broker 地址" hint="一行一个，只写主机名时用 9092 端口">
                   <textarea
@@ -437,7 +454,7 @@ export function ConnectionDialog({ conn, onClose }: { conn: Connection; onClose:
                 <Button icon="bolt" disabled={busy} onClick={() => void doTest()}>
                   测试连接
                 </Button>
-                <span className="muted">只做连接和握手（Kafka 再取一次主题清单），不发布、不消费，也不保存上面填的内容。</span>
+                <span className="muted">只做连接和握手（Kafka、RocketMQ 再取一次主题清单），不发布、不消费，也不保存上面填的内容。</span>
               </div>
               {report && (
                 <div className={`test-report ${report.ok ? 'ok' : 'bad'}`}>
@@ -466,22 +483,33 @@ export function ConnectionDialog({ conn, onClose }: { conn: Connection; onClose:
         {tab === 'subs' && (
           draft.protocol === 'ws' ? (
             <div className="empty">通用 WebSocket 没有订阅的概念，连上后会收到服务端发来的每一帧。</div>
-          ) : draft.protocol === 'kafka' ? (
-            <div className="empty">Kafka 要消费的主题在“基本”页里选，这里不用填。</div>
+          ) : draft.protocol === 'kafka' || draft.protocol === 'rocketmq' ? (
+            <div className="empty">要消费的主题在“基本”页里选，这里不用填。</div>
           ) : (
             <>
-              <Field label="连接后自动订阅" hint="一行一条，写成“主题过滤器 | 服务质量”，服务质量省略时为 0">
+              <Field
+                label="连接后自动订阅"
+                hint={
+                  draft.protocol === 'redis'
+                    ? '一行一条：频道或者模式，例如 sensor:*；读取数据流时一行一个数据流的名字'
+                    : draft.protocol === 'rabbitmq'
+                      ? '一行一条：交换机/路由键，例如 amq.topic/device.#；已有的队列写成 @队列名'
+                      : '一行一条，写成“主题过滤器 | 服务质量”，服务质量省略时为 0'
+                }
+              >
                 <textarea
                   className="input textarea mono"
                   rows={6}
                   value={subsText}
-                  placeholder={'thing/# | 0\n$SYS/broker/uptime | 0'}
+                  placeholder={
+                    draft.protocol === 'redis' ? 'sensor:*\nchat:room1' : draft.protocol === 'rabbitmq' ? 'amq.topic/device.#\n@orders' : 'thing/# | 0\n$SYS/broker/uptime | 0'
+                  }
                   onChange={(e) => setSubsText(e.target.value)}
                 />
               </Field>
               <div className="muted small">
                 {subsText.trim() === ''
-                  ? '没有订阅就收不到消息。生产环境的 Broker 上建议用较窄的过滤器，不要直接订阅 #。'
+                  ? '没有订阅就收不到消息。生产环境的服务器上建议用较窄的过滤器，不要直接订阅全部。'
                   : `共 ${parseSubs(subsText).length} 条订阅。`}
               </div>
             </>
@@ -566,11 +594,17 @@ export function ConnectionDialog({ conn, onClose }: { conn: Connection; onClose:
 
         {tab === 'advanced' && (
           <>
-            <div className="section-title">TLS</div>
-            {draft.protocol === 'ws' ? tlsFields('ws') : tlsFields('mqtt')}
-            <div className="section-title">额外请求头（WebSocket）</div>
-            <div className="muted small">只在地址用 ws:// 或 wss:// 时发送。云厂商常把签名放在这里。</div>
-            <KvEditor value={draft.protocol === 'ws' ? wsHeaders : mqttHeaders} onChange={draft.protocol === 'ws' ? setWsHeaders : setMqttHeaders} />
+            {draft.protocol === 'ws' || draft.protocol === 'mqtt' ? (
+              <>
+                <div className="section-title">TLS</div>
+                {draft.protocol === 'ws' ? tlsFields('ws') : tlsFields('mqtt')}
+                <div className="section-title">额外请求头（WebSocket）</div>
+                <div className="muted small">只在地址用 ws:// 或 wss:// 时发送。云厂商常把签名放在这里。</div>
+                <KvEditor value={draft.protocol === 'ws' ? wsHeaders : mqttHeaders} onChange={draft.protocol === 'ws' ? setWsHeaders : setMqttHeaders} />
+              </>
+            ) : (
+              <div className="empty">证书设置在“基本”页的加密连接里。</div>
+            )}
           </>
         )}
       </div>

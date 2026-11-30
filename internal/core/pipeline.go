@@ -28,9 +28,10 @@ type Pipeline struct {
 	tree         *Tree
 	store        *Store
 	filter       atomic.Pointer[compiledFilter]
-	ratesOn      atomic.Bool              // 是否计算各主题的频率；关着时每秒不去扫活跃的节点
-	latencyField atomic.Pointer[string]   // 从载荷的哪个字段取发送时间来算延迟；没有设置时不算
-	recorder     atomic.Pointer[Recorder] // 消息录制器，没在录制时为空
+	ratesOn      atomic.Bool                // 是否计算各主题的频率；关着时每秒不去扫活跃的节点
+	latencyField atomic.Pointer[string]     // 从载荷的哪个字段取发送时间来算延迟；没有设置时不算
+	trans        atomic.Pointer[Translator] // 字段翻译规则；没有规则时不算，不解析载荷
+	recorder     atomic.Pointer[Recorder]   // 消息录制器，没在录制时为空
 
 	mu        sync.RWMutex
 	received  atomic.Uint64
@@ -121,9 +122,13 @@ func (p *Pipeline) process(env *Envelope) {
 	if env.Binary {
 		format = "binary"
 	}
+	// 配了翻译规则才解析载荷。翻译出来的文字跟着消息进历史，之后显示、录制、导出都直接用，不用再算一遍
+	if tr := p.trans.Load(); tr != nil {
+		env.Trans = tr.Translate(env.Addr, env.Payload)
+	}
 	// 流水号要先于主题树分配：树上的节点要记下名下最新一条消息的流水号，界面用它取内容和变化摘要
 	seq := p.store.NextSeq()
-	leaf := p.tree.Add(env.Addr, env.Retain, len(env.Payload), preview, env.RecvAt, seq)
+	leaf := p.tree.Add(env.Addr, env.Retain, len(env.Payload), preview, env.Trans, env.RecvAt, seq)
 	// 没有配置发送时间的字段就不解析载荷，延迟这项不花任何代价
 	latency := int64(-1)
 	if field := p.latencyField.Load(); field != nil {
@@ -201,6 +206,55 @@ func (p *Pipeline) SetLatencyField(field string) {
 		return
 	}
 	p.latencyField.Store(&field)
+}
+
+// SetMappings 换上或撤掉字段翻译规则，立即生效，并且把已经在历史里的消息按新规则重新翻译一遍：
+// 改完规则，列表里原来的消息马上就带着翻译，不用等新消息进来。
+// 翻译要逐条解析载荷，是整个操作里最慢的部分，所以先在只读锁下面把消息收集起来、到锁外面去算，最后只在写锁下面写回结果，
+// 不耽误后台往主题树和历史里写新消息。
+func (p *Pipeline) SetMappings(rules []FieldMapping) {
+	tr := CompileMappings(rules)
+	type item struct {
+		st    *Stored
+		trans string
+	}
+	var items []item
+	var seen uint64 // 收集时最大的流水号
+	p.mu.RLock()
+	for _, st := range p.store.bySeq {
+		items = append(items, item{st: st})
+		if st.Seq > seen {
+			seen = st.Seq
+		}
+	}
+	p.mu.RUnlock()
+	if !tr.Empty() {
+		for i := range items {
+			items[i].trans = tr.Translate(items[i].st.Topic, items[i].st.Payload)
+		}
+	}
+	p.mu.Lock()
+	if tr.Empty() {
+		p.trans.Store(nil)
+	} else {
+		p.trans.Store(tr)
+	}
+	for _, it := range items {
+		it.st.Trans = it.trans
+	}
+	// 收集完到现在之间新进来的消息是按旧规则（或者没规则）翻译的，补上
+	for seq, st := range p.store.bySeq {
+		if seq > seen {
+			st.Trans = tr.Translate(st.Topic, st.Payload)
+		}
+	}
+	// 主题树上各个节点名下最新一条消息的翻译跟着换。父节点是通过指针指到那条消息所在的末级节点的，不用单独改
+	for _, r := range p.store.topics {
+		if r.count > 0 {
+			r.node.Trans = r.at(r.count - 1).Trans
+		}
+	}
+	p.mu.Unlock()
 }
 
 // SetRecorder 换上或撤掉消息录制器，rec 为空表示停止往录制器里送消息。

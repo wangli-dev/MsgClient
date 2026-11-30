@@ -13,6 +13,9 @@ import (
 	"github.com/wangli-dev/MsgClient/internal/adapter"
 	"github.com/wangli-dev/MsgClient/internal/adapter/kafka"
 	"github.com/wangli-dev/MsgClient/internal/adapter/mqtt"
+	"github.com/wangli-dev/MsgClient/internal/adapter/rabbitmq"
+	"github.com/wangli-dev/MsgClient/internal/adapter/redis"
+	"github.com/wangli-dev/MsgClient/internal/adapter/rocketmq"
 	"github.com/wangli-dev/MsgClient/internal/adapter/ws"
 	"github.com/wangli-dev/MsgClient/internal/core"
 )
@@ -29,19 +32,20 @@ const (
 
 // MessageInfo 是发给界面的消息摘要，不含载荷内容。
 type MessageInfo struct {
-	Seq       uint64 `json:"seq"`           // 流水号，界面用它增量拉取
-	Topic     string `json:"topic"`         // 完整主题
-	RecvAt    int64  `json:"recvAt"`        // 到达时间，毫秒时间戳
-	QoS       byte   `json:"qos"`           // 服务质量等级
-	Retain    bool   `json:"retain"`        // 是否为保留消息
-	Binary    bool   `json:"binary"`        // 发送方是否声明为二进制
-	Size      int    `json:"size"`          // 载荷的原始字节数
-	Truncated bool   `json:"truncated"`     // 载荷是否因超过上限被截断
-	Out       bool   `json:"out"`           // 是不是本程序发出去的消息
-	Key       string `json:"key,omitempty"` // 消息的键，协议有这个概念时才有（Kafka）
-	Format    string `json:"format"`        // 粗略判断的格式：json、xml、text、binary
-	Preview   string `json:"preview"`       // 缩略内容
-	Latency   int64  `json:"latency"`       // 从发送到到达经过的毫秒数，算不出来时为 -1
+	Seq       uint64 `json:"seq"`             // 流水号，界面用它增量拉取
+	Topic     string `json:"topic"`           // 完整主题
+	RecvAt    int64  `json:"recvAt"`          // 到达时间，毫秒时间戳
+	QoS       byte   `json:"qos"`             // 服务质量等级
+	Retain    bool   `json:"retain"`          // 是否为保留消息
+	Binary    bool   `json:"binary"`          // 发送方是否声明为二进制
+	Size      int    `json:"size"`            // 载荷的原始字节数
+	Truncated bool   `json:"truncated"`       // 载荷是否因超过上限被截断
+	Out       bool   `json:"out"`             // 是不是本程序发出去的消息
+	Key       string `json:"key,omitempty"`   // 消息的键，协议有这个概念时才有（Kafka）
+	Format    string `json:"format"`          // 粗略判断的格式：json、xml、text、binary
+	Preview   string `json:"preview"`         // 缩略内容
+	Trans     string `json:"trans,omitempty"` // 按翻译规则得出的文字，例如“设备状态: 运行”；没有时没有这一项
+	Latency   int64  `json:"latency"`         // 从发送到到达经过的毫秒数，算不出来时为 -1
 }
 
 // MessagePage 是一批消息，以及其中最后一条的流水号。
@@ -150,7 +154,10 @@ func (a *App) SaveConnection(conn Connection, password string) error {
 			return err
 		}
 	default:
-		return fmt.Errorf("未知的协议 %q", conn.Protocol)
+		// Redis、RabbitMQ、RocketMQ 的参数检查放在 protocols.go 里
+		if err := checkProtocol(conn); err != nil {
+			return err
+		}
 	}
 	// 采集过滤里的正则和条件表达式在保存时就检查，写错了不让保存，免得连上之后才发现这一项没有生效
 	if problem := conn.Filter.Compile().Problem(); problem != "" {
@@ -320,6 +327,20 @@ func probeConnection(ctx context.Context, c Connection, password string) adapter
 		return ws.Probe(ctx, ws.Config{URL: c.WS.URL, Headers: kvMap(c.WS.Headers), Subprotocols: c.WS.Subprotocols, TLS: c.WS.TLS})
 	case ProtocolKafka:
 		return kafka.Probe(ctx, kafkaConfig(c, password))
+	case ProtocolRedis:
+		cfg, err := redisConfig(c, password)
+		if err != nil {
+			return adapter.ProbeReport{OK: false, Message: err.Error()}
+		}
+		return redis.Probe(ctx, cfg)
+	case ProtocolRabbitMQ:
+		cfg, err := rabbitConfig(c, password)
+		if err != nil {
+			return adapter.ProbeReport{OK: false, Message: err.Error()}
+		}
+		return rabbitmq.Probe(ctx, cfg)
+	case ProtocolRocketMQ:
+		return rocketmq.Probe(ctx, rocketConfig(c, password))
 	}
 	cfg, err := mqttConfig(c, password)
 	if err != nil {
@@ -479,7 +500,12 @@ func (a *App) Subscribe(id, filter string, qos byte) error {
 	if !ok {
 		return fmt.Errorf("连接还没有建立")
 	}
-	return sess.Subscribe(filter, qos)
+	if err := sess.Subscribe(filter, qos); err != nil {
+		s.logTopic(LogSub, LogFault, filter, "订阅失败："+err.Error())
+		return err
+	}
+	s.logTopic(LogSub, LogOK, filter, fmt.Sprintf("订阅成功，服务质量 %d", qos))
+	return nil
 }
 
 // Unsubscribe 取消一个过滤器，并从订阅列表里去掉。
@@ -504,7 +530,12 @@ func (a *App) Unsubscribe(id, filter string) error {
 	if !ok {
 		return fmt.Errorf("连接还没有建立")
 	}
-	return sess.Unsubscribe(filter)
+	if err := sess.Unsubscribe(filter); err != nil {
+		s.logTopic(LogSub, LogFault, filter, "取消订阅失败："+err.Error())
+		return err
+	}
+	s.logTopic(LogSub, LogInfo, filter, "已取消订阅")
+	return nil
 }
 
 // Publish 发出一条消息，并把这次发送记进历史。发送失败不返回错误，而是记在结果的 error 字段里。
@@ -557,7 +588,13 @@ func (a *App) Publish(id string, req PublishRequest) (PublishRecord, error) {
 		// 保留标志不带上去：往一个主题发空的保留消息是为了清除保留，树上不该因此把它标成保留消息
 		s.pipe.Push(out)
 	}
-	return a.history.Add(rec), nil
+	rec = a.history.Add(rec)
+	if rec.Error != "" {
+		s.logTopic(LogPub, LogFault, rec.Topic, "发布失败："+rec.Error)
+	} else {
+		s.logTopic(LogPub, LogOK, rec.Topic, fmt.Sprintf("发布成功，%d 字节，用时 %d 毫秒", len(payload), rec.Millis))
+	}
+	return rec, nil
 }
 
 // decodePayload 按界面指定的编码把文本还原成字节。
@@ -703,7 +740,8 @@ func (a *App) TreeSearch(id string, query string, limit int) ([]core.NodeInfo, e
 func toInfo(m *core.Stored) MessageInfo {
 	return MessageInfo{
 		Seq: m.Seq, Topic: m.Topic, RecvAt: m.RecvAt.UnixMilli(), QoS: m.QoS, Retain: m.Retain,
-		Binary: m.Binary, Size: m.Size, Truncated: m.Truncated, Out: m.Out, Key: m.Key, Format: m.Format, Preview: m.Preview, Latency: m.Latency,
+		Binary: m.Binary, Size: m.Size, Truncated: m.Truncated, Out: m.Out, Key: m.Key, Format: m.Format, Preview: m.Preview, Trans: m.Trans,
+		Latency: m.Latency,
 	}
 }
 

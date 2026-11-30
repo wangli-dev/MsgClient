@@ -38,6 +38,156 @@ export interface BrokerAPI {
 }
 
 /**
+ * BrokerAPITest 是一次管理接口连通测试的结果。
+ */
+export interface BrokerAPITest {
+    "ok": boolean;
+
+    /**
+     * 识别出来的 EMQX 大版本
+     */
+    "version": string;
+
+    /**
+     * 服务器上此刻的客户端数；接口不肯说总数时是取到的那一页的条数
+     */
+    "clients": number;
+
+    /**
+     * 一句话结论
+     */
+    "message": string;
+
+    /**
+     * 总耗时，毫秒
+     */
+    "millis": number;
+}
+
+/**
+ * BrokerAlarm 是服务器上的一条告警。
+ */
+export interface BrokerAlarm {
+    "node": string;
+
+    /**
+     * 告警的名字，例如 high_system_memory_usage
+     */
+    "name": string;
+
+    /**
+     * 说明
+     */
+    "message": string;
+
+    /**
+     * 级别
+     */
+    "severity": string;
+
+    /**
+     * 开始告警的时间，毫秒时间戳
+     */
+    "activatedAt": number;
+
+    /**
+     * 解除的时间，毫秒时间戳；0 表示还在告警中
+     */
+    "deactivatedAt": number;
+}
+
+/**
+ * BrokerNode 是 Broker 集群里的一个节点。
+ */
+export interface BrokerNode {
+    /**
+     * 节点名
+     */
+    "name": string;
+
+    /**
+     * 版本
+     */
+    "version": string;
+
+    /**
+     * 已经运行了多久，毫秒；老版本的接口只给一段文字，这时是 0
+     */
+    "uptime": number;
+
+    /**
+     * 连在这个节点上的客户端数
+     */
+    "connections": number;
+
+    /**
+     * 最近一分钟的处理器负载
+     */
+    "load": string;
+
+    /**
+     * 节点所在虚拟机分配到的内存，字节
+     */
+    "memoryTotal": number;
+
+    /**
+     * 其中正在使用的，字节
+     */
+    "memoryUsed": number;
+}
+
+/**
+ * BrokerOverview 是服务器的概况：有哪些节点、各自的状态，以及正在告警和已经解除的告警。
+ */
+export interface BrokerOverview {
+    "nodes": BrokerNode[] | null;
+    "alarms": BrokerAlarm[] | null;
+}
+
+/**
+ * BrokerTopic 是服务器上的一个可以订阅的主题。
+ */
+export interface BrokerTopic {
+    /**
+     * 主题，按主题树上的地址写
+     */
+    "topic": string;
+
+    /**
+     * 种类，协议自己定（例如 RabbitMQ 的 queue、exchange）；只有一种时为空
+     */
+    "kind"?: string;
+
+    /**
+     * 相关的数量，例如订阅着它的客户端数；不知道时为 0
+     */
+    "count": number;
+
+    /**
+     * 这条连接的订阅已经覆盖它
+     */
+    "subscribed": boolean;
+}
+
+/**
+ * BrokerTopicList 是服务器上的主题列表。
+ */
+export interface BrokerTopicList {
+    "topics": BrokerTopic[] | null;
+
+    /**
+     * api：服务器的接口；local：这条连接收到过消息的主题
+     */
+    "source": string;
+
+    /**
+     * 给界面看的说明，没有时为空
+     */
+    "note": string;
+    "truncated": boolean;
+}
+
+/**
  * ClientInfo 是 Broker 上的一个客户端。本程序自己不在这一类里，见 SelfClient。
  */
 export interface ClientInfo {
@@ -132,7 +282,7 @@ export interface Connection {
     "name": string;
 
     /**
-     * mqtt、ws 或 kafka
+     * mqtt、ws、kafka、redis、rabbitmq 或 rocketmq
      */
     "protocol": string;
 
@@ -148,6 +298,9 @@ export interface Connection {
     "mqtt": MQTTConfig;
     "ws": WSConfig;
     "kafka": KafkaConfig;
+    "redis": RedisConfig;
+    "rabbitmq": RabbitConfig;
+    "rocketmq": RocketConfig;
 
     /**
      * 连接后自动订阅
@@ -183,6 +336,11 @@ export interface Connection {
      * 收藏的主题，显示在主题树的最上面
      */
     "pins": string[] | null;
+
+    /**
+     * 字段翻译规则，把消息里的数字取值换成人看得懂的说明
+     */
+    "mappings": core$0.FieldMapping[] | null;
     "lastTest"?: TestRecord | null;
 }
 
@@ -258,6 +416,26 @@ export interface ExportRequest {
 }
 
 /**
+ * Highlight 是详情里的一条高亮规则：内容里出现 Text 的地方用 Color 着色，方便在一大段内容里一眼找到。
+ */
+export interface Highlight {
+    /**
+     * 要找的文字
+     */
+    "text": string;
+
+    /**
+     * 不区分英文字母的大小写
+     */
+    "ignoreCase": boolean;
+
+    /**
+     * 着色的类名，是 HighlightColorList 里的一个
+     */
+    "color": string;
+}
+
+/**
  * KV 是一对键值，用于请求头这类需要保持顺序、可以增删的列表。
  */
 export interface KV {
@@ -324,7 +502,7 @@ export interface KafkaTopic {
 
 /**
  * Layout 是界面上各个部分的大小和位置。关闭程序时记下来，下次打开时恢复；为零值的项用默认值。
- * 抽屉关没关也记在这里：用“关着”而不是“开着”来记，这样从没记过的旧配置读出来是开着的。
+ * 抽屉关没关也记在这里：默认开着的抽屉记“关着”，默认关着的记“开着”，这样从没记过的旧配置读出来就是默认的样子。
  */
 export interface Layout {
     /**
@@ -374,7 +552,17 @@ export interface Layout {
     "connClosed": boolean;
 
     /**
-     * 右边一列（详情、统计、客户端、录制）是不是关着的
+     * 主题抽屉是不是关着的
+     */
+    "treeClosed": boolean;
+
+    /**
+     * 消息抽屉是不是开着的。它耗性能，默认关着，所以这一项记“开着”而不是“关着”
+     */
+    "messagesOpen": boolean;
+
+    /**
+     * 右边一列（详情、统计、客户端、录制、日志）是不是关着的
      */
     "detailClosed": boolean;
 
@@ -382,6 +570,55 @@ export interface Layout {
      * 发布抽屉是不是关着的
      */
     "publishClosed": boolean;
+
+    /**
+     * 右边一列最后显示的是哪一页：detail、stats、clients、record、log；为空按 detail
+     */
+    "pane": string;
+}
+
+/**
+ * LogEntry 是一个连接的日志里的一条记录：这个程序在这条连接上做了什么、服务器那边发生了什么。
+ * 每条打开的连接各有一份，断开不清空，关掉页签才释放。
+ */
+export interface LogEntry {
+    /**
+     * 流水号，越新越大，界面用它增量拉取
+     */
+    "seq": number;
+
+    /**
+     * 时间，毫秒时间戳
+     */
+    "at": number;
+
+    /**
+     * 种类，见上面的一组常量
+     */
+    "kind": string;
+
+    /**
+     * 级别：info、ok、warn、error
+     */
+    "level": string;
+
+    /**
+     * 内容
+     */
+    "text": string;
+
+    /**
+     * 和哪个主题有关，只有订阅、发布的记录才有
+     */
+    "topic"?: string;
+}
+
+/**
+ * LogPage 是一批日志记录，以及这个会话目前一共留着的条数。
+ */
+export interface LogPage {
+    "items": LogEntry[] | null;
+    "total": number;
 }
 
 /**
@@ -432,6 +669,66 @@ export interface MQTTConfig {
      * 管理接口的设置，没填过时没有这一项
      */
     "brokerApi"?: BrokerAPI | null;
+}
+
+/**
+ * MQTTXConnection 是从 MQTTX 的数据库里读到的一个连接，用来显示在导入窗口里。密码不会发给界面，只告诉界面有没有。
+ */
+export interface MQTTXConnection {
+    /**
+     * 在 MQTTX 里的编号
+     */
+    "sourceId": string;
+    "name": string;
+
+    /**
+     * 规范化后的地址
+     */
+    "broker": string;
+    "username": string;
+
+    /**
+     * MQTTX 里有没有存密码
+     */
+    "hasPassword": boolean;
+
+    /**
+     * 3.1.1 或者 5
+     */
+    "version": string;
+    "cleanSession": boolean;
+    "keepAlive": number;
+
+    /**
+     * 启用着的订阅
+     */
+    "subscriptions": Subscription[] | null;
+    "tls": adapter$0.TLSConfig;
+
+    /**
+     * 导入时带不过来的东西
+     */
+    "notes": string[] | null;
+
+    /**
+     * MsgClient 里已经有同名同地址的连接
+     */
+    "exists": boolean;
+}
+
+/**
+ * MQTTXImportResult 是一次 MQTTX 导入的结果。
+ */
+export interface MQTTXImportResult {
+    /**
+     * 新导入的连接数
+     */
+    "added": number;
+
+    /**
+     * 更新了订阅列表的已有连接数
+     */
+    "updated": number;
 }
 
 /**
@@ -515,6 +812,11 @@ export interface MessageInfo {
      * 缩略内容
      */
     "preview": string;
+
+    /**
+     * 按翻译规则得出的文字，例如“设备状态: 运行”；没有时没有这一项
+     */
+    "trans"?: string;
 
     /**
      * 从发送到到达经过的毫秒数，算不出来时为 -1
@@ -627,6 +929,41 @@ export interface PublishRequest {
 }
 
 /**
+ * RabbitConfig 是 RabbitMQ 连接的参数。密码存在系统钥匙串里，这里不出现。
+ */
+export interface RabbitConfig {
+    /**
+     * 地址，amqp://host:5672 或 amqps://host:5671；只写 host:5672 时按 amqp 算
+     */
+    "url": string;
+
+    /**
+     * 虚拟主机；为空时用地址路径里的，再没有就是默认的 /
+     */
+    "vhost": string;
+
+    /**
+     * 路由键里的层级分隔符，界面上换成 / 分级显示；默认 .
+     */
+    "sep": string;
+
+    /**
+     * 管理插件的地址，列出队列和交换机时用；为空时按主机和 15672 端口推算
+     */
+    "manageUrl": string;
+
+    /**
+     * 账号
+     */
+    "username": string;
+
+    /**
+     * 加密连接（amqps）的证书设置
+     */
+    "tls": adapter$0.TLSConfig | null;
+}
+
+/**
  * RecordOptions 是开始一次录制的参数。
  */
 export interface RecordOptions {
@@ -704,6 +1041,81 @@ export interface RecordState {
      * 录制中途停下的原因，正常结束时为空
      */
     "err": string;
+}
+
+/**
+ * RedisConfig 是 Redis 连接的参数。密码存在系统钥匙串里，这里不出现。
+ */
+export interface RedisConfig {
+    /**
+     * 地址，host:port；只写主机名时默认端口 6379；也可以写 redis://host:port/库编号
+     */
+    "address": string;
+
+    /**
+     * 库的编号；地址里写了库编号时以地址为准
+     */
+    "db": number;
+
+    /**
+     * 是不是加密连接
+     */
+    "secure": boolean;
+
+    /**
+     * pubsub：订阅频道（默认）；stream：读取数据流
+     */
+    "mode": string;
+
+    /**
+     * 数据流从哪里开始读：end 只读订阅之后新写入的（默认），start 从头读
+     */
+    "start": string;
+
+    /**
+     * 频道名、数据流名里的层级分隔符，界面上换成 / 分级显示；默认 :
+     */
+    "sep": string;
+
+    /**
+     * 用户名，可为空
+     */
+    "username": string;
+
+    /**
+     * 加密连接的证书设置
+     */
+    "tls": adapter$0.TLSConfig | null;
+}
+
+/**
+ * RocketConfig 是 RocketMQ 连接的参数。ACL 的 SecretKey 和别的协议的密码一样存在系统钥匙串里，这里不出现。
+ */
+export interface RocketConfig {
+    /**
+     * NameServer 的地址，host:9876；只写主机名时默认端口 9876
+     */
+    "namesrv": string[] | null;
+
+    /**
+     * 消费组，为空时每次打开自动生成一个新的
+     */
+    "group": string;
+
+    /**
+     * 消费组还没有位点时从哪里开始：start 从最早的消息读起，其余（默认）只看建连之后到达的
+     */
+    "start": string;
+
+    /**
+     * 要消费的主题，每一项写成 主题 或者 主题/标签
+     */
+    "topics": string[] | null;
+
+    /**
+     * ACL 的 AccessKey，为空表示不认证
+     */
+    "accessKey": string;
 }
 
 /**
@@ -850,9 +1262,55 @@ export interface Settings {
     "treeRates": boolean;
 
     /**
+     * 主题树的每一行下面是否显示名下最新的一条消息。默认关着，关着时一行只有一个主题
+     */
+    "treeLast": boolean;
+
+    /**
      * 消息详情里的 JSON 默认展开到第几层，更深的层不格式化
      */
     "detailDepth": number;
+
+    /**
+     * 消息详情的格式化视图里是否显示行号
+     */
+    "detailLines": boolean;
+
+    /**
+     * 消息详情的格式化视图里是否隔行加深底色
+     */
+    "detailZebra": boolean;
+
+    /**
+     * 消息详情里要着色高亮的文字
+     */
+    "highlights": Highlight[] | null;
+
+    /**
+     * 消息列表的显示方式
+     * 最新的排在最上面（时间倒序）；关着时最新的在下面
+     */
+    "msgDesc": boolean;
+
+    /**
+     * 每一行是否显示消息内容
+     */
+    "msgContent": boolean;
+
+    /**
+     * 消息列表的字号，磅
+     */
+    "msgFont": number;
+
+    /**
+     * 一行里最多显示多少个字符的内容，超出的截掉
+     */
+    "msgLen": number;
+
+    /**
+     * 鼠标停在一行上时是否浮出完整内容
+     */
+    "msgHover": boolean;
 
     /**
      * 上次关闭时窗口和各个面板的大小
@@ -896,6 +1354,46 @@ export interface TestRecord {
      * 总耗时，毫秒
      */
     "millis": number;
+}
+
+/**
+ * TraceState 是一个连接上服务器日志追踪的状态。没有在追踪、也没有刚刚停下的追踪时各项都是零值。
+ */
+export interface TraceState {
+    /**
+     * 是不是正在追踪
+     */
+    "on": boolean;
+
+    /**
+     * 追踪在服务器上的名字
+     */
+    "name": string;
+
+    /**
+     * 追踪的对象：clientid、topic、ip
+     */
+    "type": string;
+
+    /**
+     * 追踪的对象，例如客户端标识、主题过滤器
+     */
+    "value": string;
+
+    /**
+     * 开始时间，毫秒时间戳
+     */
+    "since": number;
+
+    /**
+     * 到现在为止读到的行数
+     */
+    "lines": number;
+
+    /**
+     * 中途停下的原因，正常停止时为空
+     */
+    "err": string;
 }
 
 /**
