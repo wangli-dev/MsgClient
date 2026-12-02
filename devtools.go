@@ -33,7 +33,9 @@ func e2eSuffix() string {
 // e2eWindowOptions 返回自动化验证专用实例的窗口位置：放到屏幕外，验证时不会在用户的桌面上弹出窗口挡事。
 // 屏幕外的窗口照常渲染，自动化脚本仍然可以操作和截图。不是验证专用实例时返回零值。
 func e2eWindowOptions() application.WebviewWindowOptions {
-	if e2eSuffix() == "" {
+	// 屏幕外的窗口验不了最大化、启动位置这些（最大化的窗口不可能在屏幕外）。改用别的隔离办法时，
+	// 设置环境变量 MSGCLIENT_DEVTOOLS_REALWINDOW，窗口就按正式版的方式摆放
+	if e2eSuffix() == "" || os.Getenv("MSGCLIENT_DEVTOOLS_REALWINDOW") != "" {
 		return application.WebviewWindowOptions{}
 	}
 	return application.WebviewWindowOptions{X: -32000, Y: -32000}

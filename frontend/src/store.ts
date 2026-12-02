@@ -47,6 +47,8 @@ export interface StoreState {
   sessionUi: Record<string, SessionUi>
   /** 每个连接是不是正在录制。录制页和图标栏上的红点都看它。 */
   recording: Record<string, boolean>
+  /** 每个连接的消息被清空过几次。清空之后消息列表、详情都要跟着重来，它们看着这个数字。 */
+  clears: Record<string, number>
   /** 正在测试的连接，以桌面端发来的开始和结束事件为准。 */
   testing: Record<string, boolean>
   /** 正在新建或编辑的连接，为空表示没有打开编辑窗口。 */
@@ -112,6 +114,7 @@ export const useStore = create<StoreState>((set, get) => ({
   sessionStates: {},
   sessionUi: {},
   recording: {},
+  clears: {},
   testing: {},
   editing: null,
   settingsOpen: false,
@@ -130,6 +133,9 @@ export const useStore = create<StoreState>((set, get) => ({
     // 监听桌面端推来的会话状态和连接测试的开始、结束
     onEvent<SessionInfo>('session:state', (info) =>
       set((s) => ({ sessionStates: { ...s.sessionStates, [info.connId]: info } })),
+    )
+    onEvent<{ connId: string; node: number }>('session:clear', (ev) =>
+      set((s) => ({ clears: { ...s.clears, [ev.connId]: (s.clears[ev.connId] ?? 0) + 1 } })),
     )
     onEvent<string>('connection:teststart', (connId) => set((s) => ({ testing: { ...s.testing, [connId]: true } })))
     onEvent<TestEvent>('connection:test', (ev) => {
@@ -205,7 +211,9 @@ export const useStore = create<StoreState>((set, get) => ({
       delete sessionUi[id]
       const recording = { ...s.recording }
       delete recording[id]
-      return { tabs, sessionUi, recording, activeTab: s.activeTab === id ? (tabs[tabs.length - 1] ?? null) : s.activeTab }
+      const clears = { ...s.clears }
+      delete clears[id]
+      return { tabs, sessionUi, recording, clears, activeTab: s.activeTab === id ? (tabs[tabs.length - 1] ?? null) : s.activeTab }
     })
     try {
       await svc.ReleaseSession(id)

@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
+	"github.com/wailsapp/wails/v3/pkg/events"
 
 	"github.com/wangli-dev/MsgClient/internal/app"
 )
@@ -123,6 +124,20 @@ func main() {
 	})
 	h.app = wapp // 桌面应用创建好了，把引用交给桌面能力的实现
 
+	// 主窗口等桌面框架启动之后再建。摆窗口位置要先知道有哪些屏幕，而桌面框架到启动时才去数屏幕，
+	// 在那之前取到的屏幕列表是空的。启动事件发出来的时候屏幕列表已经有了，这时建窗口、摆位置都还赶在第一帧画出来之前。
+	wapp.Event.OnApplicationEvent(events.Common.ApplicationStarted, func(*application.ApplicationEvent) {
+		openMainWindow(wapp, svc.WindowLayout())
+	})
+
+	wapp.OnShutdown(svc.Shutdown)
+	if err := wapp.Run(); err != nil {
+		exitFatal(dir, "运行失败", err)
+	}
+}
+
+// openMainWindow 按上次记住的布局 lay 建主窗口。
+func openMainWindow(wapp *application.App, lay app.Layout) {
 	window := application.WebviewWindowOptions{
 		Title:            "MsgClient",
 		Width:            1280,
@@ -141,40 +156,67 @@ func main() {
 		},
 	}
 	// 恢复上次关闭时的窗口大小和位置
-	placeWindow(&window, svc.WindowLayout(), wapp.Screen.GetAll())
-	if svc.WindowLayout().Maximized {
-		window.StartState = application.WindowStateMaximised
-	}
+	placeWindow(&window, lay, wapp.Screen.GetAll())
 	// 带调试端口的验证版可以指定窗口位置，自动化验证时把窗口放到屏幕外；正式版这里是零值
-	if e2e := e2eWindowOptions(); e2e.X != 0 || e2e.Y != 0 {
+	e2e := e2eWindowOptions()
+	// 上次是最大化着关的：不让桌面框架在创建时就最大化。它创建时的顺序是“先最大化、再摆位置”，摆位置这一步
+	// 会把已经最大化的窗口挪走（挪回记下的普通位置，最大化的窗口就跑到了那个小窗口的位置上）。
+	// 所以先隐藏着按普通窗口建好，建完立刻再最大化并显示，赶在第一帧之前，看不到中间的样子。
+	// 验证实例的窗口在屏幕外，最大不了，按普通窗口开。
+	window.Hidden = lay.Maximized && (e2e.X == 0 && e2e.Y == 0)
+	if e2e.X != 0 || e2e.Y != 0 {
 		window.X, window.Y = e2e.X, e2e.Y
 		window.InitialPosition = application.WindowXY
 	}
-	wapp.Window.NewWithOptions(window)
-
-	wapp.OnShutdown(svc.Shutdown)
-	if err := wapp.Run(); err != nil {
-		exitFatal(dir, "运行失败", err)
+	win := wapp.Window.NewWithOptions(window)
+	if window.Hidden {
+		// 先最大化再显示：反过来的话窗口会以普通大小先画出来一下
+		win.Maximise()
+		win.Show()
 	}
 }
 
 // placeWindow 按上次记住的布局设置窗口的大小和位置。大小不到最小尺寸，或者记下的位置已经不在任何一块屏幕上
 // （比如上次用着的显示器拔掉了），这一项就用默认值，免得窗口开在了屏幕外面找不到。
+// 上次是最大化着关的，并且记着当时窗口的中心在哪儿时，窗口要开在那个点所在的那块屏幕上，最大化之后还原时也落在那块屏幕上。
 // screens 是当前的屏幕，没有取到时不检查位置。
 func placeWindow(window *application.WebviewWindowOptions, lay app.Layout, screens []*application.Screen) {
 	if lay.WindowW >= window.MinWidth && lay.WindowH >= window.MinHeight {
 		window.Width, window.Height = lay.WindowW, lay.WindowH
 	}
-	// 没记过位置（第一次运行，或者一直开着最大化）就留在默认的屏幕正中间
-	if lay.WindowX == 0 && lay.WindowY == 0 {
-		return
+	recorded := lay.WindowX != 0 || lay.WindowY != 0
+	valid := recorded && onScreen(lay.WindowX, lay.WindowY, screens)
+	var target *application.Screen
+	if lay.Maximized {
+		target = screenAt(lay.MaxCenterX, lay.MaxCenterY, screens)
 	}
-	if !onScreen(lay.WindowX, lay.WindowY, screens) {
-		return
+	switch {
+	case valid && (target == nil || screenAt(lay.WindowX, lay.WindowY, screens) == target):
+		// 记下的位置就在要开的那块屏幕上（没记过最大化在哪块屏幕时，哪块都行）：照它开
+		window.X, window.Y = lay.WindowX, lay.WindowY
+		window.InitialPosition = application.WindowXY
+	case target != nil:
+		// 上次是最大化着关的，可是记下的位置不在这块屏幕上，或者从来没记过普通窗口的位置：开在这块屏幕的工作区正中间
+		work := target.WorkArea
+		window.X = work.X + max(0, (work.Width-window.Width)/2)
+		window.Y = work.Y + max(0, (work.Height-window.Height)/2)
+		window.InitialPosition = application.WindowXY
+	case valid:
+		window.X, window.Y = lay.WindowX, lay.WindowY
+		// 不写这一项时桌面框架一律把窗口放到屏幕正中间，上面设的位置不起作用
+		window.InitialPosition = application.WindowXY
 	}
-	window.X, window.Y = lay.WindowX, lay.WindowY
-	// 不写这一项时桌面框架一律把窗口放到屏幕正中间，上面设的位置不起作用
-	window.InitialPosition = application.WindowXY
+	// 其余情况（没记过位置，或者记下的位置已经不在任何一块屏幕上）什么都不设：桌面框架把窗口放到屏幕正中间
+}
+
+// screenAt 返回包含 (x, y) 这个点的那块屏幕，哪块都不包含时返回空。
+func screenAt(x, y int, screens []*application.Screen) *application.Screen {
+	for _, s := range screens {
+		if s != nil && x >= s.X && y >= s.Y && x < s.X+s.Size.Width && y < s.Y+s.Size.Height {
+			return s
+		}
+	}
+	return nil
 }
 
 // onScreen 判断窗口的左上角放在 (x, y) 时是不是落在某一块屏幕里面，并且离屏幕的右边和下边还留得出标题栏那么大的一块，

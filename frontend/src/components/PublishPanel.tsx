@@ -1,21 +1,21 @@
 // 发布抽屉：填写主题和内容发出去，带一份可以复用的发送历史。
 // 从上到下是标题栏、主题和参数、内容编辑框，最下面才是“历史”和“发送”：挨着编辑框，写完就能发；历史在更下面，展开时往下长。
 // 支持变量替换（时间戳、自增数、随机数）和定时发送。
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { type MouseEvent as ReactMouseEvent, useEffect, useMemo, useRef, useState } from 'react'
 import { errMsg, hexToBytes, svc } from '../api'
 import { fmtBytes, fmtDateTime, fmtTime, tryJson } from '../format'
 import { useStore } from '../store'
 import { treeOf } from '../tree'
-import { type PublishRecord, type PublishRequest } from '../types'
+import { LAYOUT_DEFAULTS, type PublishRecord, type PublishRequest } from '../types'
 import { Icon } from './Icon'
-import { askConfirm, Button, IconButton } from './ui'
+import { askConfirm, Button, CopyButton, IconButton } from './ui'
 
 type Mode = 'text' | 'json' | 'hex'
 
 interface Props {
   /** 连接编号。 */
   connId: string
-  /** mqtt 或 ws。 */
+  /** 协议：mqtt、ws、kafka 等。 */
   protocol: string
   /** 连接是不是连着。没连着时不能发送，定时发送也会停下。 */
   live: boolean
@@ -27,6 +27,10 @@ interface Props {
   onClose: () => void
   /** 用户打开或关上了发送历史。 */
   onHistoryToggle: (open: boolean) => void
+  /** 发布抽屉现在的高度。内容框上面那条横杠拖动时要拿它当起点。 */
+  height: number
+  /** 用户拖动内容框上面那条横杠，参数是要把抽屉调成的高度。 */
+  onResize: (height: number) => void
 }
 
 /** 编辑框里的内容，抽屉收起来再打开还在。每个连接一份。 */
@@ -38,9 +42,14 @@ interface Draft {
   retain: boolean
   binary: boolean
   key: string
+  /** 拖过内容框上面的横杠之后内容框的高度。只在打开发送历史时用得上：那时内容框和历史分抽屉的高度 */
+  editorH?: number
 }
 
 const drafts = new Map<string, Draft>()
+
+/** 打开着发送历史时，历史至少留这么高，再往下拖内容框就是抽屉跟着长高 */
+const HISTORY_MIN = 72
 
 /** 变量替换的规则。只在打开了“变量”时才替换，免得内容里本来就有的花括号被改掉。 */
 const VARS: { name: string; title: string; make: (counter: number) => string }[] = [
@@ -65,11 +74,12 @@ function expandVars(text: string, counter: number): string {
 }
 
 /** PublishPanel 是底部的发布抽屉。 */
-export function PublishPanel({ connId, protocol, live, topicHint, reuse, onClose, onHistoryToggle }: Props) {
+export function PublishPanel({ connId, protocol, live, topicHint, reuse, onClose, onHistoryToggle, height, onResize }: Props) {
   const saved = drafts.get(connId)
   const [topic, setTopic] = useState(saved?.topic ?? '')
   const [payload, setPayload] = useState(saved?.payload ?? '')
-  const [mode, setMode] = useState<Mode>(saved?.mode ?? 'json')
+  // 串口发出去的多半是文本或者十六进制的指令，默认用文本；别的协议默认 JSON
+  const [mode, setMode] = useState<Mode>(saved?.mode ?? (protocol === 'serial' ? 'text' : 'json'))
   const [qos, setQos] = useState(saved?.qos ?? 0)
   const [retain, setRetain] = useState(saved?.retain ?? false)
   const [binary, setBinary] = useState(saved?.binary ?? false)
@@ -88,12 +98,17 @@ export function PublishPanel({ connId, protocol, live, topicHint, reuse, onClose
   const lastReuse = useRef(0)
   // 自增变量用到几了
   const counter = useRef(0)
+  // 内容框和发送历史：拖内容框上面的横杠时要量它们现在多高
+  const editorRef = useRef<HTMLDivElement>(null)
+  const historyRef = useRef<HTMLDivElement>(null)
+  // 拖过横杠之后内容框的高度。没拖过时不设，内容框按默认的高度来
+  const [editorH, setEditorH] = useState<number | undefined>(saved?.editorH)
   const toast = useStore((s) => s.toast)
 
   // 编辑框里的内容记一份，抽屉收起来再打开还在
   useEffect(() => {
-    drafts.set(connId, { topic, payload, mode, qos, retain, binary, key })
-  }, [connId, topic, payload, mode, qos, retain, binary, key])
+    drafts.set(connId, { topic, payload, mode, qos, retain, binary, key, editorH })
+  }, [connId, topic, payload, mode, qos, retain, binary, key, editorH])
 
   const loadHistory = async () => {
     try {
@@ -122,10 +137,12 @@ export function PublishPanel({ connId, protocol, live, topicHint, reuse, onClose
     if (reuse.format === 'json') setMode('json')
   }, [reuse])
 
+  // 通用 WebSocket 和串口没有主题，内容原样发出去；其余的协议必须有
+  const noTopic = protocol === 'ws' || protocol === 'serial'
+
   /** 发送一次。quiet 为 true 是定时发送来的：内容不是合法的 JSON 时不弹确认框，直接按原样发。 */
   const send = async (quiet = false): Promise<boolean> => {
-    // 通用 WebSocket 没有主题，其余的协议必须有
-    if (protocol !== 'ws' && topic.trim() === '') return false
+    if (!noTopic && topic.trim() === '') return false
     const body = varsOn ? expandVars(payload, ++counter.current) : payload
     if (mode === 'json' && tryJson(body) === undefined && !quiet) {
       const ok = await askConfirm({ title: '内容不是合法的 JSON', body: '仍然按现在这样发送吗？想先改好就点取消。', ok: '仍然发送' })
@@ -254,6 +271,43 @@ export function PublishPanel({ connId, protocol, live, topicHint, reuse, onClose
     setTopicOptions([...set].sort())
   }
 
+  /** 在内容框上面那条横杠上按下并拖动，调整内容框的高度：往上拖变高，往下拖变矮，松手时停。
+   *  没打开发送历史时内容框占满抽屉，改的是抽屉的高度；打开历史后两者分抽屉的高度，
+   *  先只改内容框的，历史让出地方，历史只剩一小条时再往上拖，抽屉跟着长高，内容框还是跟着鼠标变高。 */
+  const dragGrip = (e: ReactMouseEvent) => {
+    e.preventDefault()
+    const startY = e.clientY
+    const startH = editorRef.current?.clientHeight ?? 0
+    const base = height
+    // 抽屉里除内容框和历史之外的部分（标题栏、主题那一行、操作栏）加起来多高
+    const rest = historyRef.current ? base - startH - historyRef.current.clientHeight : 0
+    const move = (ev: MouseEvent) => {
+      const want = Math.max(44, startH + (startY - ev.clientY))
+      // 历史还开着、内容框长到这个高度时历史正好剩一小条：再往上就要抽屉跟着长
+      const maxH = base - rest - HISTORY_MIN
+      if (historyRef.current && want <= maxH) {
+        setEditorH(want)
+        return
+      }
+      onResize(base + (want - (historyRef.current ? maxH : startH)))
+      if (historyRef.current) setEditorH(want)
+    }
+    const up = () => {
+      window.removeEventListener('mousemove', move)
+      window.removeEventListener('mouseup', up)
+      document.body.classList.remove('is-resizing', 'is-resizing-y')
+    }
+    document.body.classList.add('is-resizing', 'is-resizing-y')
+    window.addEventListener('mousemove', move)
+    window.addEventListener('mouseup', up)
+  }
+
+  /** 双击横杠：内容框回到默认的高度。 */
+  const resetGrip = () => {
+    setEditorH(undefined)
+    if (!historyRef.current) onResize(LAYOUT_DEFAULTS.publish)
+  }
+
   return (
     <div className="publish-panel">
       <div className="drawer-head">
@@ -296,12 +350,12 @@ export function PublishPanel({ connId, protocol, live, topicHint, reuse, onClose
       </div>
       <div className="publish-form">
         <div className="publish-row">
-          {protocol !== 'ws' && (
+          {!noTopic && (
             <>
               <input
                 className="input mono grow"
                 list={'pub-topics-' + connId}
-                placeholder="主题"
+                placeholder={protocol === 'modbus' ? '写入哪里，例如 modbus/1/holding/100' : '主题'}
                 spellCheck={false}
                 value={topic}
                 onFocus={listTopics}
@@ -310,6 +364,8 @@ export function PublishPanel({ connId, protocol, live, topicHint, reuse, onClose
                   setTopic(e.target.value)
                 }}
               />
+              {/* 主题后面跟一个复制的小图标，填了主题才出来 */}
+              <CopyButton text={topic.trim()} />
               <datalist id={'pub-topics-' + connId}>
                 {topicOptions.map((t) => (
                   <option key={t} value={t} />
@@ -355,22 +411,34 @@ export function PublishPanel({ connId, protocol, live, topicHint, reuse, onClose
             </select>
           )}
         </div>
-        <textarea
-          className="input textarea mono publish-payload"
-          spellCheck={false}
-          placeholder={mode === 'hex' ? '十六进制内容，例如 01 02 ff' : mode === 'json' ? '{"key": "value"}' : '消息内容'}
-          title="Ctrl+Enter 发送；Alt+Shift+F 格式化"
-          value={payload}
-          onChange={(e) => setPayload(e.target.value)}
-          onKeyDown={(e) => {
-            if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') void send()
-            // 和常见的编辑器一样，Alt+Shift+F 格式化
-            if (e.altKey && e.shiftKey && e.key.toLowerCase() === 'f') {
-              e.preventDefault()
-              formatPayload()
+        <div className="publish-editor" ref={editorRef} style={historyOpen && editorH !== undefined ? { height: editorH } : undefined}>
+          {/* 上沿正中的横杠：拖它调整内容框的高度，双击回到默认高度 */}
+          <div className="publish-grip" title="拖动调整内容框的高度；双击恢复默认" onMouseDown={dragGrip} onDoubleClick={resetGrip} />
+          <textarea
+            className="input textarea mono publish-payload"
+            spellCheck={false}
+            placeholder={
+              mode === 'hex'
+                ? '十六进制内容，例如 01 02 ff'
+                : protocol === 'modbus'
+                  ? '{"value": 1234} 写一个，或者 {"values": [1, 2, 3]} 写多个'
+                  : mode === 'json'
+                    ? '{"key": "value"}'
+                    : '消息内容'
             }
-          }}
-        />
+            title="Ctrl+Enter 发送；Alt+Shift+F 格式化"
+            value={payload}
+            onChange={(e) => setPayload(e.target.value)}
+            onKeyDown={(e) => {
+              if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') void send()
+              // 和常见的编辑器一样，Alt+Shift+F 格式化
+              if (e.altKey && e.shiftKey && e.key.toLowerCase() === 'f') {
+                e.preventDefault()
+                formatPayload()
+              }
+            }}
+          />
+        </div>
         {/* 操作都在编辑框的正下方：历史和格式化在左，发送在右 */}
         <div className="publish-foot">
           <button type="button" className={'chip-btn' + (historyOpen ? ' is-on' : '')} title={history.length > 0 ? `发送历史，共 ${history.length} 条` : '发送历史'} onClick={() => toggleHistory(!historyOpen)}>
@@ -402,14 +470,14 @@ export function PublishPanel({ connId, protocol, live, topicHint, reuse, onClose
             {lineCount > 0 && `${lineCount} 行 · `}
             {fmtBytes(byteSize)}
           </span>
-          <Button kind="primary" icon="send" disabled={sending || (protocol !== 'ws' && topic.trim() === '') || !live} title="发送（Ctrl+Enter）" onClick={() => void send()}>
+          <Button kind="primary" icon="send" disabled={sending || (!noTopic && topic.trim() === '') || !live} title="发送（Ctrl+Enter）" onClick={() => void send()}>
             发送
           </Button>
         </div>
       </div>
 
       {historyOpen && (
-        <div className="history">
+        <div className="history" ref={historyRef}>
           <div className="history-bar">
             <Button icon="star" active={starredOnly} onClick={() => setStarredOnly((s) => !s)}>
               只看收藏
@@ -438,6 +506,7 @@ export function PublishPanel({ connId, protocol, live, topicHint, reuse, onClose
                 <span className="history-topic mono ellipsis" title={rec.topic}>
                   {rec.topic}
                 </span>
+                <CopyButton text={rec.topic} />
                 <span className={'history-preview mono ellipsis' + (rec.error ? ' err-text' : '')} title={rec.error || rec.payload}>
                   {rec.error || rec.payload}
                 </span>

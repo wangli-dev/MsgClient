@@ -2,9 +2,12 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import { errMsg, svc } from '../api'
 import { useStore } from '../store'
-import { COLORS, ICONS, kvToText, linesToText, textToKv, textToLines, type Connection, type KafkaTopic, type ProbeReport, type Subscription } from '../types'
+import {
+  COLORS, ICONS, canSubscribe, emptyModbus, kvToText, linesToText, textToKv, textToLines, withSerialDefaults,
+  type Connection, type KafkaTopic, type ProbeReport, type Subscription,
+} from '../types'
 import { Icon } from './Icon'
-import { RabbitForm, RedisForm, RocketForm } from './ProtocolForms'
+import { ModbusForm, RabbitForm, RedisForm, RocketForm, SerialForm } from './ProtocolForms'
 import { Button, Field, IconButton, KvEditor, Modal, SegTabs, StateBadge } from './ui'
 
 type Tab = 'basic' | 'subs' | 'store' | 'advanced'
@@ -22,6 +25,18 @@ function parseSubs(text: string): Subscription[] {
     })
 }
 
+/** “测试连接”按钮旁边的那句说明：测试到底做了什么、没做什么。 */
+function testHint(protocol: string): string {
+  switch (protocol) {
+    case 'serial':
+      return '只把串口打开再关上，不收发数据，也不保存上面填的内容。打开串口时有些板子（例如 Arduino）会复位一下。'
+    case 'modbus':
+      return '只连一次从站、读第一个采集点，不写任何数据，也不保存上面填的内容。'
+    default:
+      return '只做连接和握手（Kafka、RocketMQ 再取一次主题清单），不发布、不消费，也不保存上面填的内容。'
+  }
+}
+
 /** ConnectionDialog 编辑一个连接。conn 是编辑开始时的内容，编号为空表示新建。 */
 export function ConnectionDialog({ conn, onClose }: { conn: Connection; onClose: () => void }) {
   const refresh = useStore((s) => s.refreshConnections)
@@ -34,6 +49,9 @@ export function ConnectionDialog({ conn, onClose }: { conn: Connection; onClose:
     if (!d.redis) d.redis = { address: '', db: 0, secure: false, mode: 'pubsub', start: 'end', sep: ':', username: '', tls: null }
     if (!d.rabbitmq) d.rabbitmq = { url: '', vhost: '', sep: '/', username: '', manageUrl: '', tls: null }
     if (!d.rocketmq) d.rocketmq = { namesrv: [], group: '', start: 'end', topics: [], accessKey: '' }
+    // 第六轮之前存的配置里没有串口、Modbus 这两块，补上默认值。串口参数里为 0 的项也按默认值补齐，下拉框里才对得上
+    d.serial = withSerialDefaults(d.serial)
+    d.modbus = { ...emptyModbus(), ...d.modbus, mode: d.modbus?.mode || 'tcp', serial: withSerialDefaults(d.modbus?.serial, 9600), points: d.modbus?.points ?? [] }
     return d
   })
   const [password, setPassword] = useState('')
@@ -97,6 +115,8 @@ export function ConnectionDialog({ conn, onClose }: { conn: Connection; onClose:
   const setRedis = (patch: Partial<Connection['redis']>) => setDraft((d) => ({ ...d, redis: { ...d.redis, ...patch } }))
   const setRabbit = (patch: Partial<Connection['rabbitmq']>) => setDraft((d) => ({ ...d, rabbitmq: { ...d.rabbitmq, ...patch } }))
   const setRocket = (patch: Partial<Connection['rocketmq']>) => setDraft((d) => ({ ...d, rocketmq: { ...d.rocketmq, ...patch } }))
+  const setSerial = (patch: Partial<Connection['serial']>) => setDraft((d) => ({ ...d, serial: { ...d.serial, ...patch } }))
+  const setModbus = (patch: Partial<Connection['modbus']>) => setDraft((d) => ({ ...d, modbus: { ...d.modbus, ...patch } }))
   const setKafkaTls = (patch: Partial<Exclude<Connection['kafka']['tls'], null>>) =>
     setDraft((d) => ({
       ...d,
@@ -109,7 +129,10 @@ export function ConnectionDialog({ conn, onClose }: { conn: Connection; onClose:
     mqtt: { ...draft.mqtt, broker: draft.mqtt.broker.trim(), headers: textToKv(kvToText(mqttHeaders)) },
     ws: { ...draft.ws, url: draft.ws.url.trim(), headers: textToKv(kvToText(wsHeaders)), subprotocols: textToLines(subprotocols) },
     kafka: { ...draft.kafka, brokers: textToLines(kafkaBrokersText) },
-    subscriptions: parseSubs(subsText),
+    serial: { ...draft.serial, port: draft.serial.port.trim() },
+    modbus: { ...draft.modbus, address: (draft.modbus.address ?? '').trim(), serial: { ...draft.modbus.serial, port: draft.modbus.serial.port.trim() } },
+    // 用不着订阅的协议不带上原来的订阅列表：从别的协议改过来时，原来填的订阅留着也没有用，连上时还会报“恢复订阅失败”
+    subscriptions: canSubscribe(draft.protocol) ? parseSubs(subsText) : [],
     filter: { ...draft.filter, include: textToLines(includeText), exclude: textToLines(excludeText), containsAny: textToLines(containsText) },
   })
 
@@ -237,7 +260,7 @@ export function ConnectionDialog({ conn, onClose }: { conn: Connection; onClose:
   }
 
   return (
-    <Modal title={conn.id ? `编辑连接：${conn.name}` : '新建连接'} onClose={onClose} width={720}>
+    <Modal title={conn.id ? `编辑连接：${conn.name}` : '新建连接'} onClose={onClose} width={draft.protocol === 'modbus' ? 860 : 720}>
       <div className="dialog-tabs">
         <SegTabs<Tab>
           value={tab}
@@ -266,6 +289,8 @@ export function ConnectionDialog({ conn, onClose }: { conn: Connection; onClose:
                   <option value="redis">Redis</option>
                   <option value="rabbitmq">RabbitMQ</option>
                   <option value="rocketmq">RocketMQ</option>
+                  <option value="serial">串口</option>
+                  <option value="modbus">Modbus</option>
                 </select>
               </Field>
             </div>
@@ -299,6 +324,10 @@ export function ConnectionDialog({ conn, onClose }: { conn: Connection; onClose:
               <RabbitForm value={draft.rabbitmq} onChange={setRabbit} auth={authFields} />
             ) : draft.protocol === 'rocketmq' ? (
               <RocketForm value={draft.rocketmq} onChange={setRocket} auth={authFields} conn={build()} password={password} />
+            ) : draft.protocol === 'serial' ? (
+              <SerialForm value={draft.serial} onChange={setSerial} />
+            ) : draft.protocol === 'modbus' ? (
+              <ModbusForm value={draft.modbus} onChange={setModbus} />
             ) : draft.protocol === 'kafka' ? (
               <>
                 <Field label="Broker 地址" hint="一行一个，只写主机名时用 9092 端口">
@@ -454,7 +483,7 @@ export function ConnectionDialog({ conn, onClose }: { conn: Connection; onClose:
                 <Button icon="bolt" disabled={busy} onClick={() => void doTest()}>
                   测试连接
                 </Button>
-                <span className="muted">只做连接和握手（Kafka、RocketMQ 再取一次主题清单），不发布、不消费，也不保存上面填的内容。</span>
+                <span className="muted">{testHint(draft.protocol)}</span>
               </div>
               {report && (
                 <div className={`test-report ${report.ok ? 'ok' : 'bad'}`}>
@@ -483,6 +512,10 @@ export function ConnectionDialog({ conn, onClose }: { conn: Connection; onClose:
         {tab === 'subs' && (
           draft.protocol === 'ws' ? (
             <div className="empty">通用 WebSocket 没有订阅的概念，连上后会收到服务端发来的每一帧。</div>
+          ) : draft.protocol === 'serial' ? (
+            <div className="empty">串口没有订阅的概念，收到什么由对端决定。连上后收到的每一帧都是一条消息，记在 rx 下面。</div>
+          ) : draft.protocol === 'modbus' ? (
+            <div className="empty">要读的采集点在“基本”页里填，这里不用填。</div>
           ) : draft.protocol === 'kafka' || draft.protocol === 'rocketmq' ? (
             <div className="empty">要消费的主题在“基本”页里选，这里不用填。</div>
           ) : (
@@ -602,6 +635,8 @@ export function ConnectionDialog({ conn, onClose }: { conn: Connection; onClose:
                 <div className="muted small">只在地址用 ws:// 或 wss:// 时发送。云厂商常把签名放在这里。</div>
                 <KvEditor value={draft.protocol === 'ws' ? wsHeaders : mqttHeaders} onChange={draft.protocol === 'ws' ? setWsHeaders : setMqttHeaders} />
               </>
+            ) : draft.protocol === 'serial' || draft.protocol === 'modbus' ? (
+              <div className="empty">串口和 Modbus 没有要在这里设置的东西。</div>
             ) : (
               <div className="empty">证书设置在“基本”页的加密连接里。</div>
             )}

@@ -70,6 +70,15 @@ func protocolLabel(c Connection) string {
 	if c.Protocol == ProtocolRocketMQ {
 		return "RocketMQ"
 	}
+	if c.Protocol == ProtocolSerial {
+		return "串口"
+	}
+	if c.Protocol == ProtocolModbus {
+		if isRTU(c) {
+			return "Modbus RTU"
+		}
+		return "Modbus TCP"
+	}
 	if c.MQTT.Version == "5" {
 		return "MQTT 5.0"
 	}
@@ -139,6 +148,9 @@ func connUsername(c Connection) string {
 		return c.Rabbit.Username
 	case ProtocolRocketMQ:
 		return c.Rocket.AccessKey
+	case ProtocolSerial, ProtocolModbus:
+		// 串口和 Modbus 没有账号。从别的协议改过来时连接里可能还留着原来的用户名，不能当成这条连接的
+		return ""
 	}
 	return c.MQTT.Username
 }
@@ -160,45 +172,58 @@ func connAddress(c Connection) string {
 	if c.Protocol == ProtocolRocketMQ {
 		return strings.Join(c.Rocket.Namesrv, "、")
 	}
+	if c.Protocol == ProtocolSerial {
+		return serialText(c)
+	}
+	if c.Protocol == ProtocolModbus {
+		return modbusText(c)
+	}
 	return c.MQTT.Broker
 }
 
 // ListenClientEvents 打开或者关闭对一个连接的客户端上下线事件的监听。
-// 打开时向 Broker 订阅 $SYS/brokers/+/clients/+/connected 和 disconnected，之后有客户端连上或断开，客户端面板里就能看到。
+// 打开时替用户订阅 $SYS/brokers/+/clients/+/connected 和 disconnected（保存的订阅已经覆盖它们时就不用再订），
+// 之后有客户端连上或断开，客户端面板里就能看到。
 // 这两个订阅只在这条连接上有效，不会记进连接的配置。Broker 不支持 $SYS 或者不允许订阅时会返回错误。
 func (a *App) ListenClientEvents(id string, on bool) error {
 	s, err := a.session(id)
 	if err != nil {
 		return err
 	}
+	if s.conn.Protocol != ProtocolMQTT {
+		return fmt.Errorf("只有 MQTT 的 Broker 才有客户端上下线事件")
+	}
 	if !on {
 		s.setClientEvents(false)
 		if sess, ok := s.get(); ok {
-			for _, f := range clientEventFilters {
-				_ = sess.Unsubscribe(f)
+			conn, _ := a.store.Get(id)
+			changes, _ := s.syncSubs(sess, conn.Subscriptions, false)
+			for _, ch := range changes {
+				if isClientEventFilter(ch.Filter) {
+					s.logTopic(LogClient, LogInfo, ch.Filter, ch.describe())
+				}
 			}
 		}
 		s.log(LogClient, LogInfo, "停止监听客户端上下线事件")
 		return nil
 	}
-	if s.conn.Protocol != ProtocolMQTT {
-		return fmt.Errorf("只有 MQTT 的 Broker 才有客户端上下线事件")
-	}
 	sess, ok := s.get()
 	if !ok {
 		return fmt.Errorf("连接还没有建立")
 	}
-	done := make([]string, 0, len(clientEventFilters))
-	for _, f := range clientEventFilters {
-		if err := sess.Subscribe(f, 0); err != nil {
-			// 订了一半失败，把订上的退掉，不留下一份不完整的监听
-			for _, g := range done {
-				_ = sess.Unsubscribe(g)
-			}
-			s.log(LogClient, LogFault, "监听客户端上下线事件失败："+err.Error())
-			return fmt.Errorf("Broker 不支持订阅客户端上下线事件: %w", err)
+	conn, _ := a.store.Get(id)
+	changes, err := s.syncSubs(sess, conn.Subscriptions, true)
+	if err != nil {
+		// 订不上：把刚替用户订上的那两个主题退掉，不留下一份不完整的监听
+		_, _ = s.syncSubs(sess, conn.Subscriptions, false)
+		s.log(LogClient, LogFault, "监听客户端上下线事件失败："+err.Error())
+		return fmt.Errorf("Broker 不支持订阅客户端上下线事件: %w", err)
+	}
+	for _, ch := range changes {
+		// 订上的不用逐条说；被保存着的订阅覆盖、没有再订的要说一声，不然看不出监听到底开没开
+		if (isClientEventFilter(ch.Filter)) && ch.Action == "skipped" {
+			s.logTopic(LogClient, LogInfo, ch.Filter, ch.describe())
 		}
-		done = append(done, f)
 	}
 	s.setClientEvents(true)
 	s.log(LogClient, LogOK, "开始监听客户端上下线事件")

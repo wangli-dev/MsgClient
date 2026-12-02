@@ -14,10 +14,12 @@ import (
 
 	"github.com/wangli-dev/MsgClient/internal/adapter"
 	"github.com/wangli-dev/MsgClient/internal/adapter/kafka"
+	"github.com/wangli-dev/MsgClient/internal/adapter/modbus"
 	"github.com/wangli-dev/MsgClient/internal/adapter/mqtt"
 	"github.com/wangli-dev/MsgClient/internal/adapter/rabbitmq"
 	"github.com/wangli-dev/MsgClient/internal/adapter/redis"
 	"github.com/wangli-dev/MsgClient/internal/adapter/rocketmq"
+	"github.com/wangli-dev/MsgClient/internal/adapter/serial"
 	"github.com/wangli-dev/MsgClient/internal/adapter/ws"
 	"github.com/wangli-dev/MsgClient/internal/core"
 )
@@ -71,6 +73,9 @@ type session struct {
 	clientEvents bool                   // 是不是在监听 Broker 的客户端上下线事件
 	clients      map[string]*ClientInfo // 知道的其他客户端，按客户端标识；本程序自己不在里面
 
+	subsMu sync.Mutex
+	sent   map[string]byte // 现在挂在适配器会话上的订阅（只用于 MQTT），过滤器 → 服务质量。见 subs.go
+
 	logMu  sync.Mutex
 	logs   []LogEntry // 这个连接的操作日志，从旧到新
 	server []LogEntry // 从服务器的日志追踪读回来的日志，从旧到新
@@ -119,10 +124,8 @@ func (a *App) dial(s *session, c Connection, password string) error {
 	ctx, cancel := context.WithCancel(context.Background())
 	ev := adapter.Events{
 		OnMessage: func(env *core.Envelope) {
-			// Broker 报告别的客户端连上或断开了：记到客户端列表里，不进主题树
-			if s.onClientEvent(env) {
-				return
-			}
+			// Broker 报告别的客户端连上或断开了：记到客户端列表里。这条消息本身照样进主题树，不藏起来
+			s.onClientEvent(env)
 			s.pipe.Push(env)
 		},
 		OnUp:   s.onUp,
@@ -157,6 +160,10 @@ func (a *App) dial(s *session, c Connection, password string) error {
 		}
 	case ProtocolRocketMQ:
 		sess, err = rocketmq.Dial(ctx, rocketConfig(c, password), ev)
+	case ProtocolSerial:
+		sess, err = serial.Dial(ctx, serialConfig(c), ev)
+	case ProtocolModbus:
+		sess, err = modbus.Dial(ctx, modbusConfig(c), ev)
 	default:
 		var cfg mqtt.Config
 		if cfg, err = mqttConfig(c, password); err == nil {
@@ -193,12 +200,33 @@ func (a *App) dial(s *session, c Connection, password string) error {
 		})
 	}
 	// 连接后自动恢复保存的订阅，单条失败不影响其他订阅
-	for _, sub := range c.Subscriptions {
-		if err := sess.Subscribe(sub.Filter, sub.QoS); err != nil {
+	if c.Protocol == ProtocolMQTT {
+		// 换了一个新的适配器会话，它上面还没有任何订阅。MQTT 只发真正需要的订阅（被别的订阅覆盖的不再重复发，见 subs.go），
+		// 之前开着客户端上下线事件的监听，那两个主题也一起恢复
+		s.resetSubs()
+		changes, err := s.syncSubs(sess, c.Subscriptions, s.listeningClientEvents())
+		for _, ch := range changes {
+			switch {
+			case isClientEventFilter(ch.Filter):
+				s.logTopic(LogClient, LogInfo, ch.Filter, ch.describe())
+			case ch.Action == "skipped":
+				s.logTopic(LogSub, LogInfo, ch.Filter, ch.describe())
+			default:
+				s.logTopic(LogSub, LogInfo, ch.Filter, "恢复了保存的订阅")
+			}
+		}
+		if err != nil {
 			s.setError(err.Error())
-			s.logTopic(LogSub, LogFault, sub.Filter, "恢复订阅失败："+err.Error())
-		} else {
-			s.logTopic(LogSub, LogInfo, sub.Filter, "恢复了保存的订阅")
+			s.log(LogSub, LogFault, "恢复订阅失败："+err.Error())
+		}
+	} else {
+		for _, sub := range c.Subscriptions {
+			if err := sess.Subscribe(sub.Filter, sub.QoS); err != nil {
+				s.setError(err.Error())
+				s.logTopic(LogSub, LogFault, sub.Filter, "恢复订阅失败："+err.Error())
+			} else {
+				s.logTopic(LogSub, LogInfo, sub.Filter, "恢复了保存的订阅")
+			}
 		}
 	}
 	// 有的协议是按订阅才知道有哪些地址的（Redis 的数据流、RabbitMQ 的交换机和队列、RocketMQ 的主题）：
@@ -209,14 +237,6 @@ func (a *App) dial(s *session, c Connection, password string) error {
 				t.Touch(addr)
 			}
 		})
-	}
-	// 之前开着客户端上下线事件的监听，换了一条连接之后要重新订阅
-	if s.listeningClientEvents() {
-		for _, f := range clientEventFilters {
-			if err := sess.Subscribe(f, 0); err != nil {
-				s.setError(fmt.Sprintf("订阅客户端上下线事件失败: %v", err))
-			}
-		}
 	}
 	return nil
 }
@@ -277,8 +297,17 @@ func (s *session) onUp() {
 	if since {
 		text += fmt.Sprintf("，用时 %s", took.Round(time.Millisecond))
 	}
-	if st := s.status(); st.LocalAddr != "" || st.RemoteAddr != "" {
-		text += fmt.Sprintf("（本机 %s → 服务器 %s）", st.LocalAddr, st.RemoteAddr)
+	if st := s.status(); st.RemoteAddr != "" {
+		switch {
+		case s.conn.Protocol == ProtocolSerial || (s.conn.Protocol == ProtocolModbus && isRTU(s.conn)):
+			// 串口（含走串口的 Modbus RTU）没有本机和对端之分，只写串口参数
+			text += "（" + st.RemoteAddr + "）"
+		case st.LocalAddr != "":
+			text += fmt.Sprintf("（本机 %s → 服务器 %s）", st.LocalAddr, st.RemoteAddr)
+		default:
+			// 适配器没有给出本机这一端的地址时不写“本机”，免得留一个空着的位置
+			text += "（服务器 " + st.RemoteAddr + "）"
+		}
 	}
 	s.log(LogConnect, LogOK, text)
 	s.app.emit("session:state", s.info())
@@ -441,15 +470,13 @@ func (s *session) setClientEvents(on bool) {
 	}
 }
 
-// onClientEvent 判断一条消息是不是 Broker 报告的客户端上下线事件，是的话记进客户端列表并返回 true。
-// 只在监听开着的时候认这些消息；没监听时它们和普通消息一样进主题树。
-func (s *session) onClientEvent(env *core.Envelope) bool {
-	if !s.listeningClientEvents() {
-		return false
-	}
+// onClientEvent 判断一条消息是不是 Broker 报告的客户端上下线事件，是的话记进客户端列表。
+// 只要这条连接收到了这种消息就认，不管有没有点“监听上下线事件”：那个开关只管要不要替用户去订阅这两个 $SYS 主题。
+// 消息本身照常进主题树。
+func (s *session) onClientEvent(env *core.Envelope) {
 	id, event, ok := parseClientEvent(env.Addr)
 	if !ok {
-		return false
+		return
 	}
 	info := &ClientInfo{ID: id, Source: "event"}
 	switch event {
@@ -470,9 +497,11 @@ func (s *session) onClientEvent(env *core.Envelope) bool {
 	} else if event == "connected" {
 		info.ConnectedAt = env.RecvAt.UnixMilli()
 	}
+	// 来源只标成“事件”，不改掉已经从管理接口取到的那份更完整的信息
 	s.clientsMu.Lock()
 	if old := s.clients[info.ID]; old != nil {
 		// 下线事件里没有地址、版本这些，沿用之前记下的；从管理接口拿到的订阅也只有那里有，一样留着
+		info.Source = old.Source
 		if info.Subs = old.Subs; info.IP == "" {
 			info.IP = old.IP
 		}
@@ -494,7 +523,6 @@ func (s *session) onClientEvent(env *core.Envelope) bool {
 	}
 	s.clients[info.ID] = info
 	s.clientsMu.Unlock()
-	return true
 }
 
 // clientEventPayload 是客户端上下线事件的内容。EMQX 发的是 JSON，字段名各版本略有出入，这里取交集。

@@ -47,10 +47,10 @@ type settingsV2 struct {
 		TreeLast    *bool `json:"treeLast"`
 		MsgDesc     *bool `json:"msgDesc"`
 		MsgContent  *bool `json:"msgContent"`
+		MsgTopic    *bool `json:"msgTopic"`
 		MsgHover    *bool `json:"msgHover"`
 		MsgFont     *int  `json:"msgFont"`
 		MsgLen      *int  `json:"msgLen"`
-		DetailLines *bool `json:"detailLines"`
 		DetailZebra *bool `json:"detailZebra"`
 	} `json:"settings"`
 }
@@ -84,6 +84,9 @@ func migrateSettings(raw []byte, st *Settings) {
 	if v2.Settings.MsgContent == nil {
 		st.MsgContent = d.MsgContent
 	}
+	if v2.Settings.MsgTopic == nil {
+		st.MsgTopic = d.MsgTopic
+	}
 	if v2.Settings.MsgHover == nil {
 		st.MsgHover = d.MsgHover
 	}
@@ -92,9 +95,6 @@ func migrateSettings(raw []byte, st *Settings) {
 	}
 	if v2.Settings.MsgLen == nil {
 		st.MsgLen = d.MsgLen
-	}
-	if v2.Settings.DetailLines == nil {
-		st.DetailLines = d.DetailLines
 	}
 	if v2.Settings.DetailZebra == nil {
 		st.DetailZebra = d.DetailZebra

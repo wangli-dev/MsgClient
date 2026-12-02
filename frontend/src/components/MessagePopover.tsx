@@ -2,7 +2,7 @@
 import { useEffect, useState } from 'react'
 import { loadPayload } from '../api'
 import { decodeText, fmtBytes, fmtTime, hexDump, prettyJson } from '../format'
-import { HoverCard } from './ui'
+import { HoverCard, CopyButton } from './ui'
 
 /** 悬浮卡片里最多显示多少个字符。 */
 const PREVIEW_CHARS = 40000
@@ -68,6 +68,7 @@ export function MessagePopover({ connId, msg, anchor, onClose, onKeep, placement
         <span className="mono ellipsis topic-full" title={msg.topic}>
           {msg.topic}
         </span>
+        <CopyButton text={msg.topic} />
         <span className="muted nowrap">
           {fmtTime(msg.recvAt, true)} · {fmtBytes(msg.size)}
         </span>

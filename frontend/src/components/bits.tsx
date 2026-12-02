@@ -4,48 +4,26 @@ import { levelColor } from '../tree'
 import { useStore } from '../store'
 
 /**
- * DigestText 把“相对上一条变了什么”画成一小段，紧跟在消息后面。
+ * DigestText 把“相对上一条变没变”画成一个小胶囊，紧跟在消息后面。
  * 它和消息在同一条线上、是同一行的一部分，不另起一行：单独拆出来摆，看起来就像多了一条消息。
- * d.same 是“和上一条一样”时显示的文字；d.first 表示这个主题的第一条，没有可比的，什么都不显示。
+ * 只分“变”和“不变”两种，变了哪些字段不在这儿细说（鼠标停上去能看到）。
+ * d.same 是“和上一条一样”；d.first 表示这个主题的第一条，没有可比的，什么都不显示。
  */
-export function DigestText({ d, same = '同上一条' }: { d: MessageDigest; same?: string }) {
+export function DigestText({ d }: { d: MessageDigest }) {
   if (d.first) return null
-  if (d.same) return <span className="digest is-same">{same}</span>
+  if (d.same) return <span className="digest is-same">不变</span>
   return (
     <span className="digest" title={`相对上一条的变化：${d.text}`}>
-      <span className="digest-mark">变</span>
-      <span className="digest-text">
-        {d.text.split('  ').map((part, i) => {
-          const eq = part.indexOf('=')
-          // 去掉的字段没有等号，按减号开头认
-          const kind = part.startsWith('+') ? ' is-add' : part.startsWith('-') ? ' is-del' : ''
-          // 各项之间空两格。写成文字而不是用间距，这样整段太长时末尾才能显示省略号
-          const gap = i > 0 ? '  ' : ''
-          if (eq < 0)
-            return (
-              <span key={i} className={'digest-part' + kind}>
-                {gap}
-                {part}
-              </span>
-            )
-          return (
-            <span key={i} className={'digest-part' + kind}>
-              {gap}
-              <span className="digest-key">{part.slice(0, eq + 1)}</span>
-              {part.slice(eq + 1)}
-            </span>
-          )
-        })}
-      </span>
+      变
     </span>
   )
 }
 
-/** DigestLoading 是变化摘要还没取回来时放的占位：大小和“变”字标记差不多，免得新消息一到、变化那一截先空一下再出来。 */
+/** DigestLoading 是变化摘要还没取回来时放的占位：大小和“变”的胶囊差不多，免得新消息一到、变化那一截先空一下再出来。 */
 export function DigestLoading() {
   return (
     <span className="digest is-loading" title="正在和上一条对比">
-      <span className="digest-mark">…</span>
+      …
     </span>
   )
 }

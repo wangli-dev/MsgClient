@@ -213,6 +213,8 @@ func (a *App) ClearBranch(id string, node uint64) error {
 		st.Discard(t.LeafIDs(node))
 		t.ClearBranch(node)
 	})
+	// 通知界面：消息列表和详情手里可能还留着这个范围里已经被清掉的消息
+	a.emit("session:clear", ClearEvent{ConnID: id, Node: node})
 	return nil
 }
 

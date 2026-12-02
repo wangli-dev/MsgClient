@@ -12,7 +12,7 @@ import { TopicPath } from './bits'
 import { Icon } from './Icon'
 import { HighlightRules } from './HighlightRules'
 import { LatencyControl } from './LatencyControl'
-import { Button, ContextMenu, IconButton, Popover, SegTabs, Switch, useDismiss, type MenuItem } from './ui'
+import { Button, ContextMenu, CopyButton, IconButton, Popover, SegTabs, Switch, useDismiss, type MenuItem } from './ui'
 
 type View = 'pretty' | 'text' | 'hex' | 'b64' | 'diff'
 type Encoding = 'utf-8' | 'gb18030'
@@ -33,6 +33,10 @@ interface Props {
   latest: MessageDetail | null
   /** 用户在消息列表里点了某一条时是它的流水号，详情停在那一道上；0 表示跟着最新的走。 */
   pinnedSeq: number
+  /** 是不是暂停了刷新：暂停时来了新消息也不换。 */
+  paused: boolean
+  /** 用户点了“跟随最新 / 已暂停”。 */
+  onTogglePause: () => void
   onUnpin: () => void
   /** 用户在详情里自己选了要显示哪个主题，full 是完整的主题。 */
   onPickTopic: (full: string) => void
@@ -45,7 +49,7 @@ interface Props {
 }
 
 /** MessageDetail 显示一条消息的详情。 */
-export function MessageDetail({ connId, node, latest, pinnedSeq, onUnpin, onPickTopic, onReuse, onStatField, onMapping }: Props) {
+export function MessageDetail({ connId, node, latest, pinnedSeq, paused, onTogglePause, onUnpin, onPickTopic, onReuse, onStatField, onMapping }: Props) {
   const [view, setView] = useState<View>('text')
   const [encoding, setEncoding] = useState<Encoding>('utf-8')
   const [pinned, setPinned] = useState<{ info: MessageInfo; bytes: Uint8Array } | null>(null)
@@ -58,9 +62,13 @@ export function MessageDetail({ connId, node, latest, pinnedSeq, onUnpin, onPick
   const [showAll, setShowAll] = useState<Set<string>>(() => new Set())
   const [find, setFind] = useState('')
   const [findIdx, setFindIdx] = useState(0)
+  // 查找框是不是展开着。平时只留一个放大镜，点了才铺开来，工具栏才挤得进一行
+  const [finding, setFinding] = useState(false)
   const [hlOn, setHlOn] = useState(true)
   const depth = useStore((s) => s.settings?.detailDepth ?? 3)
-  const lineNo = useStore((s) => s.settings?.detailLines ?? false)
+  // 行号默认是显示的，设置里记的是“不显示”
+  const hideLines = useStore((s) => s.settings?.detailLinesOff ?? false)
+  const lineNo = !hideLines
   const zebra = useStore((s) => s.settings?.detailZebra ?? false)
   const highlights = useStore((s) => s.settings?.highlights ?? [])
   const saveSettings = useStore((s) => s.saveSettings)
@@ -166,6 +174,8 @@ export function MessageDetail({ connId, node, latest, pinnedSeq, onUnpin, onPick
       if (tag === 'textarea') return
       e.preventDefault()
       useStore.getState().setUi(connId, { main: true, pane: 'detail' })
+      // 查找框平时收着，先展开，等它画出来再把焦点放进去
+      setFinding(true)
       window.setTimeout(() => findRef.current?.focus(), 60)
     }
     document.addEventListener('keydown', key)
@@ -273,8 +283,10 @@ export function MessageDetail({ connId, node, latest, pinnedSeq, onUnpin, onPick
 
   return (
     <div className="detail-panel">
+      {/* 第一行：显示的是哪个主题、跟不跟着最新走、这条消息的几项数据 */}
       <div className="detail-topic">
         <TopicPicker connId={connId} current={topic} onPick={onPickTopic} />
+        <CopyButton text={topic} />
         {pinnedSeq ? (
           <button type="button" className="follow-pill is-pinned" title="现在停在点中的这一条上。点一下回到跟着最新消息走" onClick={onUnpin}>
             <Icon name="bookmark" size={12} />
@@ -282,25 +294,39 @@ export function MessageDetail({ connId, node, latest, pinnedSeq, onUnpin, onPick
             <span className="follow-back">回到最新</span>
           </button>
         ) : node ? (
-          <span className="follow-pill" title="来了新消息就换成最新的那一条。在消息列表里点一条，可以停在它上面">
-            <i className="follow-dot" />
-            跟随最新
-          </span>
+          <button
+            type="button"
+            className={'follow-pill is-pause' + (paused ? ' is-paused' : '')}
+            title={
+              paused
+                ? '刷新已经暂停：来了新消息也不换。点一下继续跟着最新的走'
+                : '来了新消息就换成最新的那一条。点一下暂停刷新；在消息列表里点一条，可以停在它上面'
+            }
+            onClick={onTogglePause}
+          >
+            {paused ? <Icon name="play" size={11} /> : <i className="follow-dot" />}
+            {paused ? '已暂停' : '跟随最新'}
+          </button>
         ) : null}
-      </div>
-      {info && (
-        <div className="detail-meta">
-          <span className="tag">{info.format}</span>
-          {info.qos > 0 && <span className="tag">q{info.qos}</span>}
-          {info.retain && <span className="tag tag-retain">retain</span>}
-          {info.out && <span className="tag tag-out">发出</span>}
-          <span className="muted nowrap" title={new Date(info.recvAt).toLocaleString()}>
-            {fmtTime(info.recvAt, true)} · {info.size} 字节
+        {/* 主题够短就整条写出来，剩下的地方空着；只有放不下时才截短主题 */}
+        <span className="spacer" />
+        {info && (
+          <span className="detail-meta">
+            {info.out && <span className="tag tag-out">发出</span>}
+            {info.retain && <span className="tag tag-retain">retain</span>}
+            {info.qos > 0 && <span className="tag">q{info.qos}</span>}
+            <span className="muted nowrap ellipsis" title={new Date(info.recvAt).toLocaleString()}>
+              {fmtTime(info.recvAt, true)} · {info.size} 字节
+            </span>
+            {info.latency >= 0 && (
+              <span className="tag tag-latency nowrap" title="从发送方发出，到这个客户端收到，经过的时间">
+                延迟 {fmtLatency(info.latency)}
+              </span>
+            )}
+            {info.truncated && <span className="warn-text">载荷超过存储上限，只保留了前一段</span>}
           </span>
-          {info.latency >= 0 && <span className="tag tag-latency" title="从发送方发出，到这个客户端收到，经过的时间">延迟 {fmtLatency(info.latency)}</span>}
-          {info.truncated && <span className="warn-text">载荷超过存储上限，只保留了前一段</span>}
-        </div>
-      )}
+        )}
+      </div>
       {/* 翻译出来的说明：这条消息里的数字取值按规则换成了文字 */}
       {info && info.trans && (
         <div className="detail-trans">
@@ -322,102 +348,115 @@ export function MessageDetail({ connId, node, latest, pinnedSeq, onUnpin, onPick
         </div>
       )}
       {info && (
-        <>
-          <div className="detail-tools">
-            <SegTabs<View>
-              value={view}
-              onChange={setView}
-              items={[
-                { value: 'pretty', label: '格式化' },
-                { value: 'text', label: '文本' },
-                { value: 'hex', label: 'Hex' },
-                { value: 'b64', label: 'Base64' },
-                { value: 'diff', label: '对比', title: '和同主题的上一条消息对比' },
-              ]}
-            />
-            {/* 展开的层数、全部展开和收起，挨着它管的内容树 */}
-            {view === 'pretty' && json !== undefined && (
-              <>
-                <span className="depth-step" title="前几层按层展开、格式化，更深的层收成一行能换行的文字">
-                  <IconButton icon="close" title="少展开一层" disabled={depth <= DEPTH_MIN} onClick={() => void changeDepth(-1)} />
-                  <span className="depth-num">展开 {depth} 层</span>
-                  <IconButton icon="plus" title="多展开一层" disabled={depth >= DEPTH_MAX} onClick={() => void changeDepth(1)} />
-                </span>
-                <IconButton icon="unfold" active={mode === 'all'} title="全部展开：每一层都展开" onClick={() => (setForce(new Map()), setMode('all'))} />
-                <IconButton
-                  icon="fold"
-                  active={mode === 'none'}
-                  title="全部收起：只留最上面一层，下面都收成一行"
-                  onClick={() => {
-                    setForce(new Map())
-                    setMode('none')
-                  }}
-                />
-              </>
-            )}
-            <span className="spacer" />
-            <select className="input input-sm" title="文本编码" value={encoding} onChange={(e) => setEncoding(e.target.value as Encoding)}>
-              <option value="utf-8">UTF-8</option>
-              <option value="gb18030">GB18030</option>
-            </select>
-          </div>
-          <div className="detail-tools detail-tools-sub">
-            {canSearch && (
-              <div className="j-find">
-                <Icon name="search" size={13} />
-                <input
-                  ref={findRef}
-                  className="input"
-                  placeholder="查找…（Ctrl+Shift+F）"
-                  spellCheck={false}
-                  value={find}
-                  onChange={(e) => {
-                    setFind(e.target.value)
-                    setFindIdx(0)
-                    followFind.current = true
-                  }}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter') stepFind(e.shiftKey ? -1 : 1)
-                    if (e.key === 'Escape') setFind('')
-                  }}
-                />
-                {find && (
-                  <>
-                    <IconButton icon="arrowLeftSm" title="上一处（Shift+回车）" disabled={model.matches.length === 0} onClick={() => stepFind(-1)} />
-                    <span className="j-find-count" title={model.matches.length === 0 ? '没有找到' : '第几处 / 一共几处'}>
-                      {model.matches.length === 0 ? '0' : `${Math.min(findIdx, model.matches.length - 1) + 1}/${model.matches.length}`}
-                    </span>
-                    <IconButton icon="arrowRightSm" title="下一处（回车）" disabled={model.matches.length === 0} onClick={() => stepFind(1)} />
-                    <IconButton icon="close" title="清除" onClick={() => setFind('')} />
-                  </>
-                )}
-              </div>
-            )}
-            {/* 行号、斑马纹、高亮规则都在这一个弹出面板里，改了就记下来 */}
-            {searchable && (
-              <Popover
-                icon="eye"
-                active={lineNo || zebra || (hlOn && highlights.length > 0)}
-                title="显示方式：行号、斑马纹、高亮规则"
-                width={360}
-              >
-                <Switch checked={lineNo} onChange={(on) => void saveSettings({ detailLines: on })} label="行号" />
-                <Switch checked={zebra} onChange={(on) => void saveSettings({ detailZebra: on })} label="斑马纹" hint="隔一行铺一层淡底色，看长内容时不容易串行" />
-                <Switch checked={hlOn} onChange={setHlOn} label="高亮" hint="把指定的文字着色。规则在下面，随设置保存" />
-                {hlOn && <HighlightRules value={highlights} onChange={(next) => void saveSettings({ highlights: next })} />}
-              </Popover>
-            )}
-            <span className="spacer" />
-            <LatencyControl connId={connId} />
-            <Button icon="copy" title="复制完整主题" onClick={() => void svc.ClipboardSetText(info.topic)}>
-              主题
+        // 东西都排在一行里：查找框打开时铺满这一行，其余的控件先让开。is-pretty 表示带着展开层数那一组控件
+        <div className={'detail-tools' + (finding && canSearch ? ' is-finding' : '') + (view === 'pretty' && json !== undefined ? ' is-pretty' : '')}>
+          <SegTabs<View>
+            value={view}
+            onChange={setView}
+            items={[
+              { value: 'pretty', label: '格式化' },
+              { value: 'text', label: '文本' },
+              { value: 'hex', label: 'Hex' },
+              { value: 'b64', label: 'Base64' },
+              { value: 'diff', label: '对比', title: '和同主题的上一条消息对比' },
+            ]}
+          />
+          {/* 展开的层数、全部展开和收起，挨着它管的内容树 */}
+          {view === 'pretty' && json !== undefined && (
+            <>
+              <span className="depth-step" title="展开的层数：前几层按层展开、格式化，更深的层收成一行能换行的文字">
+                <IconButton icon="close" title="少展开一层" disabled={depth <= DEPTH_MIN} onClick={() => void changeDepth(-1)} />
+                <span className="depth-num">{depth} 层</span>
+                <IconButton icon="plus" title="多展开一层" disabled={depth >= DEPTH_MAX} onClick={() => void changeDepth(1)} />
+              </span>
+              {/* 朝下的箭头是展开，朝上的是收起 */}
+              <IconButton icon="arrowDown" active={mode === 'all'} title="全部展开：每一层都展开" onClick={() => (setForce(new Map()), setMode('all'))} />
+              <IconButton
+                icon="arrowUp"
+                active={mode === 'none'}
+                title="全部收起：只留最上面一层，下面都收成一行"
+                onClick={() => {
+                  setForce(new Map())
+                  setMode('none')
+                }}
+              />
+            </>
+          )}
+          {/* 详情不够宽、一行放不下时从这里分成两行：上面是视图和展开，下面是查找到发送。够宽时它不占地方 */}
+          <span className="tools-break" />
+          {canSearch && !finding && (
+            // 查找框收着的样子：还在查找中（有关键字）时亮着
+            <IconButton icon="search" active={find !== ''} title="查找（Ctrl+Shift+F）" onClick={() => setFinding(true)} />
+          )}
+          {canSearch && finding && (
+            <div className="j-find">
+              <Icon name="search" size={13} />
+              <input
+                ref={findRef}
+                autoFocus
+                className="input"
+                placeholder="查找…（回车下一处，Shift+回车上一处，Esc 关闭）"
+                spellCheck={false}
+                value={find}
+                onChange={(e) => {
+                  setFind(e.target.value)
+                  setFindIdx(0)
+                  followFind.current = true
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') stepFind(e.shiftKey ? -1 : 1)
+                  if (e.key === 'Escape') {
+                    setFind('')
+                    setFinding(false)
+                  }
+                }}
+              />
+              {find && (
+                <>
+                  <IconButton icon="arrowLeftSm" title="上一处（Shift+回车）" disabled={model.matches.length === 0} onClick={() => stepFind(-1)} />
+                  <span className="j-find-count" title={model.matches.length === 0 ? '没有找到' : '第几处 / 一共几处'}>
+                    {model.matches.length === 0 ? '0' : `${Math.min(findIdx, model.matches.length - 1) + 1}/${model.matches.length}`}
+                  </span>
+                  <IconButton icon="arrowRightSm" title="下一处（回车）" disabled={model.matches.length === 0} onClick={() => stepFind(1)} />
+                </>
+              )}
+              <IconButton icon="close" title="关闭查找" onClick={() => (setFind(''), setFinding(false))} />
+            </div>
+          )}
+          {/* 行号、斑马纹、高亮规则都在这一个弹出面板里，改了就记下来。行号默认是显示的，关掉了才算改过 */}
+          {searchable && (
+            <Popover icon="eye" active={!lineNo || zebra || (hlOn && highlights.length > 0)} title="显示方式：行号、斑马纹、高亮规则" width={360}>
+              <Switch checked={lineNo} onChange={(on) => void saveSettings({ detailLinesOff: !on })} label="行号" />
+              <Switch checked={zebra} onChange={(on) => void saveSettings({ detailZebra: on })} label="斑马纹" hint="隔一行铺一层淡底色，看长内容时不容易串行" />
+              <Switch checked={hlOn} onChange={setHlOn} label="高亮" hint="把指定的文字着色。规则在下面，随设置保存" />
+              {hlOn && <HighlightRules value={highlights} onChange={(next) => void saveSettings({ highlights: next })} />}
+            </Popover>
+          )}
+          <span className="spacer" />
+          <LatencyControl connId={connId} />
+          <select className="input input-sm" title="文本编码" value={encoding} onChange={(e) => setEncoding(e.target.value as Encoding)}>
+            <option value="utf-8">UTF-8</option>
+            <option value="gb18030">GB18030</option>
+          </select>
+          {/* 字段翻译的规则放在这里：给这个主题（分支）的消息配一张“取值 → 含义”的对照表。这条消息带着翻译出来的说明时亮着 */}
+          <IconButton
+            icon="translate"
+            active={!!info.trans}
+            title="字段翻译：给这个主题的消息配一张“取值 → 含义”的对照表，内容里的数字就带着说明显示"
+            disabled={!node}
+            onClick={() => node && onMapping(node.children > 0 ? node.full + '/#' : node.full)}
+          />
+          {/* 复制主题、复制内容收在一个弹出菜单里 */}
+          <Popover icon="copy" title="复制：主题或者内容" width={300}>
+            <Button icon="copy" className="popover-action" onClick={() => void svc.ClipboardSetText(info.topic)}>
+              复制主题
             </Button>
-            <Button icon="copy" title="复制内容" onClick={() => void svc.ClipboardSetText(text)}>
-              内容
+            <Button icon="copy" className="popover-action" onClick={() => void svc.ClipboardSetText(text)}>
+              复制内容
             </Button>
-            <IconButton icon="send" title="用作发送内容：把这条消息的主题和内容填进发布抽屉" onClick={() => onReuse(info.topic, text, info.format === 'json' ? 'json' : 'text')} />
-          </div>
-        </>
+          </Popover>
+          <IconButton icon="send" title="用作发送内容：把这条消息的主题和内容填进发布抽屉" onClick={() => onReuse(info.topic, text, info.format === 'json' ? 'json' : 'text')} />
+        </div>
       )}
       <div className="detail-body" ref={bodyRef}>
         {info && model.truncated && <div className="j-note">内容太大，只列出了前 {MAX_ROWS} 行。把“展开”的层数调小一点，或者全部收起后再单独展开要看的部分。</div>}

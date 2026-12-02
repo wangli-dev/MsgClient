@@ -297,7 +297,8 @@ export function ListMessages(id: string, node: number, limit: number): $Cancella
 
 /**
  * ListenClientEvents 打开或者关闭对一个连接的客户端上下线事件的监听。
- * 打开时向 Broker 订阅 $SYS/brokers/+/clients/+/connected 和 disconnected，之后有客户端连上或断开，客户端面板里就能看到。
+ * 打开时替用户订阅 $SYS/brokers/+/clients/+/connected 和 disconnected（保存的订阅已经覆盖它们时就不用再订），
+ * 之后有客户端连上或断开，客户端面板里就能看到。
  * 这两个订阅只在这条连接上有效，不会记进连接的配置。Broker 不支持 $SYS 或者不允许订阅时会返回错误。
  */
 export function ListenClientEvents(id: string, on: boolean): $CancellablePromise<void> {
@@ -445,6 +446,13 @@ export function SaveMappings(id: string, rules: core$0.FieldMapping[] | null): $
  */
 export function SaveSettings(st: $models.Settings): $CancellablePromise<void> {
     return $Call.ByID(2103059288, st);
+}
+
+/**
+ * SerialPorts 列出这台电脑上的串口，给连接编辑窗口挑选用。
+ */
+export function SerialPorts(): $CancellablePromise<string[] | null> {
+    return $Call.ByID(3899086332);
 }
 
 /**

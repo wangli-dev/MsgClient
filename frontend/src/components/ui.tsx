@@ -1,8 +1,37 @@
 // 几个通用的小控件。
 import { useEffect, useLayoutEffect, useRef, useState, type ButtonHTMLAttributes, type CSSProperties, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react'
+import { svc } from '../api'
 import { Icon } from './Icon'
 
-/** Button 是带统一外观的按钮。kind 决定强调程度，active 表示当前处于选中状态。 */
+/** CopyButton 是主题后面的“复制”小图标：点一下把 text 放进剪贴板，图标变成对勾一小会儿，表示复制好了。
+ * text 为空时不显示。点它不算点了所在的行（不会选中那一行、不会展开）。 */
+export function CopyButton({ text, title = '复制主题', className = '' }: { text: string; title?: string; className?: string }) {
+  const [done, setDone] = useState(false)
+  const timer = useRef(0)
+  useEffect(() => () => window.clearTimeout(timer.current), [])
+  if (!text) return null
+  return (
+    <button
+      type="button"
+      className={'copy-btn' + (done ? ' is-done' : '') + (className ? ' ' + className : '')}
+      title={done ? '已复制' : title}
+      aria-label={title}
+      onClick={(e) => {
+        e.stopPropagation()
+        void svc.ClipboardSetText(text)
+        setDone(true)
+        window.clearTimeout(timer.current)
+        timer.current = window.setTimeout(() => setDone(false), 900)
+      }}
+      onDoubleClick={(e) => e.stopPropagation()}
+    >
+      <Icon name={done ? 'check' : 'copy'} size={13} />
+    </button>
+  )
+}
+
+/** Button 是带统一外观的按钮。kind 决定强调程度，active 表示当前处于选中状态。
+ * 带图标时文字包在 .btn-label 里，放不下的地方可以用样式只留图标。 */
 export function Button({
   kind = 'normal',
   active = false,
@@ -13,7 +42,7 @@ export function Button({
   return (
     <button type="button" className={`btn btn-${kind}${active ? ' is-active' : ''}`} {...rest}>
       {icon && <Icon name={icon} size={14} />}
-      {children}
+      {icon && children ? <span className="btn-label">{children}</span> : children}
     </button>
   )
 }

@@ -4,7 +4,7 @@ import type {
   MessageInfo, MessagePage, MessageDetail, PublishRequest, PublishRecord, KV, TestRecord, TreeSummary, ExplorerConnection, ExportRequest,
   Layout, BranchLevel, MessageDigest, RecordOptions, RecordState, ClientInfo, SelfClient, ClientList,
   Highlight, BrokerTopic, BrokerTopicList, BrokerAPITest, BrokerOverview, BrokerNode, BrokerAlarm, LogEntry, LogPage, TraceState,
-  MQTTXConnection, MQTTXImportResult,
+  MQTTXConnection, MQTTXImportResult, SerialConfig, ModbusConfig, ModbusPoint,
 } from '../bindings/github.com/wangli-dev/MsgClient/internal/app/models'
 import type { NodeInfo, CaptureFilter, StoreConfig, TopicStats, FieldStat, FieldPoint, ValueCount, FieldInfo, FieldMapping, FieldValue } from '../bindings/github.com/wangli-dev/MsgClient/internal/core/models'
 import type { ProbeReport, ProbeStep, TLSConfig } from '../bindings/github.com/wangli-dev/MsgClient/internal/adapter/models'
@@ -16,19 +16,19 @@ export type {
   TopicStats, FieldStat, FieldPoint, ValueCount, FieldInfo, ExportRequest, Layout, BranchLevel, MessageDigest,
   RecordOptions, RecordState, ClientInfo, SelfClient, ClientList,
   Highlight, BrokerTopic, BrokerTopicList, BrokerAPITest, BrokerOverview, BrokerNode, BrokerAlarm, LogEntry, LogPage, TraceState,
-  MQTTXConnection, MQTTXImportResult,
+  MQTTXConnection, MQTTXImportResult, SerialConfig, ModbusConfig, ModbusPoint,
   FieldMapping, FieldValue,
 }
 
 /** 各个抽屉的默认大小，单位是像素。上次的大小没有记住，或者记住的不合理时用这些值。
  *  连接、主题、消息三个抽屉从左往右排在一起，右边还要给详情留地方，所以默认都不宽。 */
 export const LAYOUT_DEFAULTS = { sidebar: 240, tree: 320, messages: 380, publish: 270 }
-/** 抽屉大小的上下限，单位是像素。 */
+/** 抽屉大小的上下限，单位是像素。发布抽屉的下限是标题栏、主题那一行、两行高的内容框和操作栏加起来的高度，再矮“发送”就被挤出抽屉了。 */
 export const LAYOUT_LIMITS = {
   sidebar: [200, 480],
   tree: [230, 640],
   messages: [280, 760],
-  publish: [150, 1400],
+  publish: [180, 1400],
 } as const
 
 /** 把一个面板的大小限制在 lo 和 hi 之间；没有记住大小时用 LAYOUT_DEFAULTS 里的值。 */
@@ -68,6 +68,47 @@ const emptyTls = (): TLSConfig => ({ insecure: false, caFile: '', certFile: '', 
 /** 新建一个空白的 Kafka 参数。 */
 const emptyKafka = (): KafkaConfig => ({ brokers: [], secure: false, tls: null, username: '', mechanism: 'PLAIN', group: '', start: 'end', topics: [] })
 
+/** 新建一组空白的串口参数：波特率 115200、8 位数据、不校验、1 位停止位，按空闲时间分帧。 */
+export function emptySerial(): SerialConfig {
+  return { port: '', baud: 115200, dataBits: 8, parity: 'N', stopBits: 1, frame: 'idle', delimiter: '0D0A', idleMs: 30, length: 0 }
+}
+
+/**
+ * 把一组串口参数里为 0 或者空的项补成默认值。桌面端对为 0 的项也是按这些默认值算的，界面上照同一个口径显示。
+ * 第六轮之前存的连接里没有串口这一块，读出来各项都是 0。defaultBaud 是这个场合默认的波特率：串口连接是 115200，Modbus RTU 是 9600。
+ */
+export function withSerialDefaults(s: Partial<SerialConfig> | null | undefined, defaultBaud = 115200): SerialConfig {
+  const src = s ?? {}
+  return {
+    port: src.port ?? '',
+    baud: src.baud || defaultBaud,
+    dataBits: src.dataBits || 8,
+    parity: (src.parity || 'N').toUpperCase(),
+    stopBits: src.stopBits || 1,
+    frame: src.frame || 'idle',
+    delimiter: src.delimiter || '0D0A',
+    idleMs: src.idleMs || 30,
+    length: src.length || 0,
+  }
+}
+
+/** 串口参数写成一行，例如 COM3 115200 8N1，显示在连接列表和页签上。 */
+export function serialText(s: Partial<SerialConfig> | null | undefined, defaultBaud = 115200): string {
+  const c = withSerialDefaults(s, defaultBaud)
+  return `${c.port.trim()} ${c.baud} ${c.dataBits}${c.parity}${c.stopBits}`.trim()
+}
+
+/** 新建一个空白的 Modbus 参数：Modbus TCP、没有采集点。RTU 用的串口默认 9600 8N1。 */
+export function emptyModbus(): ModbusConfig {
+  return { mode: 'tcp', address: '', serial: { ...emptySerial(), baud: 9600 }, timeout: 1000, points: [] }
+}
+
+/** Modbus 连接的地址写成一行：TCP 是地址，RTU 是串口参数，例如 COM3 9600 8N1。 */
+export function modbusText(m: Partial<ModbusConfig> | null | undefined): string {
+  if (m?.mode !== 'rtu') return (m?.address ?? '').trim()
+  return serialText(m.serial, 9600)
+}
+
 /** 新建一个空白的连接，字段都填好默认值。protocol 见 PROTOCOLS。 */
 export function newConnection(protocol: string = 'mqtt'): Connection {
   return {
@@ -91,6 +132,8 @@ export function newConnection(protocol: string = 'mqtt'): Connection {
     redis: { address: '', db: 0, secure: false, mode: 'pubsub', start: 'end', sep: ':', username: '', tls: null },
     rabbitmq: { url: '', vhost: '', sep: '/', username: '', manageUrl: '', tls: null },
     rocketmq: { namesrv: [], group: '', start: 'end', topics: [], accessKey: '' },
+    serial: emptySerial(),
+    modbus: emptyModbus(),
     subscriptions: [],
     // 存储设置全填 0，表示用默认值，保存时由桌面端补齐
     store: { maxMsgs: 0, hardMaxMsgs: 0, maxBytes: 0, reserve: 0, perTopicMax: 0, maxPayload: 0, recentSize: 0 },
@@ -110,6 +153,8 @@ const TYPE_NAMES: Record<string, string> = {
   redis: 'Redis',
   rabbitmq: 'RabbitMQ',
   rocketmq: 'RocketMQ',
+  serial: '串口',
+  modbus: 'Modbus',
 }
 
 /** 连接的类型，显示在列表、页签和悬浮卡片上。 */
@@ -132,6 +177,8 @@ export function addressOf(c: Connection): string {
   if (c.protocol === 'redis') return c.redis?.address ?? ''
   if (c.protocol === 'rabbitmq') return c.rabbitmq?.url ?? ''
   if (c.protocol === 'rocketmq') return (c.rocketmq?.namesrv ?? []).join('、')
+  if (c.protocol === 'serial') return serialText(c.serial)
+  if (c.protocol === 'modbus') return modbusText(c.modbus)
   return c.mqtt.broker
 }
 
@@ -140,7 +187,7 @@ export function addressText(c: Connection): string {
   return addressOf(c).replace(/^tcp:\/\//, '')
 }
 
-/** 这个协议能不能在连上之后随时加订阅、退订。Kafka 要消费的主题在连接的设置里选，通用 WebSocket 收什么由服务器决定。 */
+/** 这个协议能不能在连上之后随时加订阅、退订。Kafka、RocketMQ、Modbus 要读的东西在连接的设置里定，串口和通用 WebSocket 收什么由对端决定。 */
 export function canSubscribe(protocol: string): boolean {
   return protocol === 'mqtt' || protocol === 'redis' || protocol === 'rabbitmq' || protocol === 'rocketmq'
 }

@@ -682,13 +682,27 @@
   color: var(--fg-2);
 }
 
-/* 完整的主题，各段按层级配色，太长时自动换行 */
+/* 完整的主题，各段按层级配色，太长时自动换行。主题和它后面的复制图标排成一行 */
+.hero-topic {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  min-width: 0;
+}
+
 .hero-path {
+  flex: 0 1 auto;
+  min-width: 0;
   font-size: 15px;
   font-weight: 600;
   line-height: 1.6;
   word-break: break-all;
   user-select: text;
+}
+
+/* 复制图标和主题的第一行对齐 */
+.hero-topic .copy-btn {
+  margin-top: 2px;
 }
 
 .hero-chips {
@@ -728,10 +742,15 @@
   min-width: 0;
 }
 
+/* 最新一条消息的子主题：有多长显示多长，放不下时截短；时间和大小靠右 */
 .hero-msg-topic {
-  flex: 1;
+  flex: 0 1 auto;
   min-width: 0;
   color: var(--fg-1);
+}
+
+.hero-msg-topic + .copy-btn {
+  margin-left: -6px;
 }
 
 .hero-preview {
@@ -1230,7 +1249,7 @@ button.topic-pop-item.is-active {
 }
 
 .tree-current .topic-path {
-  flex: 1;
+  flex: 0 1 auto;
   min-width: 0;
 }
 
@@ -1436,79 +1455,33 @@ button.topic-pop-item.is-active {
   font-style: italic;
 }
 
-/* 变化摘要：紧跟在消息后面的一个小胶囊，是同一行的一部分 */
+/* 变化摘要：紧跟在消息后面的一个小胶囊，只写“变”或者“不变”。
+   变了哪些字段不写在这里，放在它的悬浮提示里 */
 .digest {
-  flex: 0 1 auto;
-  min-width: 0;
-  max-width: 48%;
+  flex: none;
   height: 18px;
   display: inline-flex;
   align-items: center;
-  gap: 3px;
-  flex-wrap: nowrap;
-  padding: 0 7px 0 3px;
+  padding: 0 7px;
   border-radius: 9px;
   background: var(--accent-soft);
-  color: var(--fg);
+  color: var(--accent);
   font-size: 11px;
-  overflow: hidden;
+  font-style: normal;
   white-space: nowrap;
 }
 
 .digest.is-same {
-  padding: 0 8px;
   background: var(--bg-3);
   color: var(--fg-2);
-  font-style: italic;
 }
 
 /* 变化还没取回来时的占位：淡淡的一个小块，取回来就换成真正的变化 */
 .digest.is-loading {
-  background: transparent;
-}
-
-.digest.is-loading .digest-mark {
+  padding: 0 5px;
   background: var(--bg-3);
   color: var(--fg-2);
   opacity: 0.7;
-}
-
-.digest-mark {
-  flex: none;
-  display: inline-flex;
-  align-items: center;
-  height: 14px;
-  padding: 0 5px;
-  border-radius: 7px;
-  background: var(--accent);
-  color: var(--accent-fg);
-  font-size: 10px;
-  font-style: normal;
-}
-
-.digest-text {
-  flex: 0 1 auto;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.digest-part {
-  white-space: pre;
-}
-
-.digest-key {
-  color: var(--fg-1);
-}
-
-.digest-part.is-add .digest-key {
-  color: var(--accent);
-}
-
-.digest-part.is-del {
-  color: var(--fg-2);
-  text-decoration: line-through;
 }
 
 /* ---------- 消息抽屉 ---------- */
@@ -1588,6 +1561,7 @@ button.topic-pop-item.is-active {
   gap: 8px;
   height: 22px;
   padding: 0 8px;
+  overflow: hidden;
   cursor: default;
   white-space: nowrap;
 }
@@ -1622,18 +1596,34 @@ button.topic-pop-item.is-active {
   color: var(--warn);
 }
 
-/* 选中的是父主题时，每行标出这条消息属于哪个子主题 */
+/* 选中的是父主题时，每行标出这条消息属于哪个子主题。
+   主题和内容各占多宽不按比例定，按各自的长短算：放得下就都写全；放不下时内容先让（见下面 .msg-main），
+   内容让到只剩十来个字之后，再轮到主题 */
 .msg-topic-cell {
   flex: 0 1 auto;
-  max-width: 26%;
+  min-width: 4em;
   color: var(--fg-1);
+}
+
+/* 内容、翻译和变化摘要包成一组，它自己不收缩，只按下面的起点和最小宽度占地方，剩下的都归它；不够放时让主题。
+   is-short 是内容和翻译本来就不长的那些行：它们有多长占多长，整条留着 */
+.msg-main {
+  flex: 1 0 22%;
+  min-width: 8em;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.msg-row.is-short .msg-main {
+  flex-basis: auto;
+  min-width: 0;
 }
 
 /* 这条消息的内容 */
 .msg-text {
   flex: 0 1 auto;
   min-width: 0;
-  max-width: 62%;
 }
 
 .msg-size {
@@ -1687,6 +1677,11 @@ button.topic-pop-item.is-active {
   flex-direction: column;
 }
 
+/* 详情面板是一个容器：工具栏从哪里分成两行，按它的实际宽度来定（见下面两条 @container） */
+.detail-panel {
+  container: detail / inline-size;
+}
+
 /* 最上面一行：显示的是哪个主题、是不是跟着最新走 */
 .detail-topic {
   flex: none;
@@ -1698,10 +1693,10 @@ button.topic-pop-item.is-active {
   min-width: 0;
 }
 
+/* 选主题的下拉：有多长就显示多长，不设上限；放不下时再截短（见下面 .detail-meta） */
 .topic-picker {
   flex: 0 1 auto;
   min-width: 0;
-  max-width: 72%;
 }
 
 .topic-picker-btn {
@@ -1780,10 +1775,11 @@ button.topic-pop-item.is-active {
 /* 第二行：查看方式、展开层数、这条消息的几项数据和几个操作 */
 .detail-tools {
   flex: none;
+  position: relative;
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 6px;
+  gap: 5px;
   padding: 6px 8px;
   border-bottom: 1px solid var(--line);
 }
@@ -1792,8 +1788,55 @@ button.topic-pop-item.is-active {
   white-space: nowrap;
 }
 
+/* 这一行里的东西多，分段按钮排得紧一点，1280 宽的窗口下也放得进一行 */
+.detail-tools .seg-item {
+  padding: 3px 8px;
+}
+
 .detail-tools .input-sm {
-  min-width: 96px;
+  min-width: 80px;
+}
+
+/* 查找框打开时铺满这一行：其余的控件位置留着但先不显示，关掉查找就回来 */
+.detail-tools.is-finding > *:not(.j-find) {
+  visibility: hidden;
+}
+
+.detail-tools.is-finding .j-find {
+  position: absolute;
+  inset: 5px 8px 5px 6px;
+  z-index: 2;
+  flex: none;
+  max-width: none;
+  background: var(--bg);
+}
+
+/* “复制”弹出菜单里的两项，各占一行 */
+.popover-action {
+  width: 100%;
+  justify-content: flex-start;
+}
+
+/* 断行点：详情够宽时用不上；不够宽、一行放不下时从这里分成两行，免得第二行只剩几个孤零零的图标。
+   格式化视图多带一组展开层数的控件，需要的宽度大一些，阈值也高一些 */
+.tools-break {
+  display: none;
+}
+
+@container detail (max-width: 659px) {
+  .detail-tools.is-pretty .tools-break {
+    display: block;
+    flex: 0 0 100%;
+    height: 0;
+  }
+}
+
+@container detail (max-width: 548px) {
+  .detail-tools .tools-break {
+    display: block;
+    flex: 0 0 100%;
+    height: 0;
+  }
 }
 
 .depth-step {
@@ -1907,16 +1950,20 @@ button.topic-pop-item.is-active {
 
 /* ---------- 发布抽屉 ---------- */
 
+/* 它是一个容器：下面的操作栏放不放得下，按面板的实际宽度来定（见下面 .publish-foot 后面的 @container） */
 .publish-panel {
   flex: 1;
   min-height: 0;
   display: flex;
   flex-direction: column;
+  container: publish / inline-size;
 }
 
-/* 从上到下：主题和参数、内容编辑框、操作栏（历史在左、发送在右）、再往下是展开的历史 */
+/* 从上到下：主题和参数、内容编辑框、操作栏（历史在左、发送在右）、再往下是展开的历史。
+   没开历史时表单占满抽屉里剩下的高度，多出来的都给内容编辑框：抽屉拉高，内容框跟着变高。
+   表单可以缩小，是怕拖高的内容框比抽屉还高：那时让内容框缩回去，操作栏和历史不被挤出抽屉 */
 .publish-form {
-  flex: 0 1 auto;
+  flex: 1 1 auto;
   min-height: 0;
   display: flex;
   flex-direction: column;
@@ -1995,10 +2042,50 @@ button.topic-pop-item.is-active {
   margin-bottom: 0;
 }
 
+/* 内容编辑框：占着主题那一行和操作栏之间的全部高度。里面是编辑框本身，上面沿上有一条拖动用的横杠 */
+.publish-editor {
+  flex: 1 1 auto;
+  min-height: 44px;
+  display: flex;
+  position: relative;
+}
+
 .publish-payload {
   flex: 1;
+  min-width: 0;
   min-height: 44px;
   resize: none;
+}
+
+/* 横杠贴在内容框上面沿的正中，不另占高度：淡淡的一小条，停上去或拖动时变成强调色 */
+.publish-grip {
+  position: absolute;
+  left: 50%;
+  top: -9px;
+  z-index: 3;
+  width: 76px;
+  height: 18px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transform: translateX(-50%);
+  cursor: row-resize;
+}
+
+.publish-grip::after {
+  content: '';
+  width: 40px;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--fg-2);
+  opacity: 0.5;
+  transition: background 0.12s, opacity 0.12s;
+}
+
+.publish-grip:hover::after,
+.is-resizing .publish-grip::after {
+  background: var(--accent);
+  opacity: 1;
 }
 
 .publish-foot {
@@ -2006,6 +2093,16 @@ button.topic-pop-item.is-active {
   display: flex;
   align-items: center;
   gap: 6px;
+  /* 再怎么窄也不让东西伸出抽屉：实在放不下就换一行 */
+  flex-wrap: wrap;
+}
+
+/* 发布面板不够宽时（窗口不大、左边几列都开着）：格式化、压缩只留图标，字数不显示，给“发送”腾出地方 */
+@container publish (max-width: 520px) {
+  .publish-foot .btn-label,
+  .publish-size {
+    display: none;
+  }
 }
 
 .json-state {
@@ -2021,9 +2118,9 @@ button.topic-pop-item.is-active {
   color: var(--err);
 }
 
-/* 历史打开时它和表单上下分这块高度：表单只占必要的高度，其余留给历史 */
+/* 打开发送历史时表单和历史上下分抽屉的高度：表单只占内容框需要的高度，其余留给历史 */
 .publish-panel:has(.history) .publish-form {
-  flex: none;
+  flex: 0 1 auto;
 }
 
 .history {
@@ -3099,20 +3196,6 @@ button.topic-pop-item.is-active {
 
 /* ---------- 主题树：斑马纹、选中、新消息的闪烁、订阅 ---------- */
 
-/* 主题树的斑马纹比别的列表明显一点：行高一些、又只有一行字，太淡了看不出来 */
-.tree-row.is-odd {
-  background: var(--zebra-strong);
-}
-
-/* 悬停和选中的底色要盖在斑马纹上面 */
-.tree-row.is-odd:hover {
-  background: var(--bg-2);
-}
-
-.tree-row.is-odd.is-selected {
-  background: var(--sel);
-}
-
 /* 选中的行：蓝底、左边一条蓝条、名字加粗 */
 .tree-row.is-selected .tree-name {
   font-weight: 600;
@@ -3133,13 +3216,14 @@ button.topic-pop-item.is-active {
   z-index: 1;
 }
 
-/* 订阅摆在主题抽屉里，放不下就换行，最多占几行的高度 */
+/* 展开后的订阅，放不下就换行，最多占几行的高度 */
 .tree-subs {
   flex-wrap: wrap;
   align-items: flex-start;
   gap: 4px;
   max-height: 118px;
   overflow-y: auto;
+  margin: 0 10px 6px;
   padding: 0 2px;
 }
 
@@ -3260,11 +3344,10 @@ button.topic-pop-item.is-active {
 
 /* ---------- 消息列表 ---------- */
 
-/* 一行里紧跟在内容后面的翻译 */
+/* 一行里紧跟在内容后面的翻译。一组里放不下时它先让（内容是正文，翻译只是附带的），所以收缩系数设得很大 */
 .msg-trans {
-  flex: 0 1 auto;
+  flex: 0 1000 auto;
   min-width: 0;
-  max-width: 46%;
   color: var(--ok-text);
 }
 
@@ -3289,15 +3372,22 @@ button.topic-pop-item.is-active {
   color: var(--accent);
 }
 
-/* 这条消息的几项数据（格式、服务质量、时间、大小、延迟） */
-.detail-meta {
-  flex: none;
+/* 这条消息的几项数据（发出、保留、服务质量、时间、大小、延迟），在选主题的按钮的同一行、靠右。
+   中间隔开一段空白；只有主题长到放不下时，它和主题按各自的长短一起让地方 */
+.detail-topic .detail-meta {
+  flex: 0 1 auto;
+  min-width: 0;
   display: flex;
   align-items: center;
-  flex-wrap: wrap;
+  justify-content: flex-end;
   gap: 6px;
-  padding: 5px 10px 0;
+  overflow: hidden;
+  white-space: nowrap;
   font-size: 12px;
+}
+
+.detail-topic .detail-meta .ellipsis {
+  min-width: 0;
 }
 
 /* 翻译出来的说明 */
@@ -3344,10 +3434,6 @@ button.topic-pop-item.is-active {
 .trans-item.is-unmapped {
   background: rgba(245, 158, 11, 0.13);
   color: var(--warn);
-}
-
-.detail-tools-sub {
-  border-top: 0;
 }
 
 /* 查找框 */
@@ -4053,12 +4139,50 @@ button.topic-pop-item.is-active {
   color: var(--accent);
 }
 
-/* 主题树的斑马纹比别的列表深一点 */
-:root,
-:root[data-theme='dark'] {
-  --zebra-strong: rgba(255, 255, 255, 0.06);
+/* 订阅平时收着：一行“已订阅 N”，点开才列出来 */
+.tree-subs-bar {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0 10px 4px;
 }
 
-:root[data-theme='light'] {
-  --zebra-strong: rgba(0, 0, 0, 0.05);
+.sub-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 24px;
+  padding: 0 9px 0 6px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--fg-1);
+  font-size: 12px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.sub-toggle:hover {
+  background: var(--bg-2);
+  color: var(--fg);
+}
+
+/* 不显示消息内容时，主题这一格占满剩下的宽度，把主题写全 */
+.msg-topic-cell.is-full {
+  flex: 1 1 auto;
+  max-width: none;
+  color: var(--fg);
+}
+
+/* 暂停刷新的标志 */
+.follow-pill.is-paused {
+  border-color: var(--line);
+  background: var(--bg-2);
+  color: var(--fg-1);
+}
+
+.follow-pill.is-paused:hover {
+  border-color: var(--accent);
+  color: var(--accent);
 }

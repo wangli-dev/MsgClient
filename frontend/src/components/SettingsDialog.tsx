@@ -106,6 +106,7 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
               </button>
             </div>
           </FormRow>
+          <Switch checked={draft.msgTopic} onChange={(on) => set({ msgTopic: on })} label="主题" hint="每一行标出这条消息属于哪个主题。选的是父主题、或者不显示内容时一定会标" />
           <Switch checked={draft.msgContent} onChange={(on) => set({ msgContent: on })} label="消息内容" hint="每一行显示内容的前一段和它相对上一条的变化。关掉之后每行只有时间、标签和翻译" />
           <Switch checked={draft.msgHover} onChange={(on) => set({ msgHover: on })} label="悬浮预览" hint="鼠标停在一行上时浮出这条消息的完整内容。嫌它挡东西就关掉" />
           <FormRow label="字号" hint="消息列表里文字的大小，11 到 16">
@@ -143,7 +144,7 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
               </select>
             </div>
           </FormRow>
-          <Switch checked={draft.detailLines} onChange={(on) => set({ detailLines: on })} label="行号" hint="每一行前面标上它是第几行" />
+          <Switch checked={!draft.detailLinesOff} onChange={(on) => set({ detailLinesOff: !on })} label="行号" hint="每一行前面标上它是第几行" />
           <Switch checked={draft.detailZebra} onChange={(on) => set({ detailZebra: on })} label="斑马纹" hint="隔一行铺一层淡底色，看长内容时不容易串行" />
           <div className="settings-sub-title">着色高亮</div>
           <div className="muted small settings-intro">

@@ -282,7 +282,7 @@ export interface Connection {
     "name": string;
 
     /**
-     * mqtt、ws、kafka、redis、rabbitmq 或 rocketmq
+     * mqtt、ws、kafka、redis、rabbitmq、rocketmq、serial 或 modbus
      */
     "protocol": string;
 
@@ -301,6 +301,8 @@ export interface Connection {
     "redis": RedisConfig;
     "rabbitmq": RabbitConfig;
     "rocketmq": RocketConfig;
+    "serial": SerialConfig;
+    "modbus": ModbusConfig;
 
     /**
      * 连接后自动订阅
@@ -525,6 +527,16 @@ export interface Layout {
      * 关闭时窗口是不是最大化着
      */
     "maximized": boolean;
+
+    /**
+     * 上次最大化时窗口中心所在的点，横坐标；下次打开时窗口开在这个点所在的屏幕上。没记过时为 0
+     */
+    "maxCenterX": number;
+
+    /**
+     * 同上，纵坐标
+     */
+    "maxCenterY": number;
 
     /**
      * 连接抽屉的宽度
@@ -834,6 +846,77 @@ export interface MessagePage {
      * 本批最后一条的流水号，没有消息时等于请求时的 afterSeq
      */
     "lastSeq": number;
+}
+
+/**
+ * ModbusConfig 是 Modbus 连接的参数。
+ */
+export interface ModbusConfig {
+    /**
+     * tcp（默认）走网线，Modbus TCP；rtu 走串口，Modbus RTU
+     */
+    "mode": string;
+
+    /**
+     * tcp：从站的地址，主机:端口，端口省略时是 502
+     */
+    "address": string;
+
+    /**
+     * rtu：用的串口和参数。只看串口名、波特率、数据位、校验位、停止位，波特率没填时是 9600
+     */
+    "serial": SerialConfig;
+
+    /**
+     * 等从站应答的时间，毫秒，0 当作 1000
+     */
+    "timeout": number;
+
+    /**
+     * 采集点，至少一个
+     */
+    "points": ModbusPoint[] | null;
+}
+
+/**
+ * ModbusPoint 是 Modbus 的一个采集点：从哪个从站的哪张表、哪个地址开始读，读几个什么类型的值，多久读一次。
+ * Count 和 IntervalMs 为 0 时当作 1 和 1000。
+ */
+export interface ModbusPoint {
+    /**
+     * 名字，只用来在界面上区分，可以为空
+     */
+    "name": string;
+
+    /**
+     * 从站地址，0 到 247
+     */
+    "unit": number;
+
+    /**
+     * 读哪张表：holding 保持寄存器、input 输入寄存器、coil 线圈、discrete 离散输入
+     */
+    "table": string;
+
+    /**
+     * 起始地址，0 到 65535，十进制
+     */
+    "address": number;
+
+    /**
+     * 寄存器每个值的类型：u16（默认）、s16、u32、s32、f32；线圈和离散量留空
+     */
+    "type": string;
+
+    /**
+     * 读几个值，0 当作 1；32 位的类型每个值占 2 个寄存器
+     */
+    "count": number;
+
+    /**
+     * 多久读一次，毫秒；0 当作 1000，最小 100
+     */
+    "intervalMs": number;
 }
 
 /**
@@ -1189,6 +1272,56 @@ export interface SelfClient {
 }
 
 /**
+ * SerialConfig 是串口连接的参数。为 0 或者空的项按默认值算。
+ */
+export interface SerialConfig {
+    /**
+     * 串口名，例如 COM3
+     */
+    "port": string;
+
+    /**
+     * 波特率，0 当作 115200
+     */
+    "baud": number;
+
+    /**
+     * 数据位 5 到 8，0 当作 8
+     */
+    "dataBits": number;
+
+    /**
+     * 校验位：N 不校验（默认）、E 偶校验、O 奇校验
+     */
+    "parity": string;
+
+    /**
+     * 停止位，1（默认）或 2
+     */
+    "stopBits": number;
+
+    /**
+     * 分帧方式：idle 按空闲时间（默认）、delimiter 按分隔符、length 定长
+     */
+    "frame": string;
+
+    /**
+     * 分隔符的十六进制写法，例如 0D0A；按分隔符分帧时用
+     */
+    "delimiter": string;
+
+    /**
+     * 空闲多少毫秒算一帧结束，0 当作 30
+     */
+    "idleMs": number;
+
+    /**
+     * 定长分帧时每帧的字节数
+     */
+    "length": number;
+}
+
+/**
  * SessionInfo 是会话的当前状态，发给界面。
  */
 export interface SessionInfo {
@@ -1272,9 +1405,9 @@ export interface Settings {
     "detailDepth": number;
 
     /**
-     * 消息详情的格式化视图里是否显示行号
+     * 消息详情的格式化视图里不显示行号。行号默认是显示的，所以这一项记“不显示”
      */
-    "detailLines": boolean;
+    "detailLinesOff": boolean;
 
     /**
      * 消息详情的格式化视图里是否隔行加深底色
@@ -1296,6 +1429,11 @@ export interface Settings {
      * 每一行是否显示消息内容
      */
     "msgContent": boolean;
+
+    /**
+     * 每一行是否标出主题。选的是父主题、或者不显示内容时一定要标，不看这一项
+     */
+    "msgTopic": boolean;
 
     /**
      * 消息列表的字号，磅

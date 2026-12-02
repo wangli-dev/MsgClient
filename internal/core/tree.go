@@ -30,6 +30,7 @@ type Node struct {
 	// 只存一个指针而不把缩略内容复制到沿途每个节点上：接收路径上每条消息只多存一次指针，不增加内存分配。
 	last    *Node
 	lastSeq uint64 // 名下最新一条消息在历史里的流水号，没有消息时为 0
+	ownSeq  uint64 // 发到本节点地址的最新一条消息的流水号，没有时为 0。清空一个分支后，上级要靠它重新找出名下最新的那条
 
 	children childSet
 
@@ -199,6 +200,7 @@ func (t *Tree) Add(addr string, retain bool, size int, preview, trans string, at
 	n.LastAt = at
 	n.LastSize = size
 	n.Retain = retain
+	n.ownSeq = seq
 	// 消息是按到达的先后处理的，这一条就是它沿途每个节点名下最新的一条。
 	// 父节点也跟着记，这样主题树里没有自己消息的父节点下面同样能显示最新一条消息。
 	for p := n; p != nil; p = p.Parent {
@@ -260,7 +262,7 @@ func (t *Tree) ClearBranch(id uint64) {
 		inBranch[n] = true
 		n.Total, n.Own, n.Leaves = 0, 0, 0
 		n.Preview, n.Trans, n.LastAt, n.LastSize, n.Retain = "", "", time.Time{}, 0, false
-		n.last, n.lastSeq = nil, 0
+		n.last, n.lastSeq, n.ownSeq = nil, 0, 0
 		n.rate, n.rateBase = 0, 0
 		n.Mod++
 	}
@@ -278,10 +280,40 @@ func (t *Tree) ClearBranch(id uint64) {
 		p.Total -= branchTotal
 		p.Leaves -= branchLeaves
 		if p.last != nil && inBranch[p.last] {
-			p.last, p.lastSeq = nil, 0
+			// 上级名下最新的那条正好在被清的范围里：换成它名下剩下的最新一条，不要直接变成“没有消息”
+			p.last = latestOutside(p, inBranch)
+			if p.last != nil {
+				p.lastSeq = p.last.ownSeq
+			} else {
+				p.lastSeq = 0
+			}
 		}
 		p.Mod++
 	}
+}
+
+// latestOutside 找出 n 名下（含自己、不含 skip 里的节点）最新的那条消息所在的末级节点，没有时返回空。
+// 比的是各节点自己那条消息的流水号，所以不受“下级被清空”影响。调用方要已经持有写锁。
+func latestOutside(n *Node, skip map[*Node]bool) *Node {
+	var best *Node
+	// 选出来的节点自己那条一定是它名下最新的，不然名下更新的那个会被先选上
+	var consider func(c *Node)
+	consider = func(c *Node) {
+		if c.Own > 0 && (best == nil || c.ownSeq > best.ownSeq) {
+			best = c
+		}
+	}
+	consider(n)
+	var walk func(c *Node)
+	walk = func(c *Node) {
+		if skip[c] {
+			return
+		}
+		consider(c)
+		c.children.each(walk)
+	}
+	n.children.each(walk)
+	return best
 }
 
 // touch 记录节点在本统计周期内变化过。

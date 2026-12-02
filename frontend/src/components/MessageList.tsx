@@ -1,6 +1,6 @@
 // 消息抽屉：显示选中主题（含它所有下级）的历史消息，新消息到达时自动接在最新的一头。
 // 默认是收着的，要看的时候再抽出来。每一行显示时间、这条消息的内容、它的翻译和它相对上一条的变化，鼠标停上去浮出完整内容。
-// 默认最新的排在最上面（时间倒序），这几样显示方式都能改，改了记下来：顺序、显示不显示内容、字号、内容的长度、要不要悬浮预览。
+// 默认最新的排在最上面（时间倒序），这几样显示方式都能改，改了记下来：顺序、显示不显示主题、显示不显示内容、字号、内容的长度、要不要悬浮预览。
 import { memo, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react'
 import { useVirtualizer } from '@tanstack/react-virtual'
 import { loadPayload, svc } from '../api'
@@ -11,7 +11,7 @@ import { DigestLoading, DigestText, TopicPath } from './bits'
 import { MessagePopover, type HoverMsg } from './MessagePopover'
 import { Icon } from './Icon'
 import { LatencyControl } from './LatencyControl'
-import { ContextMenu, IconButton, Popover, SegTabs, Switch, type MenuItem } from './ui'
+import { ContextMenu, CopyButton, IconButton, Popover, SegTabs, Switch, type MenuItem } from './ui'
 
 interface Props {
   connId: string
@@ -41,16 +41,26 @@ const FONT_MAX = 16
 /** 消息按方向筛选：全部、只看收到的、只看本机发出去的。 */
 type Direction = 'all' | 'in' | 'out'
 
+/** 粗估一段文字排出来大概有几个字宽：汉字算一个字，字母、数字算半个多。只用来判断内容算不算短，不用来定宽度。 */
+function estEm(text: string): number {
+  let n = 0
+  for (const ch of text) n += ch.charCodeAt(0) < 0x2e80 ? 0.6 : 1
+  return n
+}
+
 /** MessageList 显示一个主题的消息，可以暂停、按内容过滤。 */
 export const MessageList = memo(function MessageList({ connId, node, selectedSeq, rates, onClose, onSelect, onReuse }: Props) {
   const refreshMs = useStore((s) => s.settings?.uiRefreshMs ?? 250)
   const latencyField = useStore((s) => s.connections.find((c) => c.id === connId)?.latencyField ?? '')
   const desc = useStore((s) => s.settings?.msgDesc ?? true)
   const showContent = useStore((s) => s.settings?.msgContent ?? true)
+  // 每一行要不要标出主题。选的是父主题、或者不显示内容时，主题是非标不可的，不看这个开关
+  const showTopic = useStore((s) => s.settings?.msgTopic ?? true)
   const font = useStore((s) => s.settings?.msgFont ?? 13)
   const maxLen = useStore((s) => s.settings?.msgLen ?? 120)
   const hoverOn = useStore((s) => s.settings?.msgHover ?? true)
   const saveSettings = useStore((s) => s.saveSettings)
+  const clearSeq = useStore((s) => s.clears[connId] ?? 0)
   const toast = useStore((s) => s.toast)
   // 按到达的先后排着（旧的在前），显示时再按顺序设置决定要不要倒过来
   const [items, setItems] = useState<MessageInfo[]>([])
@@ -142,7 +152,7 @@ export const MessageList = memo(function MessageList({ connId, node, selectedSeq
     }
     // 主题对象每次刷新都会换一个新的，所以只看编号
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [connId, node?.id, desc])
+  }, [connId, node?.id, desc, clearSeq])
 
   // 定时拉取新消息。暂停的时候不拉，新消息等恢复了再一起取回来
   const nodeId = node?.id ?? 0
@@ -298,9 +308,12 @@ export const MessageList = memo(function MessageList({ connId, node, selectedSeq
   return (
     <div className="msg-panel" onMouseLeave={hoverOn ? hideHoverLater : undefined}>
       <div className="drawer-head" onMouseEnter={hideHover}>
-        <span className="panel-title flex-grow" title={node ? `${node.full}\n本级 ${fmtNum(node.own)} 条，含下级 ${fmtNum(node.total)} 条` : undefined}>
+        <span className="panel-title" title={node ? `${node.full}\n本级 ${fmtNum(node.own)} 条，含下级 ${fmtNum(node.total)} 条` : undefined}>
           {node ? <TopicPath topic={node.full} className="ellipsis" /> : <span className="muted">未选择主题</span>}
         </span>
+        {/* 选中的主题后面跟一个复制的小图标 */}
+        {node && <CopyButton text={node.full} />}
+        <span className="spacer" />
         {rates && node && node.rate >= 0.5 && <span className="rate">{fmtRate(node.rate)}</span>}
         <IconButton icon="close" title="收起消息抽屉" onClick={onClose} />
       </div>
@@ -334,9 +347,10 @@ export const MessageList = memo(function MessageList({ connId, node, selectedSeq
         {/* 消息延迟显示在下面的每一行里，设置就放在这儿 */}
         <LatencyControl connId={connId} />
         <IconButton icon={paused ? 'play' : 'pause'} active={paused} title={paused ? '继续接收新消息' : '暂停刷新，方便往上翻看'} onClick={() => setPaused((p) => !p)} />
-        {/* 顺序、内容、字号、长度、悬浮预览都放在这一个弹出面板里，改了就记下来 */}
-        <Popover inset icon="eye" title="显示方式：顺序、内容、字号、长度、悬浮预览" active={!desc || !showContent || !hoverOn || font !== 13 || maxLen !== 120} width={280}>
+        {/* 顺序、主题、内容、字号、长度、悬浮预览都放在这一个弹出面板里，改了就记下来 */}
+        <Popover inset icon="eye" title="显示方式：顺序、主题、内容、字号、长度、悬浮预览" active={!desc || !showTopic || !showContent || !hoverOn || font !== 13 || maxLen !== 120} width={280}>
           <Switch checked={desc} onChange={(on) => void saveSettings({ msgDesc: on })} label="时间倒序" hint="最新的排在最上面；关掉就是最新的在最下面" />
+          <Switch checked={showTopic} onChange={(on) => void saveSettings({ msgTopic: on })} label="主题" hint="每一行标出这条消息属于哪个主题" />
           <Switch checked={showContent} onChange={(on) => void saveSettings({ msgContent: on })} label="消息内容" hint="每一行显示内容的前一段和它的变化" />
           <Switch checked={hoverOn} onChange={(on) => void saveSettings({ msgHover: on })} label="悬浮预览" hint="鼠标停在一行上时浮出完整内容" />
           <div className="settings-row">
@@ -382,10 +396,13 @@ export const MessageList = memo(function MessageList({ connId, node, selectedSeq
           {virtualItems.map((row) => {
             const m = shown[row.index]
             const d = showContent ? digests.get(m.seq) : undefined
+            const body = showContent ? clip(m.preview || '(空)') : ''
+            // 内容和翻译合起来本来就不长时，它们整条留着，放不下时让主题
+            const shortBody = showContent && estEm(body) + estEm(m.trans ?? '') <= 10
             return (
               <div
                 key={m.seq}
-                className={'msg-row' + (row.index % 2 === 1 ? ' is-odd' : '') + (m.seq === selectedSeq ? ' is-selected' : '') + (hover?.msg.seq === m.seq ? ' is-hover' : '')}
+                className={'msg-row' + (shortBody ? ' is-short' : '') + (m.seq === selectedSeq ? ' is-selected' : '') + (hover?.msg.seq === m.seq ? ' is-hover' : '')}
                 style={{ position: 'absolute', top: 0, left: 0, width: '100%', height: ROW, transform: `translateY(${row.start}px)` }}
                 onClick={() => onSelect(m.seq)}
                 onMouseEnter={(e) => startHover(m, e.currentTarget)}
@@ -401,20 +418,34 @@ export const MessageList = memo(function MessageList({ connId, node, selectedSeq
                 {m.qos > 0 && <span className="tag">q{m.qos}</span>}
                 {m.retain && <span className="tag tag-retain">R</span>}
                 {m.out && <span className="tag tag-out">发出</span>}
-                {merged && (
-                  <span className="msg-topic-cell ellipsis" title={m.topic}>
-                    {m.topic.length > prefixLen ? m.topic.slice(prefixLen + 1) : '(本级)'}
-                  </span>
+                {/* 主题这一格：选的是父主题时标出子主题（去掉上面已经显示的父主题那一段）；不显示内容时从头写全，
+                    大小也不单占一列了（写进悬浮提示里）。选的是末级主题时主题都一样，默认也标出来，可以在“显示方式”里关掉。
+                    主题和内容各占多宽是按各自的长短算的：放得下就都写全，放不下时先让内容（内容、翻译、变化包在 .msg-main 这一组里），
+                    内容让到只剩十来个字时再轮到主题 */}
+                {(merged || !showContent || showTopic) && (
+                  <>
+                    <span
+                      className={'msg-topic-cell ellipsis' + (!showContent ? ' is-full' : '')}
+                      title={!showContent || !merged ? `${m.topic}（${fmtBytes(m.size)}）` : m.topic}
+                    >
+                      {!showContent || !merged ? m.topic : m.topic.length > prefixLen ? m.topic.slice(prefixLen + 1) : '(本级)'}
+                    </span>
+                    <CopyButton text={m.topic} />
+                  </>
                 )}
                 {/* 内容在前，翻译和变化紧跟在后面，是同一条消息的几部分。变化还没取回来时先放个占位，免得新消息一来这一截先空一下 */}
-                {showContent && <span className="msg-text ellipsis">{clip(m.preview || '(空)')}</span>}
-                {m.trans && (
-                  <span className="msg-trans ellipsis" title={m.trans}>
-                    {m.trans}
+                {showContent && (
+                  <span className={'msg-main' + (shortBody ? ' is-short' : '')}>
+                    <span className="msg-text ellipsis">{body}</span>
+                    {m.trans && (
+                      <span className="msg-trans ellipsis" title={m.trans}>
+                        {m.trans}
+                      </span>
+                    )}
+                    {d ? <DigestText d={d} /> : !digestTried.current.has(m.seq) && <DigestLoading />}
                   </span>
                 )}
-                {showContent && (d ? <DigestText d={d} /> : !digestTried.current.has(m.seq) && <DigestLoading />)}
-                <span className="msg-size">{fmtBytes(m.size)}</span>
+                {showContent && <span className="msg-size">{fmtBytes(m.size)}</span>}
               </div>
             )
           })}

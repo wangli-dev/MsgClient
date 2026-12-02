@@ -39,7 +39,8 @@ export default function App() {
 
   // 记住窗口的大小、位置和是不是最大化，下次打开时恢复。窗口移动、缩放、最大化或者还原之后记一次。
   // 拖动窗口的过程中事件一个接一个，所以等停稳一小会儿再读。
-  // 最大化时窗口的大小和位置不是用户自己调的，这种时候只记“最大化”这一项。
+  // 最大化时窗口的大小和位置不是用户自己调的，普通窗口的大小和位置不动；这时记下“最大化”和窗口中心所在的点，
+  // 下次打开时开在同一块屏幕上。
   useEffect(() => {
     let timer = 0
     const remember = async () => {
@@ -48,7 +49,7 @@ export default function App() {
         // 最小化时窗口报的位置和大小不是用户自己调的，这种时候什么都不记
         if (minimised || pos.x <= -30000 || pos.y <= -30000) return
         const lay: Partial<Layout> = maximised
-          ? { maximized: true }
+          ? { maximized: true, maxCenterX: pos.x + Math.round(size.width / 2), maxCenterY: pos.y + Math.round(size.height / 2) }
           : { windowW: size.width, windowH: size.height, windowX: pos.x, windowY: pos.y, maximized: false }
         saveLayout(lay)
       } catch {

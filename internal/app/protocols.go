@@ -2,18 +2,22 @@ package app
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/wangli-dev/MsgClient/internal/adapter"
+	"github.com/wangli-dev/MsgClient/internal/adapter/modbus"
 	"github.com/wangli-dev/MsgClient/internal/adapter/rabbitmq"
 	"github.com/wangli-dev/MsgClient/internal/adapter/redis"
 	"github.com/wangli-dev/MsgClient/internal/adapter/rocketmq"
+	"github.com/wangli-dev/MsgClient/internal/adapter/serial"
 	"github.com/wangli-dev/MsgClient/internal/core"
 )
 
-// 这里把 Redis、RabbitMQ、RocketMQ 三个适配器接进应用层：连接参数的换算和检查、连接测试、列出服务器上的目标。
-// 密码都从系统钥匙串里取出来，由调用方传进来。
+// 这里把 Redis、RabbitMQ、RocketMQ、串口、Modbus 接进应用层：连接参数的换算和检查、连接测试、列出服务器上的目标。
+// 前三个协议的密码从系统钥匙串里取出来，由调用方传进来；串口和 Modbus 没有账号密码。
 
 // redisConfig 把连接里的 Redis 参数整理成适配器要的形式。password 是从钥匙串里取出来的密码。
 func redisConfig(c Connection, password string) (redis.Config, error) {
@@ -69,9 +73,102 @@ func rocketConfig(c Connection, password string) rocketmq.Config {
 	}
 }
 
+// serialOf 把一组串口参数整理成适配器要的形式。为 0 或者空的项由适配器按默认值处理。
+func serialOf(s SerialConfig) serial.Config {
+	return serial.Config{
+		Port: s.Port, Baud: s.Baud, DataBits: s.DataBits, Parity: s.Parity, StopBits: s.StopBits,
+		Frame: s.Frame, Delimiter: s.Delimiter, IdleMs: s.IdleMs, Length: s.Length,
+	}
+}
+
+// serialConfig 把串口连接里的参数整理成适配器要的形式。
+func serialConfig(c Connection) serial.Config {
+	return serialOf(c.Serial)
+}
+
+// serialText 把串口连接的参数写成一行，例如 COM3 115200 8N1，显示在连接列表和页签上。
+func serialText(c Connection) string {
+	return serial.Describe(serialConfig(c))
+}
+
+// SerialPorts 列出这台电脑上的串口，给连接编辑窗口挑选用。
+func (a *App) SerialPorts() []string {
+	return serial.Ports()
+}
+
+// modbusConfig 把连接里的 Modbus 参数整理成适配器要的形式。从站地址、寄存器地址、个数的范围由 checkModbus 核对。
+func modbusConfig(c Connection) modbus.Config {
+	m := c.Modbus
+	rtu := serialOf(m.Serial)
+	cfg := modbus.Config{
+		Mode: m.Mode, Address: m.Address, Timeout: time.Duration(m.Timeout) * time.Millisecond,
+		RtuAddress: rtu.Port, BaudRate: rtu.Baud, DataBits: rtu.DataBits, Parity: rtu.Parity, StopBits: rtu.StopBits,
+		Points: make([]modbus.Point, 0, len(m.Points)),
+	}
+	for _, p := range m.Points {
+		cfg.Points = append(cfg.Points, modbus.Point{
+			Name: p.Name, Unit: uint8(p.Unit), Table: p.Table, Address: uint16(p.Address), Type: p.Type, Count: uint16(p.Count), IntervalMs: p.IntervalMs,
+		})
+	}
+	return cfg
+}
+
+// isRTU 判断一条 Modbus 连接是不是走串口的 RTU 方式。
+func isRTU(c Connection) bool {
+	return c.Modbus.Mode == modbus.ModeRTU
+}
+
+// modbusText 把 Modbus 连接的地址写成一行，显示在连接列表和页签上：TCP 是地址，RTU 是串口参数，例如 COM3 9600 8E1。
+func modbusText(c Connection) string {
+	if !isRTU(c) {
+		return strings.TrimSpace(c.Modbus.Address)
+	}
+	// RTU 的波特率没填时是 9600，不是串口连接默认的 115200
+	rtu := serialOf(c.Modbus.Serial)
+	if rtu.Baud <= 0 {
+		rtu.Baud = modbus.DefaultRtuBaud
+	}
+	return serial.Describe(rtu)
+}
+
+// checkModbusValues 核对界面上填的数值：等从站应答的时间，以及每个采集点的从站地址、寄存器地址、个数有没有超出范围。
+// 这几项换成适配器用的定长整数时超了会被悄悄截掉，所以换算之前先查一遍。测试连接和保存之前都要过这一道。
+func checkModbusValues(c Connection) error {
+	if c.Modbus.Timeout < 0 {
+		return errors.New("等从站应答的时间不能是负数")
+	}
+	for i, p := range c.Modbus.Points {
+		what := fmt.Sprintf("第 %d 个采集点", i+1)
+		if p.Name != "" {
+			what += "（" + p.Name + "）"
+		}
+		switch {
+		case p.Unit < 0 || p.Unit > 247:
+			return fmt.Errorf("%s的从站地址要在 0 到 247 之间", what)
+		case p.Address < 0 || p.Address > 65535:
+			return fmt.Errorf("%s的地址要在 0 到 65535 之间", what)
+		case p.Count < 0 || p.Count > 2000:
+			return fmt.Errorf("%s的个数要在 1 到 2000 之间", what)
+		}
+	}
+	return nil
+}
+
+// checkModbus 在保存之前检查 Modbus 的参数：数值的范围，加上适配器对传输方式和每个采集点的检查（至少要有一个采集点）。
+func checkModbus(c Connection) error {
+	if err := checkModbusValues(c); err != nil {
+		return err
+	}
+	return modbus.Check(modbusConfig(c), true)
+}
+
 // checkProtocol 检查一条连接里这几个协议的参数填得对不对，保存之前调用。写错了返回中文说明。
 func checkProtocol(c Connection) error {
 	switch c.Protocol {
+	case ProtocolSerial:
+		return serial.Check(serialConfig(c))
+	case ProtocolModbus:
+		return checkModbus(c)
 	case ProtocolRedis:
 		cfg, err := redisConfig(c, "")
 		if err != nil {

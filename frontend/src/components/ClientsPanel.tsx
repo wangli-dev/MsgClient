@@ -191,7 +191,8 @@ export function ClientsPanel({ connId }: Props) {
             <div className="muted small card-note">
               列出别的客户端要 Broker 配合，各家的做法不一样，下面两种方式都是能用到哪种用哪种：
               <b>监听上下线事件</b>
-              订阅 Broker 的 $SYS 主题，之后有客户端连上或断开就出现在下面，适合盯着看，但看不到订阅了什么；
+              替你订阅 Broker 的 $SYS 上下线主题。只要这条连接收到了这种消息（主题树里照样看得到），有客户端连上或断开就记到下面，
+              适合盯着看，但看不到订阅了什么；
               <b>管理接口</b>
               一次取回全部客户端和它们的订阅，目前支持 EMQX，需要在它的控制台里建一对 API 密钥。
             </div>

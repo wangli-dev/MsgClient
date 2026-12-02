@@ -361,7 +361,7 @@ export function ConnectionList({ embedded = false, onOpened }: ListProps) {
 
       <div className="conn-list">
         {connections.length === 0 && (
-          <div className="empty">还没有连接。点“新建连接”添加一个 MQTT 或 WebSocket 地址，或者从 MQTTX、MQTT Explorer 导入。</div>
+          <div className="empty">还没有连接。点“新建连接”添加一个连接（MQTT、Kafka、Redis、串口、Modbus 等），或者从 MQTTX、MQTT Explorer 导入。</div>
         )}
         {creating && (
           <div className="group-edit">
@@ -526,6 +526,8 @@ function ConnItem({
       onDoubleClick={onOpen}
       onContextMenu={(e) => {
         e.preventDefault()
+        // 右键菜单出来之前先把悬浮的详情卡片收起，免得两张叠在一起
+        hover.close()
         onSelect()
         onMenu(e.clientX, e.clientY)
       }}
@@ -610,7 +612,7 @@ export function ConnHoverCard({ conn: c, group = '', state, error, testing }: Ho
         {row('地址', <span className="mono selectable">{addressOf(c)}</span>)}
         {c.protocol === 'mqtt' && c.mqtt.clientId && row('客户端标识', <span className="mono">{c.mqtt.clientId}</span>)}
         {c.protocol === 'mqtt' && c.mqtt.username && row('用户名', c.mqtt.username)}
-        {row('状态', state ? <StateBadge state={state} error={error} /> : testing ? '测试中…' : '没有打开')}
+        {row('状态', state ? <StateBadge state={state} error={error} /> : testing ? '测试中…' : '未连接')}
         {t &&
           row('上次测试', (
             <span className={t.ok ? 'ok-text' : 'err-text'} title={t.message}>

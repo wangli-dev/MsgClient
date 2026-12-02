@@ -1,7 +1,7 @@
 # 第三方软件声明
 
 MsgClient 自身以 [Apache License 2.0](LICENSE) 发布。下面列出它直接依赖的主要第三方软件及其许可证。
-许可证信息取自各软件包内附的许可证文件，核实日期为 2026-11-27，2026-11-29 补登 Kafka 相关依赖，2026-11-30 补登 RabbitMQ、RocketMQ 相关依赖。
+许可证信息取自各软件包内附的许可证文件，核实日期为 2026-11-27，2026-11-29 补登 Kafka 相关依赖，2026-11-30 补登 RabbitMQ、RocketMQ 相关依赖和串口、Modbus 相关依赖。
 
 ## 桌面端（Go）
 
@@ -24,6 +24,9 @@ MsgClient 自身以 [Apache License 2.0](LICENSE) 发布。下面列出它直接
 | rabbitmq/amqp091-go（RabbitMQ 客户端） | v1.17.0 | BSD-2-Clause |
 | apache/rocketmq-client-go（RocketMQ 客户端） | v2.1.2 | Apache-2.0 |
 | rocketmq-client-go 带进的间接依赖：BurntSushi/toml、emirpasic/gods、json-iterator/go、modern-go/concurrent、modern-go/reflect2、patrickmn/go-cache、pkg/errors、sirupsen/logrus、tidwall/gjson、tidwall/match、tidwall/pretty、google/uuid、go.uber.org/atomic、stathat.com/c/consistent、gopkg.in/natefinch/lumberjack.v2、golang/mock 等 | 各自的版本 | MIT、BSD-2-Clause、BSD-3-Clause、Apache-2.0 |
+| go.bug.st/serial（串口） | v1.8.0 | BSD-3-Clause |
+| goburrow/modbus（Modbus 客户端） | v0.1.0 | BSD-3-Clause |
+| goburrow/serial（goburrow/modbus 的串口依赖，间接依赖） | v0.1.0 | MIT |
 
 Paho 的两个库是双协议，本项目按 EDL-1.0（BSD 类）的条款使用。Redis 的 RESP 客户端和读 MQTTX 数据库用的 SQLite 读取器都是本项目自己写的，没有引入第三方库。
 

@@ -4,7 +4,7 @@
 // 哪一列开着、多宽、右边显示哪一页都记着。抽屉是推开内容的，互相不遮挡。窗口不够宽、四列放不下时让位的是连接抽屉：它先收起来，
 // 需要时从图标栏叫出来，浮在主题抽屉上面，选完连接自己收回；窗口拉宽、放得下了，它自动回到并排的位置。
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { clamp, errMsg, svc } from '../api'
+import { clamp, dropPayloads, errMsg, svc } from '../api'
 import { fmtBytes, fmtNum, fmtRate } from '../format'
 import { defaultUi, useStore, type MainPane } from '../store'
 import { useTree } from '../tree'
@@ -44,6 +44,7 @@ export function SessionView({ connId }: { connId: string }) {
   const setEditing = useStore((s) => s.setEditing)
   const layout = useStore((s) => s.settings?.layout)
   const refreshMs = useStore((s) => s.settings?.uiRefreshMs ?? 250)
+  const clearSeq = useStore((s) => s.clears[connId] ?? 0)
   const treeLast = useStore((s) => s.settings?.treeLast ?? false)
   const defaultRates = useStore((s) => s.settings?.treeRates ?? false)
   const model = useTree(connId)
@@ -54,6 +55,10 @@ export function SessionView({ connId }: { connId: string }) {
   const [latest, setLatest] = useState<MessageDetail | null>(null)
   // 用户在消息列表里点了一条消息时，详情停在它上面
   const [pinnedSeq, setPinnedSeq] = useState(0)
+  // 详情是不是暂停刷新了：暂停时手上那条不换，继续时再取最新的
+  const [detailPaused, setDetailPaused] = useState(false)
+  const pausedRef = useRef(false)
+  pausedRef.current = detailPaused
   const [filterOpen, setFilterOpen] = useState(false)
   // 服务器上的主题列表（挑着订阅用）和字段翻译规则这两个窗口
   const [topicsOpen, setTopicsOpen] = useState(false)
@@ -190,7 +195,8 @@ export function SessionView({ connId }: { connId: string }) {
   // Ctrl+F 把焦点送到主题抽屉的过滤框上，抽屉没开就先打开
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
-      if (!(e.ctrlKey || e.metaKey) || e.key.toLowerCase() !== 'f') return
+      // 带 Shift 的是 Ctrl+Shift+F，归详情里的查找框
+      if (!(e.ctrlKey || e.metaKey) || e.shiftKey || e.key.toLowerCase() !== 'f') return
       const tag = ((e.target as HTMLElement).tagName ?? '').toLowerCase()
       // 已经在输入框里的时候，留给浏览器自己处理
       if (tag === 'input' || tag === 'textarea') return
@@ -207,14 +213,16 @@ export function SessionView({ connId }: { connId: string }) {
 
   // 详情跟着选中主题名下最新的一条消息走，定时去取。手上那条还是最新的时桌面端只回一个很小的应答。
   // 没有选中任何主题时不取：右边不放一条不知道属于哪个主题的消息
+  // 暂停着的时候，换了主题仍然把那个主题当前最新的一条取回来一次，只是之后不再跟着换
   useEffect(() => {
     let stopped = false
     let running = false
+    let primed = false
     lastSeq.current = 0
     setLatest(null)
     if (!nodeId) return
     const tick = async () => {
-      if (running || stopped) return
+      if (running || stopped || (pausedRef.current && primed)) return
       running = true
       try {
         const d = await svc.LatestMessage(connId, nodeId, lastSeq.current)
@@ -226,6 +234,7 @@ export function SessionView({ connId }: { connId: string }) {
         // 连接关闭了
       } finally {
         running = false
+        primed = true
       }
     }
     void tick()
@@ -234,7 +243,21 @@ export function SessionView({ connId }: { connId: string }) {
       stopped = true
       window.clearInterval(timer)
     }
-  }, [connId, nodeId, refreshMs])
+  }, [connId, nodeId, refreshMs, clearSeq])
+
+  // 消息被清空（整条连接或者某个范围）之后：停在那一条上的消息已经没了，取过的内容缓存也作废
+  useEffect(() => {
+    if (clearSeq === 0) return
+    dropPayloads(connId)
+    setPinnedSeq(0)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [clearSeq])
+
+  /** 暂停或者继续详情的刷新。继续的时候把手上那条作废，下一次轮询就把最新的取回来。 */
+  const toggleDetailPause = () => {
+    if (detailPaused) lastSeq.current = 0
+    setDetailPaused(!detailPaused)
+  }
 
   const subscribe = async (filter: string, qos = 0) => {
     const f = filter.trim()
@@ -587,7 +610,6 @@ export function SessionView({ connId }: { connId: string }) {
               onSubscribe={onSubscribe}
               onUnsubscribe={onUnsubscribe}
               onOpenTopics={() => setTopicsOpen(true)}
-              onMapping={onMapping}
               onExport={onExportNode}
               onClearBranch={(node) => void clearBranch(node)}
               onShowMessages={(node) => {
@@ -657,6 +679,8 @@ export function SessionView({ connId }: { connId: string }) {
                     node={selected}
                     latest={latest}
                     pinnedSeq={pinnedSeq}
+                    paused={detailPaused}
+                    onTogglePause={toggleDetailPause}
                     onUnpin={() => setPinnedSeq(0)}
                     onPickTopic={(full) => void onPickTopic(full)}
                     onReuse={onReuse}
@@ -704,6 +728,9 @@ export function SessionView({ connId }: { connId: string }) {
                 onHistoryToggle={(open) => {
                   if (open && publishH < 380) saveLayout({ publish: 380 })
                 }}
+                // 内容框上面的横杠调的也是抽屉的高度
+                height={publishH}
+                onResize={(size) => saveLayout({ publish: clamp(size, LAYOUT_LIMITS.publish[0], LAYOUT_LIMITS.publish[1]) })}
               />
             </Drawer>
           </div>

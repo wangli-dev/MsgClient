@@ -145,8 +145,6 @@ pre {
    各个列表的偶数行铺一层很淡的底色，看长列表时不容易串行。
    这些规则要排在各列表自己的悬停、选中规则前面，悬停和选中的底色才能盖住它。
    主题树和消息列表是按需渲染的，行的奇偶按它在数据里的序号算，滚动时不会跳。 */
-.tree-row.is-odd,
-.msg-row.is-odd,
 .conn-item.is-odd,
 .history-item:nth-child(even) {
   background: var(--zebra);
@@ -332,6 +330,59 @@ summary.btn {
 .icon-btn.is-active {
   color: var(--accent);
   background: var(--accent-soft);
+}
+
+/* 主题后面的“复制”小图标：平时是次要文字的颜色，看得出在那儿，又不抢主题；停下来变亮，复制好了变成绿色的对勾 */
+.copy-btn {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--fg-1);
+  cursor: pointer;
+}
+
+.copy-btn:hover {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.copy-btn.is-done {
+  color: var(--ok);
+}
+
+.copy-btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+/* 行里的间距是给文字和文字留的，复制图标紧挨着前面的主题就行：各个地方按各自的间距往回贴一点 */
+.detail-topic .copy-btn,
+.publish-row .copy-btn {
+  margin-left: -5px;
+}
+
+.hover-card-head .copy-btn {
+  margin-left: -6px;
+}
+
+.history-item .copy-btn {
+  margin-left: -3px;
+}
+
+/* 列表里的一行只有二十来像素高，图标跟着小一号 */
+.tree-line .copy-btn,
+.tree-current .copy-btn,
+.msg-row .copy-btn,
+.history-item .copy-btn {
+  width: 18px;
+  height: 18px;
 }
 
 .input {
@@ -844,6 +895,122 @@ summary.btn {
 
 .dialog-note {
   margin: -4px 0 10px;
+}
+
+.grid-4 {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 0 12px;
+}
+
+/* 编辑窗口里串口名下面列出来的串口：点一下填进上面的输入框 */
+.port-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 2px;
+}
+
+.port-chip {
+  height: 24px;
+  padding: 0 11px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--bg);
+  color: var(--fg-1);
+  font-family: var(--mono);
+  font-size: 12.5px;
+  cursor: pointer;
+  transition: background 0.12s, color 0.12s, border-color 0.12s;
+}
+
+.port-chip:hover {
+  color: var(--fg);
+  background: var(--bg-3);
+}
+
+.port-chip.is-on {
+  color: var(--accent);
+  background: var(--accent-soft);
+  border-color: transparent;
+}
+
+/* 编辑窗口里 Modbus 的采集点表 */
+.point-box {
+  padding: 6px 8px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--bg);
+}
+
+.point-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12.5px;
+}
+
+.point-table th {
+  padding: 2px 4px 7px;
+  text-align: left;
+  font-weight: 500;
+  color: var(--fg-2);
+  white-space: nowrap;
+}
+
+.point-table td {
+  padding: 3px;
+  vertical-align: middle;
+}
+
+.point-table .input {
+  height: 26px;
+  padding: 0 7px;
+}
+
+/* 名字那一列吃剩下的宽度，其余各列定宽，免得名字把别的列挤没 */
+.point-table th:nth-child(2),
+.point-table td:nth-child(2) {
+  width: 62px;
+}
+
+.point-table th:nth-child(3),
+.point-table td:nth-child(3) {
+  width: 122px;
+}
+
+.point-table th:nth-child(4),
+.point-table td:nth-child(4) {
+  width: 76px;
+}
+
+.point-table th:nth-child(5),
+.point-table td:nth-child(5) {
+  width: 128px;
+}
+
+.point-table th:nth-child(6),
+.point-table td:nth-child(6) {
+  width: 60px;
+}
+
+.point-table th:nth-child(7),
+.point-table td:nth-child(7) {
+  width: 84px;
+}
+
+.point-table th:last-child,
+.point-table td:last-child {
+  width: 28px;
+}
+
+.point-empty {
+  padding: 14px 6px !important;
+  text-align: center;
+  color: var(--fg-2);
+}
+
+.point-actions {
+  margin-top: 8px;
 }
 
 .tag-latency {

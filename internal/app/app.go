@@ -12,10 +12,12 @@ import (
 
 	"github.com/wangli-dev/MsgClient/internal/adapter"
 	"github.com/wangli-dev/MsgClient/internal/adapter/kafka"
+	"github.com/wangli-dev/MsgClient/internal/adapter/modbus"
 	"github.com/wangli-dev/MsgClient/internal/adapter/mqtt"
 	"github.com/wangli-dev/MsgClient/internal/adapter/rabbitmq"
 	"github.com/wangli-dev/MsgClient/internal/adapter/redis"
 	"github.com/wangli-dev/MsgClient/internal/adapter/rocketmq"
+	"github.com/wangli-dev/MsgClient/internal/adapter/serial"
 	"github.com/wangli-dev/MsgClient/internal/adapter/ws"
 	"github.com/wangli-dev/MsgClient/internal/core"
 )
@@ -154,7 +156,7 @@ func (a *App) SaveConnection(conn Connection, password string) error {
 			return err
 		}
 	default:
-		// Redis、RabbitMQ、RocketMQ 的参数检查放在 protocols.go 里
+		// Redis、RabbitMQ、RocketMQ、串口、Modbus 的参数检查放在 protocols.go 里
 		if err := checkProtocol(conn); err != nil {
 			return err
 		}
@@ -341,6 +343,14 @@ func probeConnection(ctx context.Context, c Connection, password string) adapter
 		return rabbitmq.Probe(ctx, cfg)
 	case ProtocolRocketMQ:
 		return rocketmq.Probe(ctx, rocketConfig(c, password))
+	case ProtocolSerial:
+		return serial.Probe(ctx, serialConfig(c))
+	case ProtocolModbus:
+		// 界面上还没保存的参数也要先核对数值的范围，超了会在换算时被悄悄截掉，测的就是另一个从站了
+		if err := checkModbusValues(c); err != nil {
+			return adapter.ProbeReport{OK: false, Message: err.Error()}
+		}
+		return modbus.Probe(ctx, modbusConfig(c))
 	}
 	cfg, err := mqttConfig(c, password)
 	if err != nil {
@@ -500,6 +510,16 @@ func (a *App) Subscribe(id, filter string, qos byte) error {
 	if !ok {
 		return fmt.Errorf("连接还没有建立")
 	}
+	if s.conn.Protocol == ProtocolMQTT {
+		// MQTT 只发真正需要的订阅：新加的这个要是已经被别的订阅覆盖，就不再重复发（见 subs.go）
+		changes, err := s.syncSubs(sess, conn.Subscriptions, s.listeningClientEvents())
+		s.logSubChanges(changes)
+		if err != nil {
+			s.logTopic(LogSub, LogFault, filter, "订阅失败："+err.Error())
+			return err
+		}
+		return nil
+	}
 	if err := sess.Subscribe(filter, qos); err != nil {
 		s.logTopic(LogSub, LogFault, filter, "订阅失败："+err.Error())
 		return err
@@ -530,6 +550,20 @@ func (a *App) Unsubscribe(id, filter string) error {
 	if !ok {
 		return fmt.Errorf("连接还没有建立")
 	}
+	if s.conn.Protocol == ProtocolMQTT {
+		// MQTT 退掉一个订阅之后，原来被它覆盖着的订阅要补上（见 subs.go）
+		wasSent := s.subWasSent(filter)
+		changes, err := s.syncSubs(sess, conn.Subscriptions, s.listeningClientEvents())
+		s.logSubChanges(changes)
+		if err != nil {
+			s.logTopic(LogSub, LogFault, filter, "取消订阅失败："+err.Error())
+			return err
+		}
+		if !wasSent {
+			s.logTopic(LogSub, LogInfo, filter, "已取消订阅（它原来被别的订阅覆盖着，没有单独订阅过）")
+		}
+		return nil
+	}
 	if err := sess.Unsubscribe(filter); err != nil {
 		s.logTopic(LogSub, LogFault, filter, "取消订阅失败："+err.Error())
 		return err
@@ -553,8 +587,8 @@ func (a *App) Publish(id string, req PublishRequest) (PublishRecord, error) {
 	if err != nil {
 		return PublishRecord{}, err
 	}
-	if req.Topic == "" && s.conn.Protocol == ProtocolWS {
-		// 只有通用 WebSocket 没有主题；Kafka 发往一个主题，别的协议发往一个主题过滤器
+	if req.Topic == "" && (s.conn.Protocol == ProtocolWS || s.conn.Protocol == ProtocolSerial) {
+		// 只有通用 WebSocket 和串口没有主题：Kafka 发往一个主题，别的协议发往一个主题过滤器
 	} else if req.Topic == "" {
 		return PublishRecord{}, fmt.Errorf("主题不能为空")
 	}
@@ -584,6 +618,9 @@ func (a *App) Publish(id string, req PublishRequest) (PublishRecord, error) {
 		if s.conn.Protocol == ProtocolWS {
 			// 通用 WebSocket 没有主题，也收不到自己发出去的帧，发出去的内容统一记在 out 下面，方便对照
 			out.Addr = ws.Outbound
+		} else if s.conn.Protocol == ProtocolSerial {
+			// 串口收到什么由对端决定，主题栏里写了什么都照样原样写出去；发出去的内容统一记在 tx 下面，和收到的 rx 对照
+			out.Addr = serial.Outbound
 		}
 		// 保留标志不带上去：往一个主题发空的保留消息是为了清除保留，树上不该因此把它标成保留消息
 		s.pipe.Push(out)
@@ -636,6 +673,13 @@ func (a *App) SetFilter(id string, f core.CaptureFilter) error {
 	return nil
 }
 
+// ClearEvent 是“这个连接的消息被清空了”的事件：界面上的消息列表、详情都跟着重来一遍，
+// 不然它们手里还留着已经被清掉的消息。
+type ClearEvent struct {
+	ConnID string `json:"connId"` // 连接编号
+	Node   uint64 `json:"node"`   // 被清空的节点，0 表示整条连接
+}
+
 // ClearMessages 清空一个连接的主题树和收到的历史消息，发送历史不受影响。
 func (a *App) ClearMessages(id string) error {
 	s, err := a.session(id)
@@ -646,6 +690,7 @@ func (a *App) ClearMessages(id string) error {
 		st.Clear()
 		t.Reset()
 	})
+	a.emit("session:clear", ClearEvent{ConnID: id, Node: 0})
 	// 树整个换掉了，原来盯着的那批节点编号都不作数了
 	s.mu.Lock()
 	s.watched = make(map[uint64]watchInfo)

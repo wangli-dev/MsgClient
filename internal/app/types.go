@@ -15,6 +15,8 @@ const (
 	ProtocolRedis    = "redis"    // Redis：订阅发布订阅的频道，或者读取数据流
 	ProtocolRabbitMQ = "rabbitmq" // RabbitMQ：用临时队列绑定交换机，或者消费已有的队列
 	ProtocolRocketMQ = "rocketmq" // RocketMQ：按消费组消费选定的主题
+	ProtocolSerial   = "serial"   // 串口：把收到的字节按规则切成一帧一帧的消息
+	ProtocolModbus   = "modbus"   // Modbus：按采集点轮询从站，也能往从站里写
 )
 
 // KV 是一对键值，用于请求头这类需要保持顺序、可以增删的列表。
@@ -116,11 +118,45 @@ type RocketConfig struct {
 	AccessKey string   `json:"accessKey"` // ACL 的 AccessKey，为空表示不认证
 }
 
+// SerialConfig 是串口连接的参数。为 0 或者空的项按默认值算。
+type SerialConfig struct {
+	Port      string `json:"port"`      // 串口名，例如 COM3
+	Baud      int    `json:"baud"`      // 波特率，0 当作 115200
+	DataBits  int    `json:"dataBits"`  // 数据位 5 到 8，0 当作 8
+	Parity    string `json:"parity"`    // 校验位：N 不校验（默认）、E 偶校验、O 奇校验
+	StopBits  int    `json:"stopBits"`  // 停止位，1（默认）或 2
+	Frame     string `json:"frame"`     // 分帧方式：idle 按空闲时间（默认）、delimiter 按分隔符、length 定长
+	Delimiter string `json:"delimiter"` // 分隔符的十六进制写法，例如 0D0A；按分隔符分帧时用
+	IdleMs    int    `json:"idleMs"`    // 空闲多少毫秒算一帧结束，0 当作 30
+	Length    int    `json:"length"`    // 定长分帧时每帧的字节数
+}
+
+// ModbusPoint 是 Modbus 的一个采集点：从哪个从站的哪张表、哪个地址开始读，读几个什么类型的值，多久读一次。
+// Count 和 IntervalMs 为 0 时当作 1 和 1000。
+type ModbusPoint struct {
+	Name       string `json:"name"`       // 名字，只用来在界面上区分，可以为空
+	Unit       int    `json:"unit"`       // 从站地址，0 到 247
+	Table      string `json:"table"`      // 读哪张表：holding 保持寄存器、input 输入寄存器、coil 线圈、discrete 离散输入
+	Address    int    `json:"address"`    // 起始地址，0 到 65535，十进制
+	Type       string `json:"type"`       // 寄存器每个值的类型：u16（默认）、s16、u32、s32、f32；线圈和离散量留空
+	Count      int    `json:"count"`      // 读几个值，0 当作 1；32 位的类型每个值占 2 个寄存器
+	IntervalMs int    `json:"intervalMs"` // 多久读一次，毫秒；0 当作 1000，最小 100
+}
+
+// ModbusConfig 是 Modbus 连接的参数。
+type ModbusConfig struct {
+	Mode    string        `json:"mode"`    // tcp（默认）走网线，Modbus TCP；rtu 走串口，Modbus RTU
+	Address string        `json:"address"` // tcp：从站的地址，主机:端口，端口省略时是 502
+	Serial  SerialConfig  `json:"serial"`  // rtu：用的串口和参数。只看串口名、波特率、数据位、校验位、停止位，波特率没填时是 9600
+	Timeout int           `json:"timeout"` // 等从站应答的时间，毫秒，0 当作 1000
+	Points  []ModbusPoint `json:"points"`  // 采集点，至少一个
+}
+
 // Connection 是一条连接的配置。
 type Connection struct {
 	ID            string              `json:"id"`
 	Name          string              `json:"name"`
-	Protocol      string              `json:"protocol"` // mqtt、ws、kafka、redis、rabbitmq 或 rocketmq
+	Protocol      string              `json:"protocol"` // mqtt、ws、kafka、redis、rabbitmq、rocketmq、serial 或 modbus
 	Icon          string              `json:"icon"`     // 图标名
 	Color         string              `json:"color"`    // 图标颜色，#RRGGBB
 	MQTT          MQTTConfig          `json:"mqtt"`
@@ -129,6 +165,8 @@ type Connection struct {
 	Redis         RedisConfig         `json:"redis"`
 	Rabbit        RabbitConfig        `json:"rabbitmq"`
 	Rocket        RocketConfig        `json:"rocketmq"`
+	Serial        SerialConfig        `json:"serial"`
+	Modbus        ModbusConfig        `json:"modbus"`
 	Subscriptions []Subscription      `json:"subscriptions"` // 连接后自动订阅
 	Store         core.StoreConfig    `json:"store"`         // 历史消息存储设置，零值表示用默认
 	Filter        core.CaptureFilter  `json:"filter"`        // 采集过滤条件
@@ -161,21 +199,22 @@ var HighlightColors = func() map[string]bool {
 
 // Settings 是全局设置。
 type Settings struct {
-	Theme         string           `json:"theme"`         // system、light 或 dark
-	Language      string           `json:"language"`      // zh 或 en
-	Store         core.StoreConfig `json:"store"`         // 新连接的默认存储设置
-	HideSysTopics bool             `json:"hideSysTopics"` // 主题树里隐藏 $ 开头的系统主题
-	UiRefreshMs   int              `json:"uiRefreshMs"`   // 界面刷新间隔，毫秒
-	TreeCounts    bool             `json:"treeCounts"`    // 新打开的连接是否显示各主题的消息数
-	TreeRates     bool             `json:"treeRates"`     // 新打开的连接是否统计各主题的频率
-	TreeLast      bool             `json:"treeLast"`      // 主题树的每一行下面是否显示名下最新的一条消息。默认关着，关着时一行只有一个主题
-	DetailDepth   int              `json:"detailDepth"`   // 消息详情里的 JSON 默认展开到第几层，更深的层不格式化
-	DetailLines   bool             `json:"detailLines"`   // 消息详情的格式化视图里是否显示行号
-	DetailZebra   bool             `json:"detailZebra"`   // 消息详情的格式化视图里是否隔行加深底色
-	Highlights    []Highlight      `json:"highlights"`    // 消息详情里要着色高亮的文字
+	Theme          string           `json:"theme"`          // system、light 或 dark
+	Language       string           `json:"language"`       // zh 或 en
+	Store          core.StoreConfig `json:"store"`          // 新连接的默认存储设置
+	HideSysTopics  bool             `json:"hideSysTopics"`  // 主题树里隐藏 $ 开头的系统主题
+	UiRefreshMs    int              `json:"uiRefreshMs"`    // 界面刷新间隔，毫秒
+	TreeCounts     bool             `json:"treeCounts"`     // 新打开的连接是否显示各主题的消息数
+	TreeRates      bool             `json:"treeRates"`      // 新打开的连接是否统计各主题的频率
+	TreeLast       bool             `json:"treeLast"`       // 主题树的每一行下面是否显示名下最新的一条消息。默认关着，关着时一行只有一个主题
+	DetailDepth    int              `json:"detailDepth"`    // 消息详情里的 JSON 默认展开到第几层，更深的层不格式化
+	DetailLinesOff bool             `json:"detailLinesOff"` // 消息详情的格式化视图里不显示行号。行号默认是显示的，所以这一项记“不显示”
+	DetailZebra    bool             `json:"detailZebra"`    // 消息详情的格式化视图里是否隔行加深底色
+	Highlights     []Highlight      `json:"highlights"`     // 消息详情里要着色高亮的文字
 	// 消息列表的显示方式
 	MsgDesc      bool   `json:"msgDesc"`      // 最新的排在最上面（时间倒序）；关着时最新的在下面
 	MsgContent   bool   `json:"msgContent"`   // 每一行是否显示消息内容
+	MsgTopic     bool   `json:"msgTopic"`     // 每一行是否标出主题。选的是父主题、或者不显示内容时一定要标，不看这一项
 	MsgFont      int    `json:"msgFont"`      // 消息列表的字号，磅
 	MsgLen       int    `json:"msgLen"`       // 一行里最多显示多少个字符的内容，超出的截掉
 	MsgHover     bool   `json:"msgHover"`     // 鼠标停在一行上时是否浮出完整内容
@@ -191,6 +230,8 @@ type Layout struct {
 	WindowX       int    `json:"windowX"` // 窗口左上角在屏幕上的位置
 	WindowY       int    `json:"windowY"`
 	Maximized     bool   `json:"maximized"`     // 关闭时窗口是不是最大化着
+	MaxCenterX    int    `json:"maxCenterX"`    // 上次最大化时窗口中心所在的点，横坐标；下次打开时窗口开在这个点所在的屏幕上。没记过时为 0
+	MaxCenterY    int    `json:"maxCenterY"`    // 同上，纵坐标
 	Sidebar       int    `json:"sidebar"`       // 连接抽屉的宽度
 	Tree          int    `json:"tree"`          // 主题抽屉的宽度
 	Messages      int    `json:"messages"`      // 消息抽屉的宽度
@@ -209,9 +250,9 @@ func DefaultSettings() Settings {
 		Theme: "system", Language: "zh", Store: core.DefaultStoreConfig(), HideSysTopics: false, UiRefreshMs: 250,
 		// 各主题的消息数本来就有，显示出来不额外花力气；频率要每秒扫一遍活跃节点，默认关着
 		TreeCounts: true, TreeRates: false, TreeLast: false, DetailDepth: 3,
-		// 消息列表默认最新的在上面、显示内容；悬浮卡片也开着，嫌它挡东西可以在消息抽屉里关掉。
+		// 消息列表默认最新的在上面、显示内容、标出主题；悬浮卡片也开着，嫌它挡东西可以在消息抽屉里关掉。
 		// 桌面端的缩略内容最多留 240 个字符，所以内容的长度最多也设到 240
-		MsgDesc: true, MsgContent: true, MsgFont: 13, MsgLen: 120, MsgHover: true,
+		MsgDesc: true, MsgContent: true, MsgTopic: true, MsgFont: 13, MsgLen: 120, MsgHover: true,
 		Highlights: []Highlight{},
 	}
 }

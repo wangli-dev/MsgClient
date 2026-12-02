@@ -6,7 +6,7 @@ import { fmtAgo, fmtBytes, fmtNum, fmtRate, fmtTime } from '../format'
 import { useStore } from '../store'
 import { branchFilter, canSubscribe, type MessageDigest, type MessageDetail, type MessageInfo, type NodeInfo, type SessionStats } from '../types'
 import { DigestText, TopicPath } from './bits'
-import { Button } from './ui'
+import { Button, CopyButton } from './ui'
 
 interface Props {
   connId: string
@@ -125,8 +125,13 @@ export function Overview({ connId, node, stats, latest, onOpenMain, onOpenMessag
       <div className="hero">
         <div className="hero-head">
           <span className="hero-label">{node ? '当前主题' : '还没有选中主题'}</span>
-          {/* 完整的主题写在这上面，不只有最后一段 */}
-          {node && <TopicPath topic={node.full} className="hero-path mono" />}
+          {/* 完整的主题写在这上面，不只有最后一段；主题后面跟一个复制的小图标 */}
+          {node && (
+            <div className="hero-topic">
+              <TopicPath topic={node.full} className="hero-path mono" />
+              <CopyButton text={node.full} />
+            </div>
+          )}
           {node && (
             <div className="hero-chips">
               <span className="chip" title="恰好发到这个主题的">
@@ -146,7 +151,14 @@ export function Overview({ connId, node, stats, latest, onOpenMain, onOpenMessag
         {info ? (
           <div className="hero-msg">
             <div className="hero-msg-head small">
-              {info.topic !== node?.full && <span className="mono ellipsis hero-msg-topic">{info.topic}</span>}
+              {/* 选的是父主题时写出这条消息属于哪个子主题，后面跟着复制的小图标 */}
+              {info.topic !== node?.full && (
+                <>
+                  <span className="mono ellipsis hero-msg-topic">{info.topic}</span>
+                  <CopyButton text={info.topic} />
+                </>
+              )}
+              <span className="spacer" />
               <span className="muted nowrap">
                 {fmtTime(info.recvAt, true)} · {fmtBytes(info.size)}
                 {info.latency >= 0 && ` · 延迟 ${info.latency < 1000 ? `${info.latency} 毫秒` : `${(info.latency / 1000).toFixed(1)} 秒`}`}
