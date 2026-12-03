@@ -522,79 +522,6 @@ export const TopicTree = memo(function TopicTree({
         />
         {query && <IconButton icon="close" title="清除" onClick={() => setQuery('')} />}
       </div>
-      {/* 订阅平时收着，只留一行“已订阅 N”：点开才列出每个订阅（点一个就只在树上显示它范围里的主题，小叉退订）。
-          添加订阅、服务器主题一直露在外面 */}
-      {(canSub || canList) && (
-        <div className="tree-subs-bar">
-          {canSub && (
-            <button type="button" className={'sub-toggle' + (subsOpen ? ' is-open' : '')} title={subsOpen ? '收起订阅列表' : '展开订阅列表'} onClick={toggleSubs}>
-              <Icon name={subsOpen ? 'chevronDown' : 'chevronRight'} size={12} />
-              已订阅 {subs.length}
-            </button>
-          )}
-          <span className="spacer" />
-          {canSub && (
-            <button type="button" className={'sub-chip sub-chip-add' + (adding ? ' is-on' : '')} title="添加一个订阅" onClick={() => setAdding((a) => !a)}>
-              <Icon name="plus" size={12} />
-              订阅
-            </button>
-          )}
-          {canList && (
-            <button type="button" className="sub-chip sub-chip-add" title="列出服务器上的全部主题，挑着订阅" onClick={onOpenTopics}>
-              <Icon name="list" size={12} />
-              服务器主题
-            </button>
-          )}
-        </div>
-      )}
-      {canSub && subsOpen && (
-        <div className="tree-subs">
-          {subs.map((s) => {
-            const scope = subScope(s.filter)
-            const on = scope !== '' && query.trim() === scope
-            return (
-              <span key={s.filter} className={'sub-chip sub-chip-sub' + (on ? ' is-on' : '')}>
-                <button
-                  type="button"
-                  className="sub-chip-main mono"
-                  disabled={scope === ''}
-                  title={
-                    (s.qos > 0 ? `服务质量 ${s.qos}\n` : '') +
-                    (scope === ''
-                      ? `${s.filter}\n这个订阅管着全部主题，不用再筛`
-                      : `${s.filter}\n点一下只在树上显示这个订阅范围里的主题${on ? '，再点一下取消' : ''}`)
-                  }
-                  onClick={() => setQuery(on ? '' : scope)}
-                >
-                  {s.filter}
-                  {s.qos > 0 && <span className="sub-chip-q">q{s.qos}</span>}
-                </button>
-                <button type="button" className="sub-chip-x" title={`取消订阅 ${s.filter}`} onClick={() => onUnsubscribe(s.filter)}>
-                  <Icon name="close" size={11} />
-                </button>
-              </span>
-            )
-          })}
-        </div>
-      )}
-      {adding && (
-        <div className="tree-sub-add">
-          <input
-            className="input mono grow"
-            placeholder={subPlaceholder(protocol)}
-            spellCheck={false}
-            autoFocus
-            value={newSub}
-            disabled={!live}
-            onChange={(e) => setNewSub(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter') addSubscription()
-              if (e.key === 'Escape') setAdding(false)
-            }}
-          />
-          <IconButton icon="check" title="订阅上面填的过滤器" disabled={!live || newSub.trim() === ''} onClick={addSubscription} />
-        </div>
-      )}
       {/* 当前选中的主题写全，不只有最后一段：树上的名字只显示本级，看不出它在上面的哪一层 */}
       {selected && !searching && (
         <div className="tree-current" title={`双击复制\n${selected.full}`}>
@@ -719,6 +646,80 @@ export const TopicTree = memo(function TopicTree({
           })}
         </div>
       </div>
+
+      {/* 订阅平时收着，只留一行“已订阅 N”：点开才列出每个订阅（点一个就只在树上显示它范围里的主题，小叉退订）。
+          添加订阅、服务器主题一直露在外面 */}
+      {(canSub || canList) && (
+        <div className="tree-subs-bar">
+          {canSub && (
+            <button type="button" className={'sub-toggle' + (subsOpen ? ' is-open' : '')} title={subsOpen ? '收起订阅列表' : '展开订阅列表'} onClick={toggleSubs}>
+              <Icon name={subsOpen ? 'chevronDown' : 'chevronRight'} size={12} />
+              已订阅 {subs.length}
+            </button>
+          )}
+          <span className="spacer" />
+          {canSub && (
+            <button type="button" className={'sub-chip sub-chip-add' + (adding ? ' is-on' : '')} title="添加一个订阅" onClick={() => setAdding((a) => !a)}>
+              <Icon name="plus" size={12} />
+              订阅
+            </button>
+          )}
+          {canList && (
+            <button type="button" className="sub-chip sub-chip-add" title="列出服务器上的全部主题，挑着订阅" onClick={onOpenTopics}>
+              <Icon name="list" size={12} />
+              服务器主题
+            </button>
+          )}
+        </div>
+      )}
+      {canSub && subsOpen && (
+        <div className="tree-subs">
+          {subs.map((s) => {
+            const scope = subScope(s.filter)
+            const on = scope !== '' && query.trim() === scope
+            return (
+              <span key={s.filter} className={'sub-chip sub-chip-sub' + (on ? ' is-on' : '')}>
+                <button
+                  type="button"
+                  className="sub-chip-main mono"
+                  disabled={scope === ''}
+                  title={
+                    (s.qos > 0 ? `服务质量 ${s.qos}\n` : '') +
+                    (scope === ''
+                      ? `${s.filter}\n这个订阅管着全部主题，不用再筛`
+                      : `${s.filter}\n点一下只在树上显示这个订阅范围里的主题${on ? '，再点一下取消' : ''}`)
+                  }
+                  onClick={() => setQuery(on ? '' : scope)}
+                >
+                  {s.filter}
+                  {s.qos > 0 && <span className="sub-chip-q">q{s.qos}</span>}
+                </button>
+                <button type="button" className="sub-chip-x" title={`取消订阅 ${s.filter}`} onClick={() => onUnsubscribe(s.filter)}>
+                  <Icon name="close" size={11} />
+                </button>
+              </span>
+            )
+          })}
+        </div>
+      )}
+      {adding && (
+        <div className="tree-sub-add">
+          <input
+            className="input mono grow"
+            placeholder={subPlaceholder(protocol)}
+            spellCheck={false}
+            autoFocus
+            value={newSub}
+            disabled={!live}
+            onChange={(e) => setNewSub(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') addSubscription()
+              if (e.key === 'Escape') setAdding(false)
+            }}
+          />
+          <IconButton icon="check" title="订阅上面填的过滤器" disabled={!live || newSub.trim() === ''} onClick={addSubscription} />
+        </div>
+      )}
 
       {menu && <ContextMenu x={menu.x} y={menu.y} items={nodeMenu(menu.node, pins.includes(menu.node.full))} onClose={() => setMenu(null)} />}
     </div>

@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/wangli-dev/MsgClient/internal/adapter"
 	"github.com/wangli-dev/MsgClient/internal/adapter/kafka"
@@ -811,6 +812,92 @@ func (a *App) ListMessages(id string, node uint64, limit int) ([]MessageInfo, er
 	var out []MessageInfo
 	s.pipe.Read(func(t *core.Tree, st *core.Store) { out = toInfos(st.Newest(t.LeafIDs(node), limit)) })
 	return out, nil
+}
+
+// MessageMatch 是一条消息在内容里命中过滤关键字的结果。Snippet 是命中处附近的一段文字，界面上直接显示它。
+type MessageMatch struct {
+	Seq     uint64 `json:"seq"`
+	Snippet string `json:"snippet"`
+}
+
+// MatchMessages 在指定的消息里按内容查找关键字，返回命中的消息和命中处附近的一段内容。
+// 消息列表的过滤只看缩略内容（最多 240 个字符），后面的字段会漏掉；这里按完整载荷找。
+// seqs 是界面上正在显示的消息；query 不区分英文字母大小写。二进制消息不参与。
+func (a *App) MatchMessages(id string, seqs []uint64, query string) ([]MessageMatch, error) {
+	s, err := a.session(id)
+	if err != nil {
+		return nil, err
+	}
+	query = strings.TrimSpace(query)
+	if query == "" || len(seqs) == 0 {
+		return []MessageMatch{}, nil
+	}
+	// 界面上最多留几千条，再多就不找了，免得一次读太多
+	if len(seqs) > 8000 {
+		seqs = seqs[:8000]
+	}
+	lower := strings.ToLower(query)
+	ascii := isASCII(query)
+	out := make([]MessageMatch, 0)
+	s.pipe.Read(func(_ *core.Tree, st *core.Store) {
+		for _, seq := range seqs {
+			m := st.Get(seq)
+			if m == nil || core.IsBinary(m.Payload) {
+				continue
+			}
+			snippet, ok := matchSnippet(string(m.Payload), query, lower, ascii)
+			if ok {
+				out = append(out, MessageMatch{Seq: seq, Snippet: snippet})
+			}
+		}
+	})
+	return out, nil
+}
+
+// isASCII 判断字符串是不是全由 ASCII 字符组成。全是 ASCII 时可以做不区分大小写的匹配，别的文字按原样匹配。
+func isASCII(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] >= utf8.RuneSelf {
+			return false
+		}
+	}
+	return true
+}
+
+// matchSnippet 在一段文字里找关键字，返回命中处前后的一小段。lower 是 query 的小写，ascii 表示 query 是否全 ASCII。
+func matchSnippet(text, query, lower string, ascii bool) (string, bool) {
+	at := -1
+	if ascii {
+		at = strings.Index(strings.ToLower(text), lower)
+	} else {
+		at = strings.Index(text, query)
+	}
+	if at < 0 {
+		return "", false
+	}
+	const before, after = 80, 160
+	start, end := at-before, at+len(query)+after
+	if start < 0 {
+		start = 0
+	}
+	if end > len(text) {
+		end = len(text)
+	}
+	// 按字节切可能会切在汉字中间，往前、往后挪到完整的字符边界
+	for start > 0 && !utf8.RuneStart(text[start]) {
+		start--
+	}
+	for end < len(text) && !utf8.RuneStart(text[end]) {
+		end++
+	}
+	snippet := strings.NewReplacer("\n", " ", "\r", " ", "\t", " ").Replace(text[start:end])
+	if start > 0 {
+		snippet = "…" + snippet
+	}
+	if end < len(text) {
+		snippet += "…"
+	}
+	return snippet, true
 }
 
 // MessagesAfter 返回一个主题里流水号大于 afterSeq 的消息，按时间从旧到新，最多一批。

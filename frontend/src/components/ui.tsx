@@ -234,7 +234,7 @@ export function SegTabs<T extends string>({
   value,
   onChange,
 }: {
-  items: { value: T; label: string; title?: string; disabled?: boolean }[]
+  items: { value: T; label: string; title?: string; disabled?: boolean; dot?: boolean }[]
   value: T
   onChange: (v: T) => void
 }) {
@@ -250,6 +250,7 @@ export function SegTabs<T extends string>({
           onClick={() => onChange(it.value)}
         >
           {it.label}
+          {it.dot && <i className="seg-dot" title="有统计结果" />}
         </button>
       ))}
     </div>

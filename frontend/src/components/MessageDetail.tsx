@@ -681,19 +681,26 @@ function TreeRows({ model, view, lineNo, zebra, cur, onToggle, onExpand, onMenu 
             key={r.n}
             data-line={r.n}
             className={'j-line' + (zebra && i % 2 === 1 ? ' is-odd' : '') + (r.kind === 'inline' ? ' is-inline' : '') + (isCur ? ' is-cur' : '')}
-            style={{ paddingLeft: r.depth * 14 }}
             onContextMenu={ctx}
           >
+            {lineNo && <span className="j-ln">{r.n}</span>}
             <span className="j-gutter">
-              {lineNo && <span className="j-ln">{r.n}</span>}
+              {/* 缩进只加在箭头和内容上，行号固定在左边 */}
+              <span className="j-indent" style={{ width: r.depth * 14 }} />
               {r.kind === 'head' && (
                 <button
                   type="button"
                   className="j-twisty"
                   title={r.open ? '折起这个键下面的内容' : '展开这个键下面的内容'}
-                  onClick={() => r.open && onToggle(r.path, r.open)}
+                  onClick={() => onToggle(r.path, !!r.open)}
                 >
                   <Icon name={r.open ? 'chevronDown' : 'chevronRight'} size={12} />
+                </button>
+              )}
+              {/* 被收成一行的对象、数组：也给一个展开按钮，点了才列出全部 */}
+              {r.kind === 'inline' && (
+                <button type="button" className="j-twisty" title={r.big ? `${r.count} 项，点一下全部列出` : `${r.count} 项，点一下展开`} onClick={() => onExpand(r)}>
+                  <Icon name="chevronRight" size={12} />
                 </button>
               )}
             </span>

@@ -306,6 +306,15 @@ export function ListenClientEvents(id: string, on: boolean): $CancellablePromise
 }
 
 /**
+ * MatchMessages 在指定的消息里按内容查找关键字，返回命中的消息和命中处附近的一段内容。
+ * 消息列表的过滤只看缩略内容（最多 240 个字符），后面的字段会漏掉；这里按完整载荷找。
+ * seqs 是界面上正在显示的消息；query 不区分英文字母大小写。二进制消息不参与。
+ */
+export function MatchMessages(id: string, seqs: number[] | null, query: string): $CancellablePromise<$models.MessageMatch[] | null> {
+    return $Call.ByID(1469551497, id, seqs, query);
+}
+
+/**
  * MessageDigests 计算一批消息相对各自主题里上一条消息的变化。只对传进来的消息做解析，
  * 所以只有显示出来的那几行有开销。已经被淘汰出历史的消息不会出现在结果里。
  */

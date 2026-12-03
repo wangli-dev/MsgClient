@@ -51,6 +51,8 @@ export interface StoreState {
   clears: Record<string, number>
   /** 正在测试的连接，以桌面端发来的开始和结束事件为准。 */
   testing: Record<string, boolean>
+  /** 每个“连接:主题”现在有没有统计结果。统计页签上的小圆点看它。 */
+  statsReady: Record<string, boolean>
   /** 正在新建或编辑的连接，为空表示没有打开编辑窗口。 */
   editing: Connection | null
   settingsOpen: boolean
@@ -82,6 +84,8 @@ export interface StoreState {
   setUi: (id: string, patch: Partial<SessionUi>) => void
   /** 记下某个连接现在是不是在录制。值没变的时候什么都不做，不触发重画。 */
   markRecording: (id: string, on: boolean) => void
+  /** 记下一个“连接:主题”有没有统计结果。 */
+  markStats: (key: string, on: boolean) => void
   /** 改一项全局设置：界面立刻按新的来，然后存盘。 */
   saveSettings: (patch: Partial<Settings>) => Promise<void>
 }
@@ -120,6 +124,7 @@ export const useStore = create<StoreState>((set, get) => ({
   recording: {},
   clears: {},
   testing: {},
+  statsReady: {},
   editing: null,
   settingsOpen: false,
   theme: 'dark',
@@ -309,6 +314,11 @@ export const useStore = create<StoreState>((set, get) => ({
   markRecording: (id, on) => {
     if (useStore.getState().recording[id] === on) return
     set((s) => ({ recording: { ...s.recording, [id]: on } }))
+  },
+
+  markStats: (key, on) => {
+    if ((useStore.getState().statsReady[key] ?? false) === on) return
+    set((s) => ({ statsReady: { ...s.statsReady, [key]: on } }))
   },
 
   saveSettings: async (patch) => {

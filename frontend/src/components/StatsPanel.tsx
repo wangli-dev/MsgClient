@@ -78,6 +78,7 @@ function cacheKey(connId: string, nodeId: number, range: Range, fields: string[]
 export function StatsPanel({ connId, node, want }: Props) {
   const theme = useStore((s) => s.theme)
   const toast = useStore((s) => s.toast)
+  const markStats = useStore((s) => s.markStats)
   const [schema, setSchema] = useState<FieldInfo[] | null>(null)
   const [overflow, setOverflow] = useState(false)
   const [loadingSchema, setLoadingSchema] = useState(false)
@@ -136,7 +137,17 @@ export function StatsPanel({ connId, node, want }: Props) {
     // 之前算过同样的字段和条数：直接把结果放回去，切回来不用重算
     if (saved && saved.view === 'result' && saved.picked.length > 0) {
       const hit = statsCache.get(cacheKey(connId, nodeId, saved.range, saved.picked))
-      if (hit) setStats(hit)
+      if (hit) {
+        setStats(hit)
+        markStats(`${connId}:${nodeId}`, true)
+      }
+    }
+    // 上次选过字段但没有现成的结果：默认按上次的字段和条数直接统计
+    if (saved && saved.picked.length > 0) {
+      setView('result')
+      void start(saved.picked, saved.range)
+    } else {
+      markStats(`${connId}:${nodeId}`, false)
     }
     let cancelled = false
     setLoadingSchema(true)
@@ -161,25 +172,31 @@ export function StatsPanel({ connId, node, want }: Props) {
     writePref(connId, nodeId, { picked, range, series, view })
   }, [connId, nodeId, picked, range, series, view])
 
-  /** 统计选中的字段。which 是要统计的字段路径，为空表示用现在勾选的。之前算过一样的就不重算。 */
-  const start = async (which?: string[]) => {
+  /** 统计选中的字段。which 是要统计的字段路径，为空表示用现在勾选的；rangeOverride 用于刚恢复上次设置时按上次的条数算。
+   * 之前算过一样的就不重算。 */
+  const start = async (which?: string[], rangeOverride?: Range) => {
     const fields = which ?? picked
     if (!nodeId || fields.length === 0) return
-    const key = cacheKey(connId, nodeId, range, fields)
+    const useRange = rangeOverride ?? range
+    const mark = (on: boolean) => markStats(`${connId}:${nodeId}`, on)
+    const key = cacheKey(connId, nodeId, useRange, fields)
     const hit = statsCache.get(key)
     if (hit) {
       setStats(hit)
       setError('')
+      mark(true)
       return
     }
     setLoading(true)
     try {
-      const st = await svc.TopicStats(connId, nodeId, fields, Number(range))
+      const st = await svc.TopicStats(connId, nodeId, fields, Number(useRange))
       statsCache.set(key, st)
       setStats(st)
       setError('')
+      mark(true)
     } catch (e) {
       setError(errMsg(e))
+      mark(false)
     } finally {
       setLoading(false)
     }

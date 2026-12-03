@@ -34,6 +34,7 @@ export type {
     MessageDetail,
     MessageDigest,
     MessageInfo,
+    MessageMatch,
     MessagePage,
     ModbusConfig,
     ModbusPoint,

@@ -88,6 +88,8 @@ export const MessageList = memo(function MessageList({ connId, node, selectedSeq
   const [atEdge, setAtEdge] = useState(true)
   const [unseen, setUnseen] = useState(0)
   const [digests, setDigests] = useState<Map<number, MessageDigest>>(() => new Map())
+  // 在完整内容里命中的消息：流水号 → 命中处附近的一段文字。列表里的缩略内容只有前 240 个字符，后面的字段要靠桌面端在完整载荷里找
+  const [fieldHits, setFieldHits] = useState<Map<number, string>>(() => new Map())
   const [hover, setHover] = useState<{ msg: HoverMsg; el: HTMLElement } | null>(null)
   const [menu, setMenu] = useState<{ x: number; y: number; msg: MessageInfo } | null>(null)
   const lastSeq = useRef(0)
@@ -99,6 +101,8 @@ export const MessageList = memo(function MessageList({ connId, node, selectedSeq
   const digestTried = useRef(new Set<number>())
   // 换了主题、换了顺序就加一，之前发出的请求回来后对不上号就丢掉
   const gen = useRef(0)
+  // 完整内容查找的代号：字敲得快时，先发出去的请求回来后对不上号就丢掉
+  const matchGen = useRef(0)
   const hoverTimer = useRef(0)
   const autoScrollAt = useRef(0)
   // 上一回有多少条消息。时间倒序时新消息插在最上面，会把正看着的内容往下推，要把滚动位置补回来
@@ -205,7 +209,32 @@ export const MessageList = memo(function MessageList({ connId, node, selectedSeq
   }, [connId, nodeId, paused, refreshMs])
 
   const q = filter.trim().toLowerCase()
-  const matched = items.filter((m) => (dir === 'all' || m.out === (dir === 'out')) && (q === '' || m.preview.toLowerCase().includes(q) || m.topic.toLowerCase().includes(q) || (m.trans ?? '').toLowerCase().includes(q)))
+  // 过滤时让桌面端在完整内容里找一遍：列表只带了前 240 个字符，内容靠后的字段靠这里补上
+  useEffect(() => {
+    const query = filter.trim()
+    const g = (matchGen.current += 1)
+    if (query === '' || items.length === 0) {
+      setFieldHits(new Map())
+      return
+    }
+    // 每敲一个字就查一遍太费，停一下再查
+    const t = window.setTimeout(() => {
+      svc
+        .MatchMessages(connId, items.map((m) => m.seq), query)
+        .then((list) => {
+          if (g !== matchGen.current) return
+          setFieldHits(new Map((list ?? []).map((x) => [x.seq, x.snippet])))
+        })
+        .catch(() => {
+          if (g === matchGen.current) setFieldHits(new Map())
+        })
+    }, 180)
+    return () => window.clearTimeout(t)
+  }, [connId, filter, items])
+
+  const matched = items.filter(
+    (m) => (dir === 'all' || m.out === (dir === 'out')) && (q === '' || m.preview.toLowerCase().includes(q) || m.topic.toLowerCase().includes(q) || (m.trans ?? '').toLowerCase().includes(q) || fieldHits.has(m.seq)),
+  )
   // 没有配置发送时间字段时，显示这条消息和同一主题上一条之间隔了多久（和 MQTT Explorer 一样写在时间后面的括号里）
   const gaps = useMemo(() => {
     const out = new Map<number, number>()
@@ -438,7 +467,8 @@ export const MessageList = memo(function MessageList({ connId, node, selectedSeq
           {virtualItems.map((row) => {
             const m = shown[row.index]
             const d = showContent ? digests.get(m.seq) : undefined
-            const body = showContent ? snippet(m.preview || '(空)') : ''
+            // 完整内容里命中时用桌面端给的那一段，命中处才看得见；否则显示缩略内容
+            const body = showContent ? fieldHits.get(m.seq) || snippet(m.preview || '(空)') : ''
             // 主题这一格：选的是父主题时标出子主题（去掉上面已经显示的父主题那一段）；不显示内容时从头写全。
             // 选的是末级主题时主题都一样，默认也标出来，可以在“显示方式”里关掉
             const topicText = !showContent || !merged ? m.topic : m.topic.length > prefixLen ? m.topic.slice(prefixLen + 1) : '(本级)'

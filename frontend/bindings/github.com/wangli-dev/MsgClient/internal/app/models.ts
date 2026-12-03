@@ -837,6 +837,14 @@ export interface MessageInfo {
 }
 
 /**
+ * MessageMatch 是一条消息在内容里命中过滤关键字的结果。Snippet 是命中处附近的一段文字，界面上直接显示它。
+ */
+export interface MessageMatch {
+    "seq": number;
+    "snippet": string;
+}
+
+/**
  * MessagePage 是一批消息，以及其中最后一条的流水号。
  */
 export interface MessagePage {

@@ -210,6 +210,8 @@ export function SessionView({ connId }: { connId: string }) {
 
   const selected = model.selected ? (model.nodes.get(model.selected) ?? null) : null
   const nodeId = selected?.id ?? 0
+  // 当前主题有没有统计结果：统计页签上会亮一个小圆点
+  const statsDot = useStore((s) => s.statsReady[`${connId}:${nodeId}`] ?? false)
 
   // 详情跟着选中主题名下最新的一条消息走，定时去取。手上那条还是最新的时桌面端只回一个很小的应答。
   // 没有选中任何主题时不取：右边不放一条不知道属于哪个主题的消息
@@ -504,12 +506,11 @@ export function SessionView({ connId }: { connId: string }) {
         <RailButton icon="messages" label="消息" active={ui.messages} disabled={!selected} onClick={() => setUi(connId, { messages: !ui.messages })} />
         <i className="rail-sep" />
         <RailButton icon="panelRight" label="详情" active={ui.main && (ui.pane === 'detail' || ui.pane === 'stats')} onClick={() => toggleMain('detail', 'stats')} />
+        <RailButton icon="send" label="发布" active={ui.publish} onClick={() => setUi(connId, { publish: !ui.publish })} />
         <i className="rail-sep" />
         <RailButton icon="users" label="客户端" active={ui.main && ui.pane === 'clients'} onClick={() => toggleMain('clients')} />
         <RailButton icon="record" label="录制" active={ui.main && ui.pane === 'record'} live={recording} onClick={() => toggleMain('record')} />
         <RailButton icon="log" label="日志" active={ui.main && ui.pane === 'log'} onClick={() => toggleMain('log')} />
-        <i className="rail-sep" />
-        <RailButton icon="send" label="发布" active={ui.publish} onClick={() => setUi(connId, { publish: !ui.publish })} />
       </nav>
 
       <div className="workspace">
@@ -644,7 +645,7 @@ export function SessionView({ connId }: { connId: string }) {
                     onChange={(pane) => setUi(connId, { pane })}
                     items={[
                       { value: 'detail', label: '详情' },
-                      { value: 'stats', label: '统计' },
+                      { value: 'stats', label: '统计', dot: statsDot },
                       { value: 'clients', label: '客户端' },
                       { value: 'record', label: '录制' },
                       { value: 'log', label: '日志' },

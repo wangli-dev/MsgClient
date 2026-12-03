@@ -5,22 +5,22 @@
 
 :root,
 :root[data-theme='dark'] {
-  --canvas: #121215;
-  --card: #1d1d21;
+  --canvas: #0f1216;
+  --card: #1a1e25;
   --radius: 12px;
-  --shadow-soft: 0 1px 2px rgba(0, 0, 0, 0.25);
+  --shadow-soft: 0 1px 2px rgba(0, 0, 0, 0.35), 0 8px 24px rgba(0, 0, 0, 0.12);
   --live: #ef4444;
-  --ok-text: #4ade80;
+  --ok-text: #34d399;
   --shadow-float: 0 14px 36px rgba(0, 0, 0, 0.5);
 }
 
 :root[data-theme='light'] {
-  --canvas: #e6e6ea;
+  --canvas: #e8ecf2;
   --card: #ffffff;
-  --shadow-soft: 0 1px 3px rgba(0, 0, 0, 0.07);
+  --shadow-soft: 0 1px 2px rgba(16, 24, 40, 0.06), 0 8px 24px rgba(16, 24, 40, 0.05);
   --live: #ef4444;
-  --ok-text: #16a34a;
-  --shadow-float: 0 10px 28px rgba(15, 23, 42, 0.2);
+  --ok-text: #15803d;
+  --shadow-float: 0 10px 28px rgba(15, 23, 42, 0.18);
 }
 
 .session {
@@ -344,7 +344,7 @@
   flex: 1;
   min-height: 0;
   display: flex;
-  padding: 0 8px 8px 4px;
+  padding: 0 10px 10px 6px;
 }
 
 /* 抽屉是推开内容的：开着的时候占一块地方，关着的时候收回边上，宽度变成零 */
@@ -472,7 +472,7 @@
   display: flex;
   align-items: center;
   gap: 4px;
-  min-height: 40px;
+  min-height: 42px;
   padding: 4px 8px 4px 12px;
 }
 
@@ -2271,6 +2271,17 @@ button.topic-pop-item.is-active {
   box-shadow: none;
 }
 
+/* 页签上的小圆点：例如“统计”有结果时 */
+.seg-dot {
+  display: inline-block;
+  width: 5px;
+  height: 5px;
+  margin-left: 4px;
+  border-radius: 50%;
+  background: var(--accent);
+  vertical-align: 2px;
+}
+
 .stats-body {
   flex: 1;
   min-height: 0;
@@ -2309,13 +2320,14 @@ button.topic-pop-item.is-active {
   z-index: 1;
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 5px 10px;
+  gap: 6px;
+  padding: 3px 8px;
   border-bottom: 1px solid var(--line);
   background: var(--card);
   color: var(--fg-1);
   font-weight: 600;
-  font-size: 12.5px;
+  font-size: 12px;
+  line-height: 1.5;
   cursor: pointer;
 }
 
@@ -2329,16 +2341,18 @@ button.topic-pop-item.is-active {
 }
 
 .stat-row {
-  padding: 6px 10px;
+  padding: 4px 8px;
   border-bottom: 1px solid var(--line);
 }
 
 .stat-row.is-pick {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
   min-width: 0;
-  padding: 4px 10px 4px 26px;
+  padding: 2px 8px 2px 22px;
+  font-size: 12px;
+  line-height: 1.5;
   cursor: pointer;
 }
 
@@ -3551,12 +3565,17 @@ button.topic-pop-item.is-active {
   flex: none;
   display: inline-flex;
   align-items: center;
-  justify-content: flex-end;
+  justify-content: flex-start;
   gap: 3px;
-  width: 14px;
   margin-right: 6px;
   color: var(--fg-2);
   user-select: none;
+}
+
+/* 缩进：只把箭头和内容往右推，行号不动 */
+.j-indent {
+  flex: none;
+  display: inline-block;
 }
 
 .has-line-no .j-gutter {
@@ -3564,6 +3583,7 @@ button.topic-pop-item.is-active {
 }
 
 .j-ln {
+  flex: none;
   min-width: 30px;
   text-align: left;
   font-size: 11px;
