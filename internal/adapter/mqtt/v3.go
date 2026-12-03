@@ -133,7 +133,17 @@ func (s *v3Session) Subscribe(filter string, qos byte) error {
 	if !tok.WaitTimeout(opTimeout) {
 		return errors.New("订阅超时，连接恢复后会自动重试")
 	}
-	return tok.Error()
+	if err := tok.Error(); err != nil {
+		return err
+	}
+	// MQTT 3.1.1 的订阅失败是放在 SUBACK 的应答码里（0x80），令牌本身不报错，要自己看。
+	// 不看的话 Broker 拒绝了 # 也以为订上了，后面就不会退回到它覆盖着的窄订阅，消息一条都收不到
+	if st, ok := tok.(*pahov3.SubscribeToken); ok {
+		if code, granted := st.Result()[filter]; granted && code == 0x80 {
+			return errors.New("服务器拒绝了订阅：权限不够，或者不允许这个主题过滤器")
+		}
+	}
+	return nil
 }
 
 // Unsubscribe 取消一个过滤器。

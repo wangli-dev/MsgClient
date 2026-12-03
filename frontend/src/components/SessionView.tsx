@@ -509,7 +509,7 @@ export function SessionView({ connId }: { connId: string }) {
         <RailButton icon="record" label="录制" active={ui.main && ui.pane === 'record'} live={recording} onClick={() => toggleMain('record')} />
         <RailButton icon="log" label="日志" active={ui.main && ui.pane === 'log'} onClick={() => toggleMain('log')} />
         <i className="rail-sep" />
-        <RailButton icon="panelBottom" label="发布" active={ui.publish} onClick={() => setUi(connId, { publish: !ui.publish })} />
+        <RailButton icon="send" label="发布" active={ui.publish} onClick={() => setUi(connId, { publish: !ui.publish })} />
       </nav>
 
       <div className="workspace">

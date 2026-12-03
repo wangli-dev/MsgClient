@@ -4,7 +4,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { errMsg, svc } from '../api'
 import { fmtDateTime } from '../format'
 import { useStore } from '../store'
-import { addressOf, addressText, newConnection, type Connection, typeOf } from '../types'
+import { addressOf, addressText, groupOf, newConnection, type Connection, typeOf } from '../types'
 import { ImportDialog, type ImportSource } from './ImportDialog'
 import { Icon } from './Icon'
 import { askConfirm, Button, ConnectionIcon, ContextMenu, HoverCard, IconButton, Menu, StateBadge, useHoverAnchor, type MenuItem } from './ui'
@@ -89,7 +89,8 @@ export function ConnectionList({ embedded = false, onOpened }: ListProps) {
     const members = new Map<string, Connection[]>()
     if (grouping === 'type') {
       for (const c of shown) {
-        const name = typeOf(c)
+        // 分组标题只写协议，不带版本；版本照旧显示在连接的标签上
+        const name = groupOf(c)
         if (!members.has(name)) {
           members.set(name, [])
           names.push(name)
@@ -179,7 +180,7 @@ export function ConnectionList({ embedded = false, onOpened }: ListProps) {
     let index = -1
     if (target.startsWith('g:')) {
       const name = target.slice(2)
-      const mates = connections.filter((c) => c.id !== id && (grouping === 'custom' ? c.group === name : typeOf(c) === name))
+      const mates = connections.filter((c) => c.id !== id && (grouping === 'custom' ? c.group === name : groupOf(c) === name))
       const last = mates[mates.length - 1]
       index = last ? order.indexOf(last.id) + 1 : order.length
     } else {
@@ -259,7 +260,7 @@ export function ConnectionList({ embedded = false, onOpened }: ListProps) {
     const index = connections.findIndex((x) => x.id === c.id)
     const running = !!testing[c.id]
     const items: MenuItem[] = [
-      { label: '打开', icon: 'link', onClick: () => void openConn(c.id) },
+      { label: '打开', icon: 'open', onClick: () => void openConn(c.id) },
       { label: '编辑…', icon: 'edit', title: '可以查看和修改保存的密码', onClick: () => setEditing(structuredClone(c)) },
       {
         label: '创建副本',
@@ -267,9 +268,9 @@ export function ConnectionList({ embedded = false, onOpened }: ListProps) {
         title: '复制出一个一样的新连接，保存的密码也会复制',
         onClick: () => void run(async () => { await svc.DuplicateConnection(c.id); await refresh() }),
       },
-      { label: '复制配置（含密码）', icon: 'clipboard', onClick: () => doCopy(c, true) },
-      { label: '复制配置（不含密码）', icon: 'clipboard', onClick: () => doCopy(c, false) },
-      { label: running ? '取消测试' : '测试连接', icon: running ? 'close' : 'bolt', onClick: () => void toggleTest(c.id) },
+      { label: '复制配置（含密码）', icon: 'copy', onClick: () => doCopy(c, true) },
+      { label: '复制配置（不含密码）', icon: 'copy', onClick: () => doCopy(c, false) },
+      { label: running ? '取消测试' : '测试连接', icon: running ? 'stop' : 'bolt', onClick: () => void toggleTest(c.id) },
       { label: '上移', icon: 'arrowUp', disabled: index <= 0, onClick: () => void moveBy(c.id, -1) },
       { label: '下移', icon: 'arrowDown', disabled: index < 0 || index >= connections.length - 1, onClick: () => void moveBy(c.id, 1) },
     ]
@@ -515,7 +516,7 @@ function ConnItem({
   onDrop,
 }: ConnItemProps) {
   const t = c.lastTest
-  const hover = useHoverAnchor(280)
+  const hover = useHoverAnchor(120)
   return (
     <>
     <div

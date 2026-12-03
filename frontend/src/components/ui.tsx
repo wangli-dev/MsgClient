@@ -406,7 +406,7 @@ export function Drawer({ side, open, size, onResize, min = 200, max = 1200, clas
  * anchor 是触发卡片的那一个元素，为空表示没有卡片；bind 绑到可能触发卡片的元素上；
  * keep 在鼠标移进卡片时调用，卡片就不会因为离开了触发它的元素而收起；close 立刻收起卡片。
  * delay 是停多久才出来，默认 220 毫秒。 */
-export function useHoverAnchor(delay = 220) {
+export function useHoverAnchor(delay = 100) {
   const [anchor, setAnchor] = useState<HTMLElement | null>(null)
   const timer = useRef(0)
   const cancel = () => window.clearTimeout(timer.current)
@@ -422,7 +422,7 @@ export function useHoverAnchor(delay = 220) {
       onMouseLeave: () => {
         // 晚一点再收：从触发它的元素移到卡片上要跨过一条缝
         cancel()
-        timer.current = window.setTimeout(() => setAnchor(null), 180)
+        timer.current = window.setTimeout(() => setAnchor(null), 120)
       },
     },
     keep: cancel,
@@ -584,7 +584,27 @@ export function Popover({
 }) {
   const [open, setOpen] = useState(false)
   const ref = useRef<HTMLDivElement>(null)
+  const panelRef = useRef<HTMLDivElement>(null)
+  // 面板贴着按钮，靠近窗口下边或者右边时会被裁掉：量一下位置，往里挪到看得见的地方
+  const [shift, setShift] = useState({ x: 0, y: 0 })
   useDismiss(ref, open, () => setOpen(false))
+  useLayoutEffect(() => {
+    if (!open) {
+      setShift({ x: 0, y: 0 })
+      return
+    }
+    const el = panelRef.current
+    if (!el) return
+    const r = el.getBoundingClientRect()
+    const m = 8
+    let dx = 0
+    let dy = 0
+    if (r.bottom > window.innerHeight - m) dy = window.innerHeight - m - r.bottom
+    if (r.top + dy < m) dy = m - r.top
+    if (r.right > window.innerWidth - m) dx = window.innerWidth - m - r.right
+    if (r.left + dx < m) dx = m - r.left
+    setShift({ x: dx, y: dy })
+  }, [open])
   return (
     <div className={'anchor' + (right && !inset ? ' pop-right' : '') + (inset ? ' pop-inset' : '')} ref={ref}>
       <button type="button" data-pop-toggle className={'btn' + (active ? ' is-active' : '') + (label ? '' : ' icon-btn')} title={title} onClick={() => setOpen((o) => !o)}>
@@ -593,7 +613,7 @@ export function Popover({
         {label && <Icon name="chevronDown" size={12} />}
       </button>
       {open && (
-        <div className="popover settings-pop" style={width ? { width } : undefined}>
+        <div ref={panelRef} className="popover settings-pop" style={{ ...(width ? { width } : {}), transform: `translate(${shift.x}px, ${shift.y}px)` }}>
           {children}
         </div>
       )}

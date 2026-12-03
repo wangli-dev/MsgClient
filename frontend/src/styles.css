@@ -394,9 +394,37 @@ summary.btn {
   color: var(--fg);
   outline: none;
   min-width: 0;
+  transition: border-color 0.12s, box-shadow 0.12s;
+}
+
+.input::placeholder {
+  color: var(--fg-2);
+}
+
+.input:hover {
+  border-color: var(--fg-2);
 }
 
 .input:focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent-soft);
+}
+
+/* 下拉框：去掉系统自带的样子，换成和输入框一致的边框，右边画一个小箭头 */
+select.input {
+  appearance: none;
+  padding-right: 26px;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%2371717a' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 8px center;
+  cursor: pointer;
+}
+
+select.input:hover {
+  border-color: var(--fg-2);
+}
+
+select.input:focus {
   border-color: var(--accent);
   box-shadow: 0 0 0 2px var(--accent-soft);
 }
@@ -1295,6 +1323,8 @@ summary.btn {
   right: 0;
   top: 30px;
   min-width: 200px;
+  max-height: min(60vh, calc(100vh - 40px));
+  overflow: auto;
   padding: 5px;
   background: var(--card);
   border: 1px solid var(--line);
@@ -1338,6 +1368,27 @@ summary.btn {
   padding: 0 4px 0 2px;
   overflow-x: auto;
   overflow-y: hidden;
+}
+
+/* 页签右边的加号：新建一个空白页签 */
+.tab-add {
+  flex: none;
+  width: 26px;
+  height: 26px;
+  margin-left: 4px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--fg-1);
+  cursor: pointer;
+}
+
+.tab-add:hover {
+  background: var(--bg-3);
+  color: var(--fg);
 }
 
 /* 圆角的页签，选中的那一个下面有一条强调色的横线 */

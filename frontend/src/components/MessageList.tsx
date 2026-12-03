@@ -1,17 +1,17 @@
 // 消息抽屉：显示选中主题（含它所有下级）的历史消息，新消息到达时自动接在最新的一头。
 // 默认是收着的，要看的时候再抽出来。每一行显示时间、这条消息的内容、它的翻译和它相对上一条的变化，鼠标停上去浮出完整内容。
 // 默认最新的排在最上面（时间倒序），这几样显示方式都能改，改了记下来：顺序、显示不显示主题、显示不显示内容、字号、内容的长度、要不要悬浮预览。
-import { memo, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react'
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { useVirtualizer } from '@tanstack/react-virtual'
 import { loadPayload, svc } from '../api'
-import { decodeText, fmtBytes, fmtLatency, fmtNum, fmtRate, fmtTime } from '../format'
+import { decodeText, fmtBytes, fmtNum, fmtRate, fmtTime } from '../format'
 import { useStore } from '../store'
 import { type MessageDigest, type MessageInfo, type NodeInfo } from '../types'
 import { DigestLoading, DigestText, TopicPath } from './bits'
 import { MessagePopover, type HoverMsg } from './MessagePopover'
 import { Icon } from './Icon'
 import { LatencyControl } from './LatencyControl'
-import { ContextMenu, CopyButton, IconButton, Popover, SegTabs, Switch, type MenuItem } from './ui'
+import { ContextMenu, CopyButton, IconButton, Popover, Switch, type MenuItem } from './ui'
 
 interface Props {
   connId: string
@@ -31,7 +31,7 @@ interface Props {
 /** 列表里最多留多少条，超过后最早的被挤出去。 */
 const MAX_ITEMS = 5000
 /** 鼠标停多久才浮出内容，避免快速划过时一路都在取。 */
-const HOVER_MS = 180
+const HOVER_MS = 70
 /** 内容的长度能选的几档。桌面端的缩略内容最多留 240 个字符。 */
 const MSG_LENGTHS = [40, 80, 120, 200, 240]
 /** 字号能选的范围。 */
@@ -41,11 +41,27 @@ const FONT_MAX = 16
 /** 消息按方向筛选：全部、只看收到的、只看本机发出去的。 */
 type Direction = 'all' | 'in' | 'out'
 
-/** 粗估一段文字排出来大概有几个字宽：汉字算一个字，字母、数字算半个多。只用来判断内容算不算短，不用来定宽度。 */
-function estEm(text: string): number {
-  let n = 0
-  for (const ch of text) n += ch.charCodeAt(0) < 0x2e80 ? 0.6 : 1
-  return n
+/** 在文本里把命中的关键字标出来，过滤之后一眼能看到是哪里匹配上的。 */
+function HitText({ text, q }: { text: string; q: string }) {
+  if (!q) return <>{text}</>
+  const lower = text.toLowerCase()
+  const out: ReactNode[] = []
+  let at = 0
+  for (;;) {
+    const i = lower.indexOf(q, at)
+    if (i < 0) {
+      out.push(text.slice(at))
+      break
+    }
+    if (i > at) out.push(text.slice(at, i))
+    out.push(
+      <mark key={i} className="msg-hit">
+        {text.slice(i, i + q.length)}
+      </mark>,
+    )
+    at = i + q.length
+  }
+  return <>{out}</>
 }
 
 /** MessageList 显示一个主题的消息，可以暂停、按内容过滤。 */
@@ -88,8 +104,10 @@ export const MessageList = memo(function MessageList({ connId, node, selectedSeq
   // 上一回有多少条消息。时间倒序时新消息插在最上面，会把正看着的内容往下推，要把滚动位置补回来
   const prevCount = useRef(0)
 
-  // 行高跟着字号走
-  const ROW = font + 11
+  // 行高跟着字号走：上面一行是时间、标签和主题，下面最多两行内容
+  const HEAD_H = font + 12
+  const BODY_LH = Math.round(font * 1.45)
+  const ROW = showContent ? HEAD_H + BODY_LH * 2 + 8 : HEAD_H + 8
 
   const hideHover = () => {
     window.clearTimeout(hoverTimer.current)
@@ -188,6 +206,17 @@ export const MessageList = memo(function MessageList({ connId, node, selectedSeq
 
   const q = filter.trim().toLowerCase()
   const matched = items.filter((m) => (dir === 'all' || m.out === (dir === 'out')) && (q === '' || m.preview.toLowerCase().includes(q) || m.topic.toLowerCase().includes(q) || (m.trans ?? '').toLowerCase().includes(q)))
+  // 没有配置发送时间字段时，显示这条消息和同一主题上一条之间隔了多久（和 MQTT Explorer 一样写在时间后面的括号里）
+  const gaps = useMemo(() => {
+    const out = new Map<number, number>()
+    const last = new Map<string, number>()
+    for (const m of items) {
+      const prev = last.get(m.topic)
+      if (prev !== undefined) out.set(m.seq, m.recvAt - prev)
+      last.set(m.topic, m.recvAt)
+    }
+    return out
+  }, [items])
   // 显示的顺序按设置来：时间倒序就把最新的排在最上面
   const shown = desc ? matched.slice().reverse() : matched
 
@@ -198,6 +227,12 @@ export const MessageList = memo(function MessageList({ connId, node, selectedSeq
     overscan: 15,
   })
   const virtualItems = virtualizer.getVirtualItems()
+
+  // 字号或者“显示内容”变了，行高跟着变，让虚拟列表按新的行高重新量一遍
+  useEffect(() => {
+    virtualizer.measure()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ROW])
 
   // 有新消息时，如果用户正停在“最新”的那一头，就跟着走到最新
   useEffect(() => {
@@ -263,13 +298,13 @@ export const MessageList = memo(function MessageList({ connId, node, selectedSeq
     { label: '复制主题', icon: 'copy', onClick: () => void svc.ClipboardSetText(m.topic) },
     {
       label: '复制内容',
-      icon: 'clipboard',
+      icon: 'copy',
       onClick: () =>
         void payloadText(m)
           .then((text) => svc.ClipboardSetText(text))
           .catch(() => toast('这条消息已经被淘汰出历史，取不到内容了', 'error')),
     },
-    ...(m.trans ? [{ label: '复制翻译', icon: 'translate', onClick: () => void svc.ClipboardSetText(m.trans ?? '') }] : []),
+    ...(m.trans ? [{ label: '复制翻译', icon: 'copy', onClick: () => void svc.ClipboardSetText(m.trans ?? '') }] : []),
     {
       label: '用作发送内容',
       icon: 'send',
@@ -304,6 +339,17 @@ export const MessageList = memo(function MessageList({ connId, node, selectedSeq
   const latency = latencyField !== ''
   /** 一行里显示的内容：超过设定长度的截掉。 */
   const clip = (text: string) => (text.length > maxLen ? text.slice(0, maxLen) + '…' : text)
+  /** 过滤时把命中处附近的一段显示出来：命中处可能在内容后面，只显示开头会让人看不出为什么匹配上了。 */
+  const snippet = (text: string) => {
+    if (!q) return clip(text)
+    const at = text.toLowerCase().indexOf(q)
+    if (at < 0) return clip(text)
+    const start = Math.max(0, at - Math.floor(maxLen / 3))
+    const end = Math.min(text.length, start + maxLen)
+    return (start > 0 ? '…' : '') + text.slice(start, end) + (end < text.length ? '…' : '')
+  }
+  /** 延迟按 MQTT Explorer 的样子写在时间后面的括号里：负数表示发送方的时钟比这里快。 */
+  const latencyText = (ms: number) => `(${ms < 0 ? '-' : ''}${(Math.abs(ms) / 1000).toFixed(2)} 秒)`
 
   return (
     <div className="msg-panel" onMouseLeave={hoverOn ? hideHoverLater : undefined}>
@@ -334,16 +380,12 @@ export const MessageList = memo(function MessageList({ connId, node, selectedSeq
         <span className="msg-count" title={dropped > 0 ? `为了保证流畅，列表只保留最近的 ${fmtNum(MAX_ITEMS)} 条，较早的 ${fmtNum(dropped)} 条没有列出来` : undefined}>
           {q || dir !== 'all' ? `${fmtNum(shown.length)} / ${fmtNum(items.length)}` : fmtNum(items.length)}
         </span>
-        {/* 和同类工具一样，可以只看收到的或者只看发出去的 */}
-        <SegTabs<Direction>
-          value={dir}
-          onChange={setDir}
-          items={[
-            { value: 'all', label: '全部' },
-            { value: 'in', label: '收到' },
-            { value: 'out', label: '发出' },
-          ]}
-        />
+        {/* 方向和同类工具一样可以筛：全部、只看收到的、只看本机发出去的。收起来做成下拉，工具栏能省出地方 */}
+        <select className="input input-sm msg-dir" title="显示哪些消息：全部、只显示收到的、只显示本机发出的" value={dir} onChange={(e) => setDir(e.target.value as Direction)}>
+          <option value="all">全部</option>
+          <option value="in">收到</option>
+          <option value="out">发出</option>
+        </select>
         {/* 消息延迟显示在下面的每一行里，设置就放在这儿 */}
         <LatencyControl connId={connId} />
         <IconButton icon={paused ? 'play' : 'pause'} active={paused} title={paused ? '继续接收新消息' : '暂停刷新，方便往上翻看'} onClick={() => setPaused((p) => !p)} />
@@ -396,13 +438,15 @@ export const MessageList = memo(function MessageList({ connId, node, selectedSeq
           {virtualItems.map((row) => {
             const m = shown[row.index]
             const d = showContent ? digests.get(m.seq) : undefined
-            const body = showContent ? clip(m.preview || '(空)') : ''
-            // 内容和翻译合起来本来就不长时，它们整条留着，放不下时让主题
-            const shortBody = showContent && estEm(body) + estEm(m.trans ?? '') <= 10
+            const body = showContent ? snippet(m.preview || '(空)') : ''
+            // 主题这一格：选的是父主题时标出子主题（去掉上面已经显示的父主题那一段）；不显示内容时从头写全。
+            // 选的是末级主题时主题都一样，默认也标出来，可以在“显示方式”里关掉
+            const topicText = !showContent || !merged ? m.topic : m.topic.length > prefixLen ? m.topic.slice(prefixLen + 1) : '(本级)'
+            const needTopic = merged || !showContent || showTopic
             return (
               <div
                 key={m.seq}
-                className={'msg-row' + (shortBody ? ' is-short' : '') + (m.seq === selectedSeq ? ' is-selected' : '') + (hover?.msg.seq === m.seq ? ' is-hover' : '')}
+                className={'msg-row' + (m.seq === selectedSeq ? ' is-selected' : '') + (hover?.msg.seq === m.seq ? ' is-hover' : '')}
                 style={{ position: 'absolute', top: 0, left: 0, width: '100%', height: ROW, transform: `translateY(${row.start}px)` }}
                 onClick={() => onSelect(m.seq)}
                 onMouseEnter={(e) => startHover(m, e.currentTarget)}
@@ -413,39 +457,50 @@ export const MessageList = memo(function MessageList({ connId, node, selectedSeq
                   setMenu({ x: e.clientX, y: e.clientY, msg: m })
                 }}
               >
-                <span className="msg-time">{fmtTime(m.recvAt, true)}</span>
-                {latency && <span className={'msg-latency' + (m.latency > 5000 ? ' is-slow' : '')}>{fmtLatency(m.latency, true)}</span>}
-                {m.qos > 0 && <span className="tag">q{m.qos}</span>}
-                {m.retain && <span className="tag tag-retain">R</span>}
-                {m.out && <span className="tag tag-out">发出</span>}
-                {/* 主题这一格：选的是父主题时标出子主题（去掉上面已经显示的父主题那一段）；不显示内容时从头写全，
-                    大小也不单占一列了（写进悬浮提示里）。选的是末级主题时主题都一样，默认也标出来，可以在“显示方式”里关掉。
-                    主题和内容各占多宽是按各自的长短算的：放得下就都写全，放不下时先让内容（内容、翻译、变化包在 .msg-main 这一组里），
-                    内容让到只剩十来个字时再轮到主题 */}
-                {(merged || !showContent || showTopic) && (
-                  <>
-                    <span
-                      className={'msg-topic-cell ellipsis' + (!showContent ? ' is-full' : '')}
-                      title={!showContent || !merged ? `${m.topic}（${fmtBytes(m.size)}）` : m.topic}
-                    >
-                      {!showContent || !merged ? m.topic : m.topic.length > prefixLen ? m.topic.slice(prefixLen + 1) : '(本级)'}
-                    </span>
-                    <CopyButton text={m.topic} />
-                  </>
-                )}
-                {/* 内容在前，翻译和变化紧跟在后面，是同一条消息的几部分。变化还没取回来时先放个占位，免得新消息一来这一截先空一下 */}
+                {/* 第一行：时间（后面括号里是延迟）、标签、主题；大小靠右 */}
+                <div className="msg-head">
+                  <span className="msg-time" title={new Date(m.recvAt).toLocaleString()}>
+                    {fmtTime(m.recvAt, true)}
+                    {(() => {
+                      // 配了发送时间字段就算真正的延迟；没配就算和同一主题上一条的间隔。算不出来（-1）时不显示
+                      const ms = latency ? (m.latency >= 0 ? m.latency : undefined) : gaps.get(m.seq)
+                      if (ms === undefined) return null
+                      return (
+                        <span className={'msg-lat' + (ms > 5000 || ms < -5000 ? ' is-slow' : '')} title={latency ? '消息延迟：从发送方发出，到这个客户端收到，经过的时间。负数表示发送方的时钟比这里快' : '和同一主题上一条消息之间隔了多久'}>
+                          {' '}
+                          {latencyText(ms)}
+                        </span>
+                      )
+                    })()}
+                  </span>
+                  {m.qos > 0 && <span className="tag">q{m.qos}</span>}
+                  {m.retain && <span className="tag tag-retain">R</span>}
+                  {m.out && <span className="tag tag-out">发出</span>}
+                  {needTopic && (
+                    <>
+                      <span className="msg-topic-cell ellipsis" title={!showContent || !merged ? `${m.topic}（${fmtBytes(m.size)}）` : m.topic}>
+                        <HitText text={topicText} q={q} />
+                      </span>
+                      <CopyButton text={m.topic} />
+                    </>
+                  )}
+                  <span className="spacer" />
+                  {showContent && <span className="msg-size">{fmtBytes(m.size)}</span>}
+                </div>
+                {/* 第二块：内容最多两行，后面跟着翻译和变化摘要；过滤时只显示命中处附近的一段 */}
                 {showContent && (
-                  <span className={'msg-main' + (shortBody ? ' is-short' : '')}>
-                    <span className="msg-text ellipsis">{body}</span>
+                  <div className="msg-main">
+                    <span className="msg-text">
+                      <HitText text={body} q={q} />
+                    </span>
                     {m.trans && (
-                      <span className="msg-trans ellipsis" title={m.trans}>
-                        {m.trans}
+                      <span className="msg-trans" title={m.trans}>
+                        <HitText text={m.trans} q={q} />
                       </span>
                     )}
                     {d ? <DigestText d={d} /> : !digestTried.current.has(m.seq) && <DigestLoading />}
-                  </span>
+                  </div>
                 )}
-                {showContent && <span className="msg-size">{fmtBytes(m.size)}</span>}
               </div>
             )
           })}

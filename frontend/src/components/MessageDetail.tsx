@@ -208,7 +208,7 @@ export function MessageDetail({ connId, node, latest, pinnedSeq, paused, onToggl
 
   const keyMenu = (path: string, value: string): MenuItem[] => [
     { label: '复制路径', icon: 'copy', onClick: () => void svc.ClipboardSetText(path) },
-    { label: '复制值', icon: 'clipboard', onClick: () => void svc.ClipboardSetText(value) },
+    { label: '复制值', icon: 'copy', onClick: () => void svc.ClipboardSetText(value) },
     {
       label: '统计这个字段',
       icon: 'chart',
@@ -365,7 +365,9 @@ export function MessageDetail({ connId, node, latest, pinnedSeq, paused, onToggl
           {view === 'pretty' && json !== undefined && (
             <>
               <span className="depth-step" title="展开的层数：前几层按层展开、格式化，更深的层收成一行能换行的文字">
-                <IconButton icon="close" title="少展开一层" disabled={depth <= DEPTH_MIN} onClick={() => void changeDepth(-1)} />
+                <IconButton icon="minus" title="少展开一层" disabled={depth <= DEPTH_MIN} onClick={() => void changeDepth(-1)} />
+                {/* 面板够宽时写出这是干什么的，窄了只留减号、层数和加号 */}
+                <span className="depth-label">展开层数</span>
                 <span className="depth-num">{depth} 层</span>
                 <IconButton icon="plus" title="多展开一层" disabled={depth >= DEPTH_MAX} onClick={() => void changeDepth(1)} />
               </span>

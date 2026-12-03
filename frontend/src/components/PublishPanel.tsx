@@ -447,7 +447,7 @@ export function PublishPanel({ connId, protocol, live, topicHint, reuse, onClose
             <Icon name={historyOpen ? 'chevronUp' : 'chevronDown'} size={12} />
           </button>
           {mode === 'hex' ? (
-            <Button icon="format" disabled={payload.trim() === ''} title="把十六进制整理成两个字一组（Alt+Shift+F）" onClick={() => formatPayload()}>
+            <Button icon="hash" disabled={payload.trim() === ''} title="把十六进制整理成两个字一组（Alt+Shift+F）" onClick={() => formatPayload()}>
               整理
             </Button>
           ) : jsonLike ? (
@@ -455,7 +455,7 @@ export function PublishPanel({ connId, protocol, live, topicHint, reuse, onClose
               <Button icon="format" disabled={payload.trim() === ''} title="格式化：美化 JSON 的缩进，一层一层排清楚（Alt+Shift+F）" onClick={() => formatPayload('pretty')}>
                 格式化
               </Button>
-              <Button icon="layers" disabled={payload.trim() === ''} title="压缩：去掉 JSON 里所有的换行和空格，压成一行" onClick={() => formatPayload('minify')}>
+              <Button icon="compress" disabled={payload.trim() === ''} title="压缩：去掉 JSON 里所有的换行和空格，压成一行" onClick={() => formatPayload('minify')}>
                 压缩
               </Button>
             </>

@@ -63,6 +63,8 @@ export interface StoreState {
   applyTheme: () => void
   setTheme: (theme: string) => Promise<void>
   openTab: (id: string) => Promise<void>
+  /** 新建一个空白页签：页签里是连接列表，双击一条连接就在这个页签里打开。 */
+  newTab: () => void
   closeTab: (id: string) => Promise<void>
   setActiveTab: (id: string) => void
   setEditing: (conn: Connection | null) => void
@@ -85,6 +87,8 @@ export interface StoreState {
 }
 
 let toastSeq = 0
+// 空白页签的编号。页签里没有连接，用 new: 开头的编号和连接编号区分开
+let newTabSeq = 0
 
 /** 把 system 换算成实际主题。 */
 function resolveTheme(theme: string): 'dark' | 'light' {
@@ -182,8 +186,10 @@ export const useStore = create<StoreState>((set, get) => ({
   },
 
   openTab: async (id) => {
-    const { tabs } = get()
-    if (!tabs.includes(id)) set({ tabs: [...tabs, id], activeTab: id })
+    const { tabs, activeTab } = get()
+    // 当前是一个空白页签：双击连接就在这个页签里打开，不再多出一个
+    const blank = activeTab && activeTab.startsWith('new:') ? activeTab : null
+    if (!tabs.includes(id)) set({ tabs: blank ? tabs.map((t) => (t === blank ? id : t)) : [...tabs, id], activeTab: id })
     else set({ activeTab: id })
     try {
       const info = await svc.Connect(id)
@@ -202,9 +208,19 @@ export const useStore = create<StoreState>((set, get) => ({
     }
   },
 
+  newTab: () => {
+    newTabSeq += 1
+    const id = `new:${newTabSeq}`
+    set((s) => ({ tabs: [...s.tabs, id], activeTab: id }))
+  },
+
   closeTab: async (id) => {
-    dropTree(id)
-    dropPayloads(id)
+    // 空白页签没有会话可关，直接收起来
+    const blank = id.startsWith('new:')
+    if (!blank) {
+      dropTree(id)
+      dropPayloads(id)
+    }
     set((s) => {
       const tabs = s.tabs.filter((t) => t !== id)
       const sessionUi = { ...s.sessionUi }
@@ -215,6 +231,7 @@ export const useStore = create<StoreState>((set, get) => ({
       delete clears[id]
       return { tabs, sessionUi, recording, clears, activeTab: s.activeTab === id ? (tabs[tabs.length - 1] ?? null) : s.activeTab }
     })
+    if (blank) return
     try {
       await svc.ReleaseSession(id)
     } catch (e) {

@@ -6,7 +6,8 @@ import { errMsg, svc } from '../api'
 import { fmtNum } from '../format'
 import { useStore } from '../store'
 import type { BrokerTopic } from '../types'
-import { Button, Modal, askConfirm } from './ui'
+import { Icon } from './Icon'
+import { Button, CopyButton, IconButton, Modal, askConfirm } from './ui'
 
 interface Props {
   connId: string
@@ -120,7 +121,7 @@ export function BrokerTopicsDialog({ connId, onClose }: Props) {
   }
 
   return (
-    <Modal title="服务器上的主题" onClose={onClose} width={700}>
+    <Modal title="服务器上的主题" onClose={onClose} width={760}>
       <div className="muted small dialog-intro">
         {protocol === 'kafka'
           ? 'Broker 上全部的主题。勾选几个加进这条连接要消费的主题里，重新连接之后生效。'
@@ -133,12 +134,15 @@ export function BrokerTopicsDialog({ connId, onClose }: Props) {
       {error && <div className="err-text small">{error}</div>}
       <div className="topics-bar">
         <div className="inline-filter grow">
+          <Icon name="search" size={13} />
           <input className="input" placeholder="筛选主题…" value={query} onChange={(e) => setQuery(e.target.value)} />
+          {query && <IconButton icon="close" title="清除" onClick={() => setQuery('')} />}
         </div>
         <label className="check">
           <input type="checkbox" checked={onlyNew} onChange={(e) => setOnlyNew(e.target.checked)} />
           只看还没订阅的
         </label>
+        <span className="muted small nowrap">已选 {pickedCount} 个</span>
         <Button disabled={busy || matched.length === 0} onClick={() => checkAll(!allOn)}>
           {allOn ? '全部取消' : '全选筛出来的'}
         </Button>
@@ -147,6 +151,7 @@ export function BrokerTopicsDialog({ connId, onClose }: Props) {
         </Button>
       </div>
       <div className="topics-list">
+        {list === null && busy && <div className="empty small">正在读取服务器上的主题…</div>}
         {list && shown.length === 0 && <div className="empty small">{q ? '没有匹配的主题' : onlyNew ? '能订阅的都已经订阅了' : '服务器上没有可订阅的主题'}</div>}
         {shown.map((t) => (
           <label key={t.topic + (t.kind ?? '')} className={'topics-row' + (t.subscribed ? ' is-done' : '')}>
@@ -154,6 +159,7 @@ export function BrokerTopicsDialog({ connId, onClose }: Props) {
             <span className="mono ellipsis selectable" title={t.topic}>
               {t.topic}
             </span>
+            <CopyButton text={t.topic} />
             {t.kind && <span className="tag">{KIND_NAMES[t.kind] ?? t.kind}</span>}
             {t.count > 0 && <span className="muted small nowrap">{fmtNum(t.count)}</span>}
             {t.subscribed && <span className="tag tag-on">已订阅</span>}
@@ -163,7 +169,9 @@ export function BrokerTopicsDialog({ connId, onClose }: Props) {
         {truncated && <div className="muted small topics-more">主题太多，没有列全。</div>}
       </div>
       <div className="dialog-foot">
-        <span className="muted small">{list ? `筛出 ${fmtNum(matched.length)} 个，一共 ${fmtNum(list.length)} 个` : busy ? '正在读取…' : ''}</span>
+        <span className="muted small">
+          {list ? `筛出 ${fmtNum(matched.length)} 个，已选 ${fmtNum(pickedCount)} 个，一共 ${fmtNum(list.length)} 个` : busy ? '正在读取…' : ''}
+        </span>
         <span className="spacer" />
         <Button onClick={onClose}>取消</Button>
         <Button kind="primary" disabled={busy || pickedCount === 0} onClick={() => void subscribe()}>

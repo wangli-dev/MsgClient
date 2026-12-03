@@ -3,11 +3,13 @@ import { useEffect } from 'react'
 import { Events, System, Window } from '@wailsio/runtime'
 import { CaptionButtons } from './components/CaptionButtons'
 import { ConnectionDialog } from './components/ConnectionDialog'
-import { ConnectionList } from './components/ConnectionList'
+import { HomeView } from './components/HomeView'
 import { SettingsDialog } from './components/SettingsDialog'
 import { SessionView } from './components/SessionView'
 import { ConnHoverCard } from './components/ConnectionList'
+import { Icon } from './components/Icon'
 import { ConnectionIcon, ConfirmHost, HoverCard, IconButton, useHoverAnchor } from './components/ui'
+import { focusSearch } from './search'
 import { useStore } from './store'
 import type { Layout } from './types'
 
@@ -23,6 +25,7 @@ export default function App() {
   const toasts = useStore((s) => s.toasts)
   const setActiveTab = useStore((s) => s.setActiveTab)
   const closeTab = useStore((s) => s.closeTab)
+  const newTab = useStore((s) => s.newTab)
   const setTheme = useStore((s) => s.setTheme)
   const saveLayout = useStore((s) => s.saveLayout)
   const setEditing = useStore((s) => s.setEditing)
@@ -31,6 +34,19 @@ export default function App() {
   useEffect(() => {
     void init()
   }, [init])
+
+  // Ctrl+F：把焦点送到当前面板的搜索框。面板里没有看得见的搜索框时，交给会话页面去展开主题抽屉
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (!(e.ctrlKey || e.metaKey) || e.shiftKey || e.altKey || e.key.toLowerCase() !== 'f') return
+      if (focusSearch()) {
+        e.preventDefault()
+        e.stopPropagation()
+      }
+    }
+    window.addEventListener('keydown', onKey, true)
+    return () => window.removeEventListener('keydown', onKey, true)
+  }, [])
 
   // 窗口有没有系统标题栏：Windows 和 Linux 上没有，窗口按钮由界面自己画；macOS 用系统自带的红黄绿按钮。
   // 运行库是在启动过程中才告知操作系统的，所以要每次渲染时取，不能在模块加载时算一次就定下来。
@@ -81,14 +97,25 @@ export default function App() {
           }
         }}
       >
-        {tabs.length === 0 && <span className="topbar-brand" />}
+        {tabs.length === 0 && (
+          <>
+            <span className="topbar-brand" />
+            {/* 一个页签都没有时也能新建空白页签 */}
+            <button type="button" className="tab-add" title="新建页签" onClick={newTab}>
+              <Icon name="plus" size={13} />
+            </button>
+          </>
+        )}
         {/* 页签放在顶栏里，和浏览器一样，省出单独一行标签栏的高度 */}
         {tabs.length > 0 && (
           <div className="tabbar">
             {tabs.map((id) => {
               const c = connections.find((x) => x.id === id)
-              return <Tab key={id} id={id} name={c?.name ?? id} icon={c?.icon ?? ''} color={c?.color ?? ''} active={id === activeTab} onPick={() => setActiveTab(id)} onClose={() => void closeTab(id)} />
+              return <Tab key={id} id={id} name={c?.name ?? (id.startsWith('new:') ? '新建页签' : id)} icon={c?.icon ?? (id.startsWith('new:') ? 'plus' : '')} color={c?.color ?? ''} active={id === activeTab} onPick={() => setActiveTab(id)} onClose={() => void closeTab(id)} />
             })}
+            <button type="button" className="tab-add" title="新建页签" onClick={newTab}>
+              <Icon name="plus" size={13} />
+            </button>
           </div>
         )}
         {tabs.length === 0 && <span className="spacer" />}
@@ -106,10 +133,8 @@ export default function App() {
         {active ? (
           <SessionView key={active.id} connId={active.id} />
         ) : (
-          // 一个页签都没打开时，连接列表就是主界面
-          <div className="start-page">
-            <ConnectionList />
-          </div>
+          // 没有打开连接（一个页签都没有，或者当前是新建的空白页签）：左边照常是连接面板
+          <HomeView key={activeTab ?? 'home'} />
         )}
       </div>
 
@@ -142,7 +167,7 @@ interface TabProps {
 /** Tab 是顶栏上的一个页签。鼠标停上去浮出这个连接的详情。 */
 function Tab({ id, name, icon, color, active, onPick, onClose }: TabProps) {
   const state = useStore((s) => s.sessionStates[id]?.state ?? 'connecting')
-  const hover = useHoverAnchor(350)
+  const hover = useHoverAnchor(120)
   const conn = useStore((s) => s.connections.find((c) => c.id === id))
   return (
     <>

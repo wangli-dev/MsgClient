@@ -1,0 +1,130 @@
+# 打标签（v*）时自动编译三个平台，并把结果发布成 GitHub Release。
+# 也可以在 Actions 页面手动运行：只编译、上传为构建产物，不创建 Release。
+name: 构建并发布
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  APP_NAME: MsgClient
+  WAILS_VERSION: v3.1.0
+
+jobs:
+  windows:
+    name: Windows（amd64）
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: 安装 wails3
+        run: |
+          go install github.com/wailsapp/wails/v3/cmd/wails3@${{ env.WAILS_VERSION }}
+          "$(go env GOPATH)\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+      - name: 安装前端依赖
+        working-directory: frontend
+        run: npm ci
+      - name: 编译
+        run: wails3 task windows:build
+      - name: 打包
+        run: Compress-Archive -Path bin/MsgClient.exe -DestinationPath MsgClient-windows-amd64.zip -Force
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MsgClient-windows-amd64
+          path: MsgClient-windows-amd64.zip
+          if-no-files-found: error
+
+  macos:
+    name: macOS（arm64）
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: 安装 wails3
+        run: |
+          go install github.com/wailsapp/wails/v3/cmd/wails3@${{ env.WAILS_VERSION }}
+          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+      - name: 安装前端依赖
+        working-directory: frontend
+        run: npm ci
+      - name: 编译并打包成 .app
+        run: wails3 task darwin:package
+      - name: 打包
+        run: ditto -c -k --sequesterRsrc --keepParent bin/MsgClient.app MsgClient-macos-arm64.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MsgClient-macos-arm64
+          path: MsgClient-macos-arm64.zip
+          if-no-files-found: error
+
+  linux:
+    name: Linux（amd64）
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: 安装系统依赖
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libgtk-3-dev libwebkit2gtk-4.1-dev libayatana-appindicator3-dev pkg-config
+      - name: 安装 wails3
+        run: |
+          go install github.com/wailsapp/wails/v3/cmd/wails3@${{ env.WAILS_VERSION }}
+          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+      - name: 安装前端依赖
+        working-directory: frontend
+        run: npm ci
+      - name: 编译
+        run: wails3 task linux:build
+      - name: 打包
+        run: tar -czf MsgClient-linux-amd64.tar.gz -C bin MsgClient
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MsgClient-linux-amd64
+          path: MsgClient-linux-amd64.tar.gz
+          if-no-files-found: error
+
+  release:
+    name: 发布
+    needs: [windows, macos, linux]
+    if: startsWith(github.ref, 'refs/tags/')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*
+          generate_release_notes: true

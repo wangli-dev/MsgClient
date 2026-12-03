@@ -29,6 +29,51 @@ interface Group {
   fields: FieldInfo[]
 }
 
+/** 一个主题上次选了哪些字段、看的是多少条、图表里画了哪些。存在本机，下次切回来还是原样。 */
+interface StatsPref {
+  picked: string[]
+  range: Range
+  series: Record<string, number>
+  view: 'fields' | 'result'
+}
+
+/** 统计偏好的保存位置。按连接存，里面按主题编号分。 */
+function prefsKey(connId: string): string {
+  return `msgclient.stats.${connId}`
+}
+
+/** 取出一个主题上次的统计偏好，没有时返回空。 */
+function readPref(connId: string, nodeId: number): StatsPref | null {
+  try {
+    const all = JSON.parse(localStorage.getItem(prefsKey(connId)) ?? '{}') as Record<string, StatsPref>
+    const p = all[String(nodeId)]
+    if (!p || !Array.isArray(p.picked) || !RANGES.includes(p.range)) return null
+    return { picked: p.picked, range: p.range, series: p.series ?? {}, view: p.view === 'result' ? 'result' : 'fields' }
+  } catch {
+    return null
+  }
+}
+
+/** 记下一个主题的统计偏好。 */
+function writePref(connId: string, nodeId: number, p: StatsPref): void {
+  try {
+    const key = prefsKey(connId)
+    const all = JSON.parse(localStorage.getItem(key) ?? '{}') as Record<string, StatsPref>
+    all[String(nodeId)] = p
+    localStorage.setItem(key, JSON.stringify(all))
+  } catch {
+    // 本机存不下（隐私模式、空间满了）就算了，不影响统计本身
+  }
+}
+
+/** 已经算过的结果，按连接、主题、条数和字段区分。切到别处再切回来时直接拿这份，不用重算。 */
+const statsCache = new Map<string, TopicStats>()
+
+/** 缓存用的键：字段顺序不影响结果，排一下再拼。 */
+function cacheKey(connId: string, nodeId: number, range: Range, fields: string[]): string {
+  return `${connId}|${nodeId}|${range}|${[...fields].sort().join(',')}`
+}
+
 /** StatsPanel 统计一个主题（含它的下级）的历史消息里，用户选中的 JSON 字段。 */
 export function StatsPanel({ connId, node, want }: Props) {
   const theme = useStore((s) => s.theme)
@@ -69,17 +114,30 @@ export function StatsPanel({ connId, node, want }: Props) {
     }
   }
 
-  // 换了主题就清掉上一个主题的字段和结果，重新列字段
+  // 换了主题就换成那个主题上次的字段和结果，没有记录时从空白的字段清单开始
   useEffect(() => {
     setSchema(null)
     setStats(null)
     setError('')
     setQuery('')
-    setPicked([])
-    setSeries({})
-    setTouched(false)
-    setView('fields')
-    if (!nodeId) return
+    if (!nodeId) {
+      setPicked([])
+      setSeries({})
+      setTouched(false)
+      setView('fields')
+      return
+    }
+    const saved = readPref(connId, nodeId)
+    setPicked(saved?.picked ?? [])
+    setRange(saved?.range ?? '2000')
+    setSeries(saved?.series ?? {})
+    setTouched(!!saved?.series && Object.keys(saved.series).length > 0)
+    setView(saved?.view ?? 'fields')
+    // 之前算过同样的字段和条数：直接把结果放回去，切回来不用重算
+    if (saved && saved.view === 'result' && saved.picked.length > 0) {
+      const hit = statsCache.get(cacheKey(connId, nodeId, saved.range, saved.picked))
+      if (hit) setStats(hit)
+    }
     let cancelled = false
     setLoadingSchema(true)
     svc.FieldSchema(connId, nodeId)
@@ -97,13 +155,27 @@ export function StatsPanel({ connId, node, want }: Props) {
     }
   }, [connId, nodeId])
 
-  /** 统计选中的字段。which 是要统计的字段路径，为空表示用现在勾选的。 */
+  // 选了什么、看多少条、图表里画哪些，都记在本机；切到别的主题再回来还是原样
+  useEffect(() => {
+    if (!nodeId) return
+    writePref(connId, nodeId, { picked, range, series, view })
+  }, [connId, nodeId, picked, range, series, view])
+
+  /** 统计选中的字段。which 是要统计的字段路径，为空表示用现在勾选的。之前算过一样的就不重算。 */
   const start = async (which?: string[]) => {
     const fields = which ?? picked
     if (!nodeId || fields.length === 0) return
+    const key = cacheKey(connId, nodeId, range, fields)
+    const hit = statsCache.get(key)
+    if (hit) {
+      setStats(hit)
+      setError('')
+      return
+    }
     setLoading(true)
     try {
       const st = await svc.TopicStats(connId, nodeId, fields, Number(range))
+      statsCache.set(key, st)
       setStats(st)
       setError('')
     } catch (e) {
@@ -229,8 +301,14 @@ export function StatsPanel({ connId, node, want }: Props) {
           value={range}
           onChange={(r) => {
             setRange(r)
-            // 结果是按原来的条数算的，换了条数就作废
-            setStats(null)
+            // 之前算过这个条数的结果就直接显示，没算过时先清掉（结果是按原来的条数算的，不能混着看）
+            if (!nodeId || picked.length === 0) {
+              setStats(null)
+              return
+            }
+            const hit = statsCache.get(cacheKey(connId, nodeId, r, picked))
+            setStats(hit ?? null)
+            if (hit) setView('result')
           }}
           items={RANGES.map((r) => ({ value: r, label: `${fmtNum(Number(r))} 条` }))}
         />

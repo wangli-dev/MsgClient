@@ -600,8 +600,8 @@ export const TopicTree = memo(function TopicTree({
         <div className="tree-current" title={`双击复制\n${selected.full}`}>
           <span className="tree-current-dot" style={{ background: levelColor(selected.full.split('/').length - 1, theme) }} />
           <TopicPath topic={selected.full} className="ellipsis" />
-          <CopyButton text={selected.full} />
           <span className="spacer" />
+          <CopyButton text={selected.full} />
           <IconButton icon="star" active={pins.includes(selected.full)} title={pins.includes(selected.full) ? '取消收藏' : '收藏主题'} onClick={() => togglePin(selected.full)} />
           <IconButton icon="close" title="取消选中" onClick={onDeselect} />
         </div>
@@ -673,10 +673,10 @@ export const TopicTree = memo(function TopicTree({
                   <span className="tree-name ellipsis" style={{ color }} title={searching || pinned ? undefined : node.full}>
                     {searching || pinned ? <TopicPath topic={node.full} /> : node.name || '(空)'}
                   </span>
-                  {/* 主题后面跟一个复制的小图标，点一下复制完整的主题 */}
-                  <CopyButton text={node.full} />
                   {node.retain && <span className="tag tag-retain">R</span>}
                   <span className="spacer" />
+                  {/* 主题后面的复制图标放在这一行的右边，和数量、收藏对齐 */}
+                  <CopyButton text={node.full} />
                   {rates && <span className="tree-rate">{node.rate >= 0.5 ? fmtRate(node.rate) : ''}</span>}
                   {counts && (
                     <span className="tree-count" title={known ? countTitle(node) : '这个主题还没有收到过消息'}>

@@ -164,6 +164,11 @@ export function typeOf(c: Connection): string {
   return c.mqtt.version === '5' ? 'MQTT 5.0' : 'MQTT 3.1.1'
 }
 
+/** 按类型分组时用的名字：只写协议，不带版本（分组标题里“MQTT 3.1.1”和“MQTT 5.0”分成两组没有意义）。 */
+export function groupOf(c: Connection): string {
+  return TYPE_NAMES[c.protocol] ?? 'MQTT'
+}
+
 /** 主题最后一段的名称；主题本身就是一段时原样返回。 */
 export function leafOf(topic: string): string {
   const i = topic.lastIndexOf('/')

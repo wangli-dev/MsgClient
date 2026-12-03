@@ -538,6 +538,26 @@
   animation: col-in 0.18s ease-out;
 }
 
+/* 没有打开连接时右边这块的提示：和会话页面一样的外壳，中间一句话 */
+.home-card {
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  color: var(--fg-2);
+  text-align: center;
+  padding: 24px;
+}
+
+.home-card svg {
+  color: var(--fg-2);
+  opacity: 0.75;
+}
+
+.home-title {
+  color: var(--fg-1);
+  font-size: 14px;
+}
+
 @keyframes col-in {
   from {
     opacity: 0;
@@ -810,7 +830,7 @@
   z-index: 30;
   min-width: 320px;
   max-width: 560px;
-  max-height: 60vh;
+  max-height: min(60vh, calc(100vh - 24px));
   overflow: auto;
   padding: 8px;
   background: var(--card);
@@ -1555,15 +1575,21 @@ button.topic-pop-item.is-active {
   outline: none;
 }
 
+/* 一条消息占两行：上面是时间、标签和主题，下面是内容（最多两行）。行高由组件按字号算好写在 style 里 */
 .msg-row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  height: 22px;
-  padding: 0 8px;
+  display: block;
+  padding: 2px 8px;
   overflow: hidden;
   cursor: default;
   white-space: nowrap;
+}
+
+/* 第一行：时间、延迟、标签、主题，大小靠右 */
+.msg-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
 }
 
 .msg-row:hover,
@@ -1582,58 +1608,66 @@ button.topic-pop-item.is-active {
   font-variant-numeric: tabular-nums;
 }
 
-.msg-latency {
-  flex: none;
-  min-width: 40px;
-  text-align: right;
+/* 延迟写在时间后面的括号里，和 MQTT Explorer 一样；超过 5 秒标成警告色 */
+.msg-lat {
   color: var(--fg-1);
   font-size: 11px;
   font-variant-numeric: tabular-nums;
 }
 
-/* 延迟超过 5 秒的消息标成警告色 */
-.msg-latency.is-slow {
+.msg-lat.is-slow {
   color: var(--warn);
 }
 
-/* 选中的是父主题时，每行标出这条消息属于哪个子主题。
-   主题和内容各占多宽不按比例定，按各自的长短算：放得下就都写全；放不下时内容先让（见下面 .msg-main），
-   内容让到只剩十来个字之后，再轮到主题 */
+/* 过滤时命中的文字标出来 */
+.msg-hit {
+  border-radius: 2px;
+  padding: 0 1px;
+  background: var(--accent-soft);
+  color: inherit;
+}
+
+/* 主题这一格：放不下时截短 */
 .msg-topic-cell {
   flex: 0 1 auto;
-  min-width: 4em;
+  min-width: 0;
   color: var(--fg-1);
 }
 
-/* 内容、翻译和变化摘要包成一组，它自己不收缩，只按下面的起点和最小宽度占地方，剩下的都归它；不够放时让主题。
-   is-short 是内容和翻译本来就不长的那些行：它们有多长占多长，整条留着 */
+/* 整个消息内容占的行，最多两行，多的截掉；内容和翻译是同一段文字，变化摘要跟在后面 */
 .msg-main {
-  flex: 1 0 22%;
-  min-width: 8em;
-  display: flex;
-  align-items: center;
-  gap: 8px;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  margin-top: 1px;
+  line-height: 1.45;
+  white-space: normal;
+  word-break: break-all;
 }
 
-.msg-row.is-short .msg-main {
-  flex-basis: auto;
-  min-width: 0;
-}
-
-/* 这条消息的内容 */
 .msg-text {
-  flex: 0 1 auto;
-  min-width: 0;
+  color: var(--fg);
+}
+
+.msg-trans {
+  margin-left: 6px;
+  color: var(--ok-text);
 }
 
 .msg-size {
   flex: none;
-  margin-left: auto;
   width: 52px;
   text-align: right;
   color: var(--fg-2);
   font-size: 11px;
   font-variant-numeric: tabular-nums;
+}
+
+/* 方向的筛选做成下拉，宽度按内容来 */
+.msg-dir {
+  flex: none;
+  width: auto;
 }
 
 .tag-out {
@@ -1857,6 +1891,21 @@ button.topic-pop-item.is-active {
   font-size: 12px;
   color: var(--fg-1);
   font-variant-numeric: tabular-nums;
+}
+
+/* “展开层数”这几个字只在详情够宽时露出来，窄的时候只留减号、层数和加号 */
+.depth-label {
+  display: none;
+  padding: 0 2px 0 4px;
+  font-size: 12px;
+  color: var(--fg-1);
+  white-space: nowrap;
+}
+
+@container detail (min-width: 560px) {
+  .depth-label {
+    display: inline;
+  }
 }
 
 .detail-body {
@@ -3344,13 +3393,6 @@ button.topic-pop-item.is-active {
 
 /* ---------- 消息列表 ---------- */
 
-/* 一行里紧跟在内容后面的翻译。一组里放不下时它先让（内容是正文，翻译只是附带的），所以收缩系数设得很大 */
-.msg-trans {
-  flex: 0 1000 auto;
-  min-width: 0;
-  color: var(--ok-text);
-}
-
 /* ---------- 详情 ---------- */
 
 /* 没有选中主题时的空状态 */
@@ -3523,7 +3565,7 @@ button.topic-pop-item.is-active {
 
 .j-ln {
   min-width: 30px;
-  text-align: right;
+  text-align: left;
   font-size: 11px;
   font-variant-numeric: tabular-nums;
   opacity: 0.75;
@@ -4169,9 +4211,7 @@ button.topic-pop-item.is-active {
 }
 
 /* 不显示消息内容时，主题这一格占满剩下的宽度，把主题写全 */
-.msg-topic-cell.is-full {
-  flex: 1 1 auto;
-  max-width: none;
+.msg-topic-cell {
   color: var(--fg);
 }
 

@@ -112,6 +112,7 @@ func isClientEventFilter(filter string) bool {
 // syncSubs 让适配器上的订阅和想要的保持一致。subs 是这条连接此刻保存着的订阅；
 // withEvents 为真时再加上监听客户端上下线事件用的那两个主题。
 // 只发真正需要的那几个，不再想要的退掉。先发新的、再退被覆盖的：反过来做的话，中间有一小段收不到消息。
+// 被覆盖的订阅如果订不上（例如 Broker 只放行了更窄的主题、不让订 #），会退回到逐个订阅它们，免得一条消息都收不到。
 // 单个订阅失败不影响别的，返回第一个错误（带着是哪个订阅）。换了适配器会话之后要先调 resetSubs。
 func (s *session) syncSubs(sess adapter.Session, subs []Subscription, withEvents bool) ([]subChange, error) {
 	s.subsMu.Lock()
@@ -146,6 +147,26 @@ func (s *session) syncSubs(sess adapter.Session, subs []Subscription, withEvents
 		}
 		if err := sess.Subscribe(k.Filter, k.QoS); err != nil {
 			fail(k.Filter, err)
+			// 这一条订不上：多半是 Broker 的权限只放开了更窄的主题，不让订 # 这种大范围。
+			// 不要因为省掉的订阅把消息全丢了，把它覆盖着的那些逐个订上，消息好歹能进来
+			for _, sub := range wanted {
+				if sub.Filter == k.Filter || coveredBy[sub.Filter] != k.Filter {
+					continue
+				}
+				if _, ok := s.sent[sub.Filter]; ok {
+					continue
+				}
+				if err := sess.Subscribe(sub.Filter, sub.QoS); err != nil {
+					fail(sub.Filter, err)
+					continue
+				}
+				s.sent[sub.Filter] = sub.QoS
+				// 它现在算真正需要的订阅了，待会儿退掉多余订阅的时候不能把它退掉
+				keepSet[sub.Filter] = sub.QoS
+				changes = append(changes, subChange{Filter: sub.Filter, QoS: sub.QoS, Action: "subscribed"})
+				// 已经单独订上了，不能再算“被覆盖着跳过”
+				delete(coveredBy, sub.Filter)
+			}
 			continue
 		}
 		s.sent[k.Filter] = k.QoS
