@@ -401,8 +401,17 @@ export function MessageDetail({ connId, node, latest, pinnedSeq, paused, onToggl
           <span className="tools-break" />
           {canSearch && !finding && (
             // 查找框收着的样子：还在查找中（有关键字）时亮着
-            <IconButton icon="search" active={find !== ''} title="查找（Ctrl+Shift+F）" onClick={() => setFinding(true)} />
+            <IconButton className="tool-strong" icon="search" active={find !== ''} title="查找（Ctrl+Shift+F）" onClick={() => setFinding(true)} />
           )}
+          {/* 字段翻译的规则放在这里：给这个主题（分支）的消息配一张“取值 → 含义”的对照表。这条消息带着翻译出来的说明时亮着 */}
+          <IconButton
+            className="tool-strong"
+            icon="translate"
+            active={!!info.trans}
+            title="字段翻译：给这个主题的消息配一张“取值 → 含义”的对照表，内容里的数字就带着说明显示"
+            disabled={!node}
+            onClick={() => node && onMapping(node.children > 0 ? node.full + '/#' : node.full)}
+          />
           {canSearch && finding && (
             <div className="j-find">
               <Icon name="search" size={13} />
@@ -454,14 +463,6 @@ export function MessageDetail({ connId, node, latest, pinnedSeq, paused, onToggl
             <option value="utf-8">UTF-8</option>
             <option value="gb18030">GB18030</option>
           </select>
-          {/* 字段翻译的规则放在这里：给这个主题（分支）的消息配一张“取值 → 含义”的对照表。这条消息带着翻译出来的说明时亮着 */}
-          <IconButton
-            icon="translate"
-            active={!!info.trans}
-            title="字段翻译：给这个主题的消息配一张“取值 → 含义”的对照表，内容里的数字就带着说明显示"
-            disabled={!node}
-            onClick={() => node && onMapping(node.children > 0 ? node.full + '/#' : node.full)}
-          />
           {/* 复制内容：直接放剪贴板 */}
           <IconButton icon="copy" title="复制这条消息的内容" onClick={() => void svc.ClipboardSetText(text)} />
           <IconButton icon="send" title="用作发送内容：把这条消息的主题和内容填进发布抽屉" onClick={() => onReuse(info.topic, text, info.format === 'json' ? 'json' : 'text')} />

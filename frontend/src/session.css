@@ -4363,3 +4363,14 @@ button.topic-pop-item.is-active {
   white-space: pre-wrap;
   word-break: break-word;
 }
+
+/* 查找和字段翻译：两个常用的工具挨在一起，用底色突出 */
+.detail-tools .tool-strong {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.detail-tools .tool-strong:hover {
+  background: var(--accent);
+  color: var(--accent-fg);
+}
