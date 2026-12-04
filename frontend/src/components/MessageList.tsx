@@ -478,7 +478,7 @@ export const MessageList = memo(function MessageList({ connId, node, selectedSeq
                 className={'msg-row' + (m.seq === selectedSeq ? ' is-selected' : '')}
                 ref={(el) => virtualizer.measureElement(el)}
                 data-index={row.index}
-                style={{ position: 'absolute', top: 0, left: 0, width: '100%', ...(allContent ? { minHeight: ROW } : { height: ROW }), transform: `translateY(${row.start}px)` }}
+                style={{ position: 'absolute', top: 0, left: 0, width: '100%', minHeight: HEAD_H + 4, transform: `translateY(${row.start}px)` }}
                 onClick={() => onSelect(m.seq)}
                 onContextMenu={(e) => {
                   e.preventDefault()

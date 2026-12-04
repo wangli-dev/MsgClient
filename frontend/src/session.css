@@ -4334,8 +4334,8 @@ button.topic-pop-item.is-active {
   padding: 0 8px 8px 10px;
 }
 .msg-tools .msg-filter {
-  flex: 0 0 100%;
-  order: 2;
+  flex: 1 1 260px;
+  min-width: 180px;
 }
 .mk.hl-blue{background:transparent;color:#60a5fa;font-weight:600}
 :root[data-theme='light'] .mk.hl-blue{background:transparent;color:#1d4ed8}
@@ -4373,4 +4373,36 @@ button.topic-pop-item.is-active {
 .detail-tools .tool-strong:hover {
   background: var(--accent);
   color: var(--accent-fg);
+}
+
+/* 详情层级线：每一层一条竖线 */
+.j-guides {
+  flex: none;
+  display: inline-block;
+  align-self: stretch;
+  min-height: 16px;
+  background-image: repeating-linear-gradient(to right, var(--line) 0 1px, transparent 1px 14px);
+  background-position: 0 0;
+}
+
+/* JSON 括号用醒目的冷色 */
+.j-brace {
+  color: var(--accent);
+  font-weight: 600;
+}
+
+/* 主题树：收藏星标默认可见，收藏后变色；树里加淡的竖向层级线 */
+.tree-pin {
+  opacity: 1;
+}
+.tree-body {
+  background-image: repeating-linear-gradient(to right, transparent 0 33px, var(--zebra) 33px 34px);
+}
+
+/* 统计字段更紧凑：宽屏三列，隐藏样例 */
+.stat-group-fields {
+  grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
+}
+.stat-group-fields .stat-sample {
+  display: none;
 }
