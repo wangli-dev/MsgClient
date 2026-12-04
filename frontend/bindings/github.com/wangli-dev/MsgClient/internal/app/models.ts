@@ -1449,9 +1449,14 @@ export interface Settings {
     "msgFont": number;
 
     /**
-     * 一行里最多显示多少个字符的内容，超出的截掉
+     * 旧的内容长度设置，保留读取，不再使用
      */
     "msgLen": number;
+
+    /**
+     * 每一行显示几行内容；0 表示全部（最多列出的预览文字）
+     */
+    "msgLines": number;
 
     /**
      * 鼠标停在一行上时是否浮出完整内容

@@ -25,6 +25,8 @@ export function ClientsPanel({ connId }: Props) {
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [settings, setSettings] = useState<BrokerAPI>({ url: '', key: '', version: '' })
   const [secret, setSecret] = useState('')
+  // 密码框里显示的是不是明文
+  const [showSecret, setShowSecret] = useState(false)
   // “测试并识别”的结果；没测过，或者改了上面的输入框之后为空
   const [test, setTest] = useState<BrokerAPITest | null>(null)
   // 面板开着的时候界面上的时间要跟着走
@@ -280,17 +282,20 @@ export function ClientsPanel({ connId }: Props) {
             </Field>
           </div>
           <Field label="密码" hint={list?.hasSecret ? (secret === '' ? '已保存，留空则不修改' : '已保存，可以直接改') : 'API 密钥的密码'}>
-            <input
-              className="input"
-              type="password"
-              autoComplete="new-password"
-              spellCheck={false}
-              value={secret}
-              onChange={(e) => {
-                setSecret(e.target.value)
-                setTest(null)
-              }}
-            />
+            <div className="row">
+              <input
+                className="input grow"
+                type={showSecret ? 'text' : 'password'}
+                autoComplete="new-password"
+                spellCheck={false}
+                value={secret}
+                onChange={(e) => {
+                  setSecret(e.target.value)
+                  setTest(null)
+                }}
+              />
+              <IconButton icon={showSecret ? 'eyeOff' : 'eye'} title={showSecret ? '隐藏密码' : '显示密码'} onClick={() => setShowSecret((v) => !v)} />
+            </div>
           </Field>
           {/* 先试一下再保存：连没连上、是哪个版本的服务器、上面有多少个客户端 */}
           <div className="api-test">

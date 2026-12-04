@@ -51,6 +51,7 @@ type settingsV2 struct {
 		MsgHover    *bool `json:"msgHover"`
 		MsgFont     *int  `json:"msgFont"`
 		MsgLen      *int  `json:"msgLen"`
+		MsgLines    *int  `json:"msgLines"`
 		DetailZebra *bool `json:"detailZebra"`
 	} `json:"settings"`
 }
@@ -96,6 +97,9 @@ func migrateSettings(raw []byte, st *Settings) {
 	if v2.Settings.MsgLen == nil {
 		st.MsgLen = d.MsgLen
 	}
+	if v2.Settings.MsgLines == nil {
+		st.MsgLines = d.MsgLines
+	}
 	if v2.Settings.DetailZebra == nil {
 		st.DetailZebra = d.DetailZebra
 	}
@@ -115,6 +119,9 @@ func normalizeSettings(st *Settings) {
 	}
 	if st.MsgLen < 30 || st.MsgLen > core.PreviewRunes {
 		st.MsgLen = d.MsgLen
+	}
+	if st.MsgLines < 0 || st.MsgLines > 6 {
+		st.MsgLines = d.MsgLines
 	}
 	st.Highlights = cleanHighlights(st.Highlights)
 	switch st.Layout.Pane {

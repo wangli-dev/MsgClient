@@ -5,7 +5,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { errMsg, svc } from '../api'
 import { fmtNum } from '../format'
 import { useStore } from '../store'
-import type { BrokerTopic } from '../types'
+import type { BrokerAPI, BrokerTopic } from '../types'
 import { Icon } from './Icon'
 import { Button, CopyButton, IconButton, Modal, askConfirm } from './ui'
 
@@ -21,7 +21,8 @@ const KIND_NAMES: Record<string, string> = { queue: '队列', exchange: '交换�
 
 /** BrokerTopicsDialog 列出服务器上的主题，让用户挑着订阅。 */
 export function BrokerTopicsDialog({ connId, onClose }: Props) {
-  const protocol = useStore((s) => s.connections.find((c) => c.id === connId)?.protocol ?? 'mqtt')
+  const conn = useStore((s) => s.connections.find((c) => c.id === connId))
+  const protocol = conn?.protocol ?? 'mqtt'
   const refresh = useStore((s) => s.refreshConnections)
   const toast = useStore((s) => s.toast)
   const [list, setList] = useState<BrokerTopic[] | null>(null)
@@ -34,6 +35,23 @@ export function BrokerTopicsDialog({ connId, onClose }: Props) {
   const [onlyNew, setOnlyNew] = useState(true)
   const [checked, setChecked] = useState<Record<string, boolean>>({})
   const [busy, setBusy] = useState(false)
+  // 管理接口的设置：地址、版本、账号和密码。密码留在系统钥匙串里，这里只记新填的
+  const [api, setApi] = useState<BrokerAPI>(() => ({ url: conn?.mqtt?.api?.url ?? '', version: conn?.mqtt?.api?.version ?? '', key: conn?.mqtt?.api?.key ?? '' }))
+  const [secret, setSecret] = useState('')
+  const [showSecret, setShowSecret] = useState(false)
+  const [hasSecret, setHasSecret] = useState(!!conn?.mqtt?.api?.key)
+  const saveAPI = async () => {
+    try {
+      await svc.SetBrokerAPI(connId, api, secret)
+      setSecret('')
+      setHasSecret(true)
+      await refresh()
+      toast('管理接口的设置已经保存')
+      void load()
+    } catch (e) {
+      toast(errMsg(e), 'error')
+    }
+  }
 
   const load = async () => {
     setBusy(true)
@@ -131,6 +149,28 @@ export function BrokerTopicsDialog({ connId, onClose }: Props) {
         )}
         {source === 'api' && note && <div className="muted small">{note}</div>}
       </div>
+      {protocol === 'mqtt' && (
+        <div className="topics-api">
+          <div className="topics-api-title">
+            <Icon name="gear" size={13} />
+            管理接口（用来看服务器上的全部客户端和主题）
+          </div>
+          <div className="topics-api-row">
+            <input className="input grow" placeholder="接口地址，留空按连接地址推算，例如 http://主机:18083" value={api.url} onChange={(e) => setApi({ ...api, url: e.target.value })} />
+            <select className="input input-sm" title="EMQX 版本" value={api.version} onChange={(e) => setApi({ ...api, version: e.target.value })}>
+              <option value="">自动识别</option>
+              <option value="4">EMQX 4</option>
+              <option value="5">EMQX 5</option>
+            </select>
+          </div>
+          <div className="topics-api-row">
+            <input className="input grow" placeholder="账号 / API 密钥" value={api.key} onChange={(e) => setApi({ ...api, key: e.target.value })} />
+            <input className="input grow" type={showSecret ? 'text' : 'password'} placeholder={hasSecret ? '密码已保存，留空不改' : '密码 / API 密钥的密码'} autoComplete="new-password" value={secret} onChange={(e) => setSecret(e.target.value)} />
+            <IconButton icon={showSecret ? 'eyeOff' : 'eye'} title={showSecret ? '隐藏密码' : '显示密码'} onClick={() => setShowSecret((v) => !v)} />
+            <Button kind="primary" onClick={() => void saveAPI()}>保存设置</Button>
+          </div>
+        </div>
+      )}
       {error && <div className="err-text small">{error}</div>}
       <div className="topics-bar">
         <div className="inline-filter grow">

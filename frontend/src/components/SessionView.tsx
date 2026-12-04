@@ -4,6 +4,7 @@
 // 哪一列开着、多宽、右边显示哪一页都记着。抽屉是推开内容的，互相不遮挡。窗口不够宽、四列放不下时让位的是连接抽屉：它先收起来，
 // 需要时从图标栏叫出来，浮在主题抽屉上面，选完连接自己收回；窗口拉宽、放得下了，它自动回到并排的位置。
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { loadRailOrder, moveRailKey, saveRailOrder } from '../rail'
 import { clamp, dropPayloads, errMsg, svc } from '../api'
 import { fmtBytes, fmtNum, fmtRate } from '../format'
 import { defaultUi, useStore, type MainPane } from '../store'
@@ -210,6 +211,22 @@ export function SessionView({ connId }: { connId: string }) {
 
   const selected = model.selected ? (model.nodes.get(model.selected) ?? null) : null
   const nodeId = selected?.id ?? 0
+  // 图标栏的顺序：可以拖动调整，记在本机
+  const [railOrder, setRailOrder] = useState<string[]>(loadRailOrder)
+  const railDrag = useRef('')
+  const railOrderOf = (key: string) => railOrder.indexOf(key) * 10
+  const railDragProps = (key: string) => ({
+    style: { order: railOrderOf(key) },
+    draggable: true,
+    onDragStart: () => (railDrag.current = key),
+    onDragOver: (e: React.DragEvent) => e.preventDefault(),
+    onDrop: () => {
+      const next = moveRailKey(railOrder, railDrag.current, key)
+      railDrag.current = ''
+      setRailOrder(next)
+      saveRailOrder(next)
+    },
+  })
   // 当前主题有没有统计结果：统计页签上会亮一个小圆点
   const statsDot = useStore((s) => s.statsReady[`${connId}:${nodeId}`] ?? false)
 
@@ -494,23 +511,22 @@ export function SessionView({ connId }: { connId: string }) {
         <RailButton
           icon="link"
           label="连接"
+          {...railDragProps('conn')}
           active={connOpen}
           title={connFloats ? (connOpen ? '连接（点一下收起）' : '连接（窗口不够宽，列表浮在主题上面；换一条连接打开）') : undefined}
           onClick={() => (connFloats ? setConnOverlay((o) => !o) : setUi(connId, { conn: !ui.conn }))}
         />
         {/* 新建连接的加号就在连接图标下面。新连接默认用当前这条连接的协议：在 Kafka 连接上点的，多半是想再建一条 Kafka */}
-        <button type="button" className="rail-add" title="新建连接" onClick={() => setEditing(newConnection(protocol))}>
-          <Icon name="plus" size={13} />
+        <button type="button" className="rail-add" title="新建连接" style={{ order: railOrderOf('conn') + 5 }} onClick={() => setEditing(newConnection(protocol))}>
+          <Icon name="plus" size={15} />
         </button>
-        <RailButton icon="tree" label="主题" active={ui.tree} onClick={() => setUi(connId, { tree: !ui.tree })} />
-        <RailButton icon="messages" label="消息" active={ui.messages} disabled={!selected} onClick={() => setUi(connId, { messages: !ui.messages })} />
-        <i className="rail-sep" />
-        <RailButton icon="panelRight" label="详情" active={ui.main && (ui.pane === 'detail' || ui.pane === 'stats')} onClick={() => toggleMain('detail', 'stats')} />
-        <RailButton icon="send" label="发布" active={ui.publish} onClick={() => setUi(connId, { publish: !ui.publish })} />
-        <i className="rail-sep" />
-        <RailButton icon="users" label="客户端" active={ui.main && ui.pane === 'clients'} onClick={() => toggleMain('clients')} />
-        <RailButton icon="record" label="录制" active={ui.main && ui.pane === 'record'} live={recording} onClick={() => toggleMain('record')} />
-        <RailButton icon="log" label="日志" active={ui.main && ui.pane === 'log'} onClick={() => toggleMain('log')} />
+        <RailButton {...railDragProps('tree')} icon="tree" label="主题" active={ui.tree} onClick={() => setUi(connId, { tree: !ui.tree })} />
+        <RailButton {...railDragProps('messages')} icon="messages" label="消息" active={ui.messages} disabled={!selected} onClick={() => setUi(connId, { messages: !ui.messages })} />
+        <RailButton {...railDragProps('main')} icon="panelRight" label="详情" active={ui.main && (ui.pane === 'detail' || ui.pane === 'stats')} onClick={() => toggleMain('detail', 'stats')} />
+        <RailButton {...railDragProps('publish')} icon="send" label="发布" active={ui.publish} onClick={() => setUi(connId, { publish: !ui.publish })} />
+        <RailButton {...railDragProps('clients')} icon="users" label="客户端" active={ui.main && ui.pane === 'clients'} onClick={() => toggleMain('clients')} />
+        <RailButton {...railDragProps('record')} icon="record" label="录制" active={ui.main && ui.pane === 'record'} live={recording} onClick={() => toggleMain('record')} />
+        <RailButton {...railDragProps('log')} icon="log" label="日志" active={ui.main && ui.pane === 'log'} onClick={() => toggleMain('log')} />
       </nav>
 
       <div className="workspace">
@@ -771,11 +787,12 @@ interface RailProps {
 }
 
 /** RailButton 是图标栏上的一个按钮：只有图标，名字放在提示里。 */
-function RailButton({ icon, label, title, active, live = false, disabled = false, onClick }: RailProps) {
+function RailButton({ icon, label, title, active, live = false, disabled = false, onClick, ...rest }: RailProps & React.ButtonHTMLAttributes<HTMLButtonElement>) {
   return (
     <button
       type="button"
       className={'rail-btn' + (active ? ' is-active' : '') + (live ? ' is-live' : '')}
+      {...rest}
       title={(title ?? label) + (live ? '（正在进行）' : '')}
       disabled={disabled}
       onClick={onClick}

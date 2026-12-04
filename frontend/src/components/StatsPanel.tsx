@@ -6,7 +6,6 @@ import { errMsg, svc } from '../api'
 import { fmtNum, fmtTime } from '../format'
 import { useStore } from '../store'
 import { type FieldInfo, type FieldPoint, type FieldStat, type NodeInfo, type TopicStats } from '../types'
-import { TopicPath } from './bits'
 import { Icon } from './Icon'
 import { TrendChart } from './TrendChart'
 import { Button, IconButton, SegTabs } from './ui'
@@ -165,6 +164,19 @@ export function StatsPanel({ connId, node, want }: Props) {
       cancelled = true
     }
   }, [connId, nodeId])
+
+  // 勾选变化后自动统计（停一下再算），不用再点“开始统计”
+  useEffect(() => {
+    if (!nodeId) return
+    if (picked.length === 0) {
+      setStats(null)
+      markStats(`${connId}:${nodeId}`, false)
+      return
+    }
+    const t = window.setTimeout(() => void start(), 300)
+    return () => window.clearTimeout(t)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [picked, range, nodeId])
 
   // 选了什么、看多少条、图表里画哪些，都记在本机；切到别的主题再回来还是原样
   useEffect(() => {
@@ -332,7 +344,7 @@ export function StatsPanel({ connId, node, want }: Props) {
         <span className="muted small">消息</span>
       </div>
 
-      {nodeId && view === 'fields' && (
+      {nodeId && (
         <>
           <div className="stats-pick">
             <span className="stats-pick-count">
@@ -375,6 +387,7 @@ export function StatsPanel({ connId, node, want }: Props) {
                         {g.fields.length} 项
                       </span>
                     </label>
+                    <div className="stat-group-fields">
                     {g.fields.map((f) => (
                       <label key={f.path} className="stat-row is-pick" title={`${f.path}\n出现 ${f.count} 次，最新一次的值：${f.sample || '(空)'}`}>
                         <input type="checkbox" checked={pickedSet.has(f.path)} onChange={() => toggleOne(f.path)} />
@@ -391,44 +404,21 @@ export function StatsPanel({ connId, node, want }: Props) {
                         <span className="stat-sample mono ellipsis">{f.sample || '(空)'}</span>
                       </label>
                     ))}
+                    </div>
                   </div>
                 )
               })}
             {overflow && <div className="muted small stats-overflow">字段太多，只列出了其中一部分。可以用上面的框过滤，或者换一个更具体的主题。</div>}
           </div>
           <div className="stats-foot">
-            <span className="muted small ellipsis">
-              {node ? (
-                <>
-                  统计 <TopicPath topic={node.full} className="ellipsis" /> 名下（含下级）的消息
-                </>
-              ) : (
-                '在主题树里选一个主题，就可以统计它的消息'
-              )}
-            </span>
-            <Button
-              kind="primary"
-              icon="play"
-              disabled={!nodeId || picked.length === 0}
-              onClick={() => {
-                // 算完要看结果的，先换到结果这一页，结果回来就显示出来
-                setStats(null)
-                setView('result')
-                void start()
-              }}
-            >
-              开始统计{picked.length > 0 ? `（${picked.length} 个字段）` : ''}
-            </Button>
+            <span className="muted small ellipsis">勾选字段后会自动统计；结果和图表跟着变。</span>
           </div>
         </>
       )}
 
-      {nodeId && view === 'result' && (
+      {nodeId && (stats || loading) && (
         <>
           <div className="stats-pick">
-            <Button icon="arrowLeft" title="回去改选要统计的字段" onClick={() => setView('fields')}>
-              改选字段
-            </Button>
             {stats && stats.messages > 0 && (
               <span className="panel-meta muted" title={stats.messages >= stats.limit ? '历史消息太多时只统计最新的一部分' : undefined}>
                 最近 {fmtNum(stats.messages)} 条 · {fmtTime(stats.from)} – {fmtTime(stats.to)}

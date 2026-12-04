@@ -4,7 +4,7 @@
 // 可以查找（上一个、下一个），还能按自己配的规则把某些文字着色高亮。翻译出来的说明（例如“设备状态: 运行”）显示在内容上面。
 import { createContext, useContext, useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react'
 import { b64ToBytes, bytesToB64, svc } from '../api'
-import { decodeText, diffLines, fmtLatency, fmtTime, hexDump, prettyJson, tryJson, type DiffLine } from '../format'
+import { decodeText, diffLines, fmtDateTime, fmtLatency, hexDump, prettyJson, tryJson, type DiffLine } from '../format'
 import { useStore } from '../store'
 import { useTree } from '../tree'
 import type { Highlight, MessageDetail, MessageInfo, NodeInfo } from '../types'
@@ -261,7 +261,7 @@ export function MessageDetail({ connId, node, latest, pinnedSeq, paused, onToggl
   } else if (view === 'pretty' && json === undefined) {
     body = <pre>{text || '(空)'}</pre>
   } else if (view === 'pretty' || view === 'text') {
-    body = <TreeRows model={model} view={view} lineNo={lineNo} zebra={zebra} cur={canSearch ? cur : undefined} onToggle={toggleKey} onExpand={expandInline} onMenu={openMenu} />
+    body = <TreeRows model={model} view={view} lineNo={lineNo} zebra={zebra} cur={canSearch ? cur : undefined} onToggle={toggleKey} onExpand={expandInline} onMenu={openMenu} onStat={(path) => onStatField(statPath(path))} />
   } else if (view === 'hex') {
     body = <pre>{hexDump(bytes) || '(空)'}</pre>
   } else if (view === 'b64') {
@@ -314,9 +314,9 @@ export function MessageDetail({ connId, node, latest, pinnedSeq, paused, onToggl
           <span className="detail-meta">
             {info.out && <span className="tag tag-out">发出</span>}
             {info.retain && <span className="tag tag-retain">retain</span>}
-            {info.qos > 0 && <span className="tag">q{info.qos}</span>}
+            <span className="tag">QoS {info.qos}</span>
             <span className="muted nowrap ellipsis" title={new Date(info.recvAt).toLocaleString()}>
-              {fmtTime(info.recvAt, true)} · {info.size} 字节
+              {fmtDateTime(info.recvAt)} · {info.size} 字节
             </span>
             {info.latency >= 0 && (
               <span className="tag tag-latency nowrap" title="从发送方发出，到这个客户端收到，经过的时间">
@@ -367,7 +367,7 @@ export function MessageDetail({ connId, node, latest, pinnedSeq, paused, onToggl
               <span className="depth-step" title="展开的层数：前几层按层展开、格式化，更深的层收成一行能换行的文字">
                 <IconButton icon="minus" title="少展开一层" disabled={depth <= DEPTH_MIN} onClick={() => void changeDepth(-1)} />
                 {/* 面板够宽时写出这是干什么的，窄了只留减号、层数和加号 */}
-                <span className="depth-label">展开层数</span>
+                <span className="depth-label">展开</span>
                 <span className="depth-num">{depth} 层</span>
                 <IconButton icon="plus" title="多展开一层" disabled={depth >= DEPTH_MAX} onClick={() => void changeDepth(1)} />
               </span>
@@ -663,10 +663,11 @@ interface RowsProps {
   onToggle: (path: string, open: boolean) => void
   onExpand: (r: DetailRow) => void
   onMenu: (e: ReactMouseEvent, path: string, value: JsonValue) => void
+  onStat: (path: string) => void
 }
 
 /** TreeRows 画出内容树的各行（文本视图的各行也走这里）。隔行铺底色，左边一栏是行号和折起的箭头。 */
-function TreeRows({ model, view, lineNo, zebra, cur, onToggle, onExpand, onMenu }: RowsProps) {
+function TreeRows({ model, view, lineNo, zebra, cur, onToggle, onExpand, onMenu, onStat }: RowsProps) {
   const plain = view === 'text'
   return (
     <div className={'j-tree' + (lineNo ? ' has-line-no' : '')}>
@@ -683,6 +684,14 @@ function TreeRows({ model, view, lineNo, zebra, cur, onToggle, onExpand, onMenu 
             className={'j-line' + (zebra && i % 2 === 1 ? ' is-odd' : '') + (r.kind === 'inline' ? ' is-inline' : '') + (isCur ? ' is-cur' : '')}
             onContextMenu={ctx}
           >
+            {/* 行号前面一个加入统计的快捷按钮，鼠标停在这一行上才露出来 */}
+            <span className="j-stat">
+              {r.path !== '' && r.kind !== 'plain' && (
+                <button type="button" className="j-stat-btn" title="把这一行加入统计" onClick={(e) => { e.stopPropagation(); onStat(r.path) }}>
+                  <Icon name="chart" size={11} />
+                </button>
+              )}
+            </span>
             {lineNo && <span className="j-ln">{r.n}</span>}
             <span className="j-gutter">
               {/* 缩进只加在箭头和内容上，行号固定在左边 */}

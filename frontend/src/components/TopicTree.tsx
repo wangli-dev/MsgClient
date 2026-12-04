@@ -319,8 +319,13 @@ export const TopicTree = memo(function TopicTree({
       if (node.id === 0) continue
       const prevAt = lastAts.current.get(node.id)
       if (prevAt !== undefined && node.lastSeq > 0 && node.lastAt !== prevAt && now - prevAt >= FLASH_GAP && now - (lastFlash.current.get(node.id) ?? 0) >= FLASH_GAP) {
-        rowEls.current.get(node.id)?.querySelector('.tree-flash')?.animate?.([{ opacity: 1 }, { opacity: 0 }], { duration: 1100, easing: 'ease-out' })
-        lastFlash.current.set(node.id, now)
+        // 展开了子主题就闪下一级（新消息落在最深的那一行），没展开时闪自己
+        const kids = model.expanded.has(node.id) ? (model.childIds.get(node.id) ?? []) : []
+        const targets = kids.length > 0 ? kids : [node.id]
+        for (const id of targets) {
+          rowEls.current.get(id)?.querySelector('.tree-flash')?.animate?.([{ opacity: 1 }, { opacity: 0 }], { duration: 1100, easing: 'ease-out' })
+          lastFlash.current.set(id, now)
+        }
       }
       lastAts.current.set(node.id, node.lastAt)
     }
@@ -437,9 +442,9 @@ export const TopicTree = memo(function TopicTree({
       { separator: true },
       { label: `录制${branch ? '这个分支' : '这个主题'}…`, icon: 'record', onClick: () => onRecord(branch ? branchFilter(protocol, node.full) : node.full) },
       { label: `导出${branch ? '这个分支' : '这个主题'}的消息…`, icon: 'export', onClick: () => onExport(node) },
-      { label: `清空${branch ? '这个分支' : '这个主题'}的消息…`, icon: 'ban', title: '计数归零，历史消息丢掉，主题本身还留着', onClick: () => onClearBranch(node) },
+      { label: `清空${branch ? '这个分支' : '这个主题'}的消息…`, icon: 'broom', title: '计数归零，历史消息丢掉，主题本身还留着', onClick: () => onClearBranch(node) },
       ...(node.retain && !branch
-        ? [{ label: '清除保留消息…', icon: 'trash', title: '往这个主题发一条空的保留消息，Broker 就会把它存的保留消息清掉', onClick: () => onClearRetain(node.full) }]
+        ? [{ label: '清除保留消息…', icon: 'broom', title: '往这个主题发一条空的保留消息，Broker 就会把它存的保留消息清掉', onClick: () => onClearRetain(node.full) }]
         : []),
       ...(branch && !searching && !pinned
         ? [
@@ -649,29 +654,6 @@ export const TopicTree = memo(function TopicTree({
 
       {/* 订阅平时收着，只留一行“已订阅 N”：点开才列出每个订阅（点一个就只在树上显示它范围里的主题，小叉退订）。
           添加订阅、服务器主题一直露在外面 */}
-      {(canSub || canList) && (
-        <div className="tree-subs-bar">
-          {canSub && (
-            <button type="button" className={'sub-toggle' + (subsOpen ? ' is-open' : '')} title={subsOpen ? '收起订阅列表' : '展开订阅列表'} onClick={toggleSubs}>
-              <Icon name={subsOpen ? 'chevronDown' : 'chevronRight'} size={12} />
-              已订阅 {subs.length}
-            </button>
-          )}
-          <span className="spacer" />
-          {canSub && (
-            <button type="button" className={'sub-chip sub-chip-add' + (adding ? ' is-on' : '')} title="添加一个订阅" onClick={() => setAdding((a) => !a)}>
-              <Icon name="plus" size={12} />
-              订阅
-            </button>
-          )}
-          {canList && (
-            <button type="button" className="sub-chip sub-chip-add" title="列出服务器上的全部主题，挑着订阅" onClick={onOpenTopics}>
-              <Icon name="list" size={12} />
-              服务器主题
-            </button>
-          )}
-        </div>
-      )}
       {canSub && subsOpen && (
         <div className="tree-subs">
           {subs.map((s) => {
@@ -718,6 +700,30 @@ export const TopicTree = memo(function TopicTree({
             }}
           />
           <IconButton icon="check" title="订阅上面填的过滤器" disabled={!live || newSub.trim() === ''} onClick={addSubscription} />
+        </div>
+      )}
+
+      {(canSub || canList) && (
+        <div className="tree-subs-bar">
+          {canSub && (
+            <button type="button" className={'sub-toggle' + (subsOpen ? ' is-open' : '')} title={subsOpen ? '收起订阅列表' : '展开订阅列表'} onClick={toggleSubs}>
+              <Icon name={subsOpen ? 'chevronDown' : 'chevronRight'} size={12} />
+              已订阅 {subs.length}
+            </button>
+          )}
+          <span className="spacer" />
+          {canSub && (
+            <button type="button" className={'sub-chip sub-chip-add' + (adding ? ' is-on' : '')} title="添加一个订阅" onClick={() => setAdding((a) => !a)}>
+              <Icon name="plus" size={12} />
+              订阅
+            </button>
+          )}
+          {canList && (
+            <button type="button" className="sub-chip sub-chip-add" title="列出服务器上的全部主题，挑着订阅" onClick={onOpenTopics}>
+              <Icon name="list" size={12} />
+              服务器主题
+            </button>
+          )}
         </div>
       )}
 

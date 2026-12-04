@@ -4,13 +4,11 @@
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { useVirtualizer } from '@tanstack/react-virtual'
 import { loadPayload, svc } from '../api'
-import { decodeText, fmtBytes, fmtNum, fmtRate, fmtTime } from '../format'
+import { decodeText, fmtBytes, fmtDateTime, fmtNum, fmtRate } from '../format'
 import { useStore } from '../store'
 import { type MessageDigest, type MessageInfo, type NodeInfo } from '../types'
 import { DigestLoading, DigestText, TopicPath } from './bits'
-import { MessagePopover, type HoverMsg } from './MessagePopover'
 import { Icon } from './Icon'
-import { LatencyControl } from './LatencyControl'
 import { ContextMenu, CopyButton, IconButton, Popover, Switch, type MenuItem } from './ui'
 
 interface Props {
@@ -30,10 +28,6 @@ interface Props {
 
 /** 列表里最多留多少条，超过后最早的被挤出去。 */
 const MAX_ITEMS = 5000
-/** 鼠标停多久才浮出内容，避免快速划过时一路都在取。 */
-const HOVER_MS = 70
-/** 内容的长度能选的几档。桌面端的缩略内容最多留 240 个字符。 */
-const MSG_LENGTHS = [40, 80, 120, 200, 240]
 /** 字号能选的范围。 */
 const FONT_MIN = 11
 const FONT_MAX = 16
@@ -67,14 +61,13 @@ function HitText({ text, q }: { text: string; q: string }) {
 /** MessageList 显示一个主题的消息，可以暂停、按内容过滤。 */
 export const MessageList = memo(function MessageList({ connId, node, selectedSeq, rates, onClose, onSelect, onReuse }: Props) {
   const refreshMs = useStore((s) => s.settings?.uiRefreshMs ?? 250)
-  const latencyField = useStore((s) => s.connections.find((c) => c.id === connId)?.latencyField ?? '')
   const desc = useStore((s) => s.settings?.msgDesc ?? true)
   const showContent = useStore((s) => s.settings?.msgContent ?? true)
   // 每一行要不要标出主题。选的是父主题、或者不显示内容时，主题是非标不可的，不看这个开关
   const showTopic = useStore((s) => s.settings?.msgTopic ?? true)
   const font = useStore((s) => s.settings?.msgFont ?? 13)
-  const maxLen = useStore((s) => s.settings?.msgLen ?? 120)
-  const hoverOn = useStore((s) => s.settings?.msgHover ?? true)
+  // 每一行下面显示几行内容，0 表示全部（最多预览里的 240 个字符）
+  const msgLines = useStore((s) => s.settings?.msgLines ?? 2)
   const saveSettings = useStore((s) => s.saveSettings)
   const clearSeq = useStore((s) => s.clears[connId] ?? 0)
   const toast = useStore((s) => s.toast)
@@ -90,7 +83,6 @@ export const MessageList = memo(function MessageList({ connId, node, selectedSeq
   const [digests, setDigests] = useState<Map<number, MessageDigest>>(() => new Map())
   // 在完整内容里命中的消息：流水号 → 命中处附近的一段文字。列表里的缩略内容只有前 240 个字符，后面的字段要靠桌面端在完整载荷里找
   const [fieldHits, setFieldHits] = useState<Map<number, string>>(() => new Map())
-  const [hover, setHover] = useState<{ msg: HoverMsg; el: HTMLElement } | null>(null)
   const [menu, setMenu] = useState<{ x: number; y: number; msg: MessageInfo } | null>(null)
   const lastSeq = useRef(0)
   const stick = useRef(true)
@@ -103,7 +95,6 @@ export const MessageList = memo(function MessageList({ connId, node, selectedSeq
   const gen = useRef(0)
   // 完整内容查找的代号：字敲得快时，先发出去的请求回来后对不上号就丢掉
   const matchGen = useRef(0)
-  const hoverTimer = useRef(0)
   const autoScrollAt = useRef(0)
   // 上一回有多少条消息。时间倒序时新消息插在最上面，会把正看着的内容往下推，要把滚动位置补回来
   const prevCount = useRef(0)
@@ -113,21 +104,6 @@ export const MessageList = memo(function MessageList({ connId, node, selectedSeq
   const BODY_LH = Math.round(font * 1.45)
   const ROW = showContent ? HEAD_H + BODY_LH * 2 + 8 : HEAD_H + 8
 
-  const hideHover = () => {
-    window.clearTimeout(hoverTimer.current)
-    setHover((h) => (h ? null : h))
-  }
-  const hideHoverLater = () => {
-    window.clearTimeout(hoverTimer.current)
-    hoverTimer.current = window.setTimeout(hideHover, 180)
-  }
-  const keepHover = () => window.clearTimeout(hoverTimer.current)
-  /** 鼠标停在一行上：稍等一下浮出这条消息的内容。悬浮预览关着时不浮。 */
-  const startHover = (m: MessageInfo, el: HTMLElement) => {
-    if (!hoverOn) return
-    window.clearTimeout(hoverTimer.current)
-    hoverTimer.current = window.setTimeout(() => setHover({ msg: { seq: m.seq, topic: m.topic, recvAt: m.recvAt, size: m.size }, el }), HOVER_MS)
-  }
 
   /** 是不是停在“最新”的那一头。 */
   const atLatest = (el: HTMLDivElement) => (desc ? el.scrollTop <= 24 : el.scrollTop + el.clientHeight >= el.scrollHeight - 24)
@@ -158,7 +134,6 @@ export const MessageList = memo(function MessageList({ connId, node, selectedSeq
     lastSeq.current = 0
     stick.current = true
     setAtEdge(true)
-    hideHover()
     if (!node) return
     let cancelled = false
     svc.ListMessages(connId, id, 500)
@@ -279,7 +254,6 @@ export const MessageList = memo(function MessageList({ connId, node, selectedSeq
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [items.length, shown.length])
 
-  useEffect(() => () => window.clearTimeout(hoverTimer.current), [])
 
   // 给看得见的那几行取变化摘要。摘要要解析内容，所以只算显示出来的，滚动到哪儿算到哪儿；不显示内容时不算
   const digestKey = showContent ? virtualItems.map((v) => shown[v.index]?.seq).join(',') : ''
@@ -354,7 +328,7 @@ export const MessageList = memo(function MessageList({ connId, node, selectedSeq
     const newer = desc ? 'ArrowUp' : 'ArrowDown'
     if (e.key === older) next = Math.min(shown.length - 1, idx < 0 ? 0 : idx + 1)
     else if (e.key === newer) next = Math.max(0, idx < 0 ? shown.length - 1 : idx - 1)
-    else if (e.key === 'Escape') hideHover()
+    else if (e.key === 'Escape') setFilter('')
     else return
     e.preventDefault()
     if (next < 0) return
@@ -365,30 +339,32 @@ export const MessageList = memo(function MessageList({ connId, node, selectedSeq
   // 选中的是父主题时，下面各个子主题的消息混在一起，每行标出它是哪个子主题的
   const merged = !!node && node.children > 0
   const prefixLen = node?.full.length ?? 0
-  const latency = latencyField !== ''
   /** 一行里显示的内容：超过设定长度的截掉。 */
-  const clip = (text: string) => (text.length > maxLen ? text.slice(0, maxLen) + '…' : text)
+  const clip = (text: string) => (text.length > 240 ? text.slice(0, 240) + '…' : text)
   /** 过滤时把命中处附近的一段显示出来：命中处可能在内容后面，只显示开头会让人看不出为什么匹配上了。 */
   const snippet = (text: string) => {
     if (!q) return clip(text)
     const at = text.toLowerCase().indexOf(q)
     if (at < 0) return clip(text)
-    const start = Math.max(0, at - Math.floor(maxLen / 3))
-    const end = Math.min(text.length, start + maxLen)
+    const start = Math.max(0, at - 40)
+    const end = Math.min(text.length, start + 200)
     return (start > 0 ? '…' : '') + text.slice(start, end) + (end < text.length ? '…' : '')
   }
   /** 延迟按 MQTT Explorer 的样子写在时间后面的括号里：负数表示发送方的时钟比这里快。 */
   const latencyText = (ms: number) => `(${ms < 0 ? '-' : ''}${(Math.abs(ms) / 1000).toFixed(2)} 秒)`
 
   return (
-    <div className="msg-panel" onMouseLeave={hoverOn ? hideHoverLater : undefined}>
-      <div className="drawer-head" onMouseEnter={hideHover}>
+    <div className="msg-panel">
+      <div className="drawer-head">
         <span className="panel-title" title={node ? `${node.full}\n本级 ${fmtNum(node.own)} 条，含下级 ${fmtNum(node.total)} 条` : undefined}>
           {node ? <TopicPath topic={node.full} className="ellipsis" /> : <span className="muted">未选择主题</span>}
         </span>
         {/* 选中的主题后面跟一个复制的小图标 */}
         {node && <CopyButton text={node.full} />}
         <span className="spacer" />
+        <span className="msg-count" title={dropped > 0 ? `为了保证流畅，列表只保留最近的 ${fmtNum(MAX_ITEMS)} 条，较早的 ${fmtNum(dropped)} 条没有列出来` : undefined}>
+          {q || dir !== 'all' ? `${fmtNum(shown.length)} / ${fmtNum(items.length)}` : fmtNum(items.length)}
+        </span>
         {rates && node && node.rate >= 0.5 && <span className="rate">{fmtRate(node.rate)}</span>}
         <IconButton icon="close" title="收起消息抽屉" onClick={onClose} />
       </div>
@@ -416,29 +392,25 @@ export const MessageList = memo(function MessageList({ connId, node, selectedSeq
           <option value="out">发出</option>
         </select>
         {/* 消息延迟显示在下面的每一行里，设置就放在这儿 */}
-        <LatencyControl connId={connId} />
         <IconButton icon={paused ? 'play' : 'pause'} active={paused} title={paused ? '继续接收新消息' : '暂停刷新，方便往上翻看'} onClick={() => setPaused((p) => !p)} />
         {/* 顺序、主题、内容、字号、长度、悬浮预览都放在这一个弹出面板里，改了就记下来 */}
-        <Popover inset icon="eye" title="显示方式：顺序、主题、内容、字号、长度、悬浮预览" active={!desc || !showTopic || !showContent || !hoverOn || font !== 13 || maxLen !== 120} width={280}>
+        <Popover inset icon="eye" title="显示方式：顺序、主题、内容、字号、长度、悬浮预览" active={!desc || !showTopic || !showContent || font !== 13 || msgLines !== 2} width={280}>
           <Switch checked={desc} onChange={(on) => void saveSettings({ msgDesc: on })} label="时间倒序" hint="最新的排在最上面；关掉就是最新的在最下面" />
           <Switch checked={showTopic} onChange={(on) => void saveSettings({ msgTopic: on })} label="主题" hint="每一行标出这条消息属于哪个主题" />
           <Switch checked={showContent} onChange={(on) => void saveSettings({ msgContent: on })} label="消息内容" hint="每一行显示内容的前一段和它的变化" />
-          <Switch checked={hoverOn} onChange={(on) => void saveSettings({ msgHover: on })} label="悬浮预览" hint="鼠标停在一行上时浮出完整内容" />
           <div className="settings-row">
             <span className="settings-label">字号</span>
             <span className="settings-step">
-              <IconButton icon="close" title="小一号" disabled={font <= FONT_MIN} onClick={() => void saveSettings({ msgFont: font - 1 })} />
+              <IconButton icon="minus" title="小一号" disabled={font <= FONT_MIN} onClick={() => void saveSettings({ msgFont: font - 1 })} />
               <b>{font}</b>
               <IconButton icon="plus" title="大一号" disabled={font >= FONT_MAX} onClick={() => void saveSettings({ msgFont: font + 1 })} />
             </span>
           </div>
           <div className="settings-row">
-            <span className="settings-label">内容长度</span>
-            <select className="input input-sm" value={maxLen} onChange={(e) => void saveSettings({ msgLen: Number(e.target.value) })}>
-              {MSG_LENGTHS.map((n) => (
-                <option key={n} value={n}>
-                  最多 {n} 个字符
-                </option>
+            <span className="settings-label">内容行数</span>
+            <select className="input input-sm" value={msgLines} onChange={(e) => void saveSettings({ msgLines: Number(e.target.value) })}>
+              {[1, 2, 3, 4, 0].map((n) => (
+                <option key={n} value={n}>{n === 0 ? '全部' : n + ' 行'}</option>
               ))}
             </select>
           </div>
@@ -458,7 +430,6 @@ export const MessageList = memo(function MessageList({ connId, node, selectedSeq
           setAtEdge((v) => (v === edge ? v : edge))
           if (edge) setUnseen(0)
           // 自己把列表滚到最新那一头不算用户滚动，悬浮卡片不收起
-          if (performance.now() - autoScrollAt.current >= 120) hideHover()
         }}
       >
         {!node && <div className="empty small">先在主题树里点一个主题，这里会显示它的消息。</div>}
@@ -476,50 +447,58 @@ export const MessageList = memo(function MessageList({ connId, node, selectedSeq
             return (
               <div
                 key={m.seq}
-                className={'msg-row' + (m.seq === selectedSeq ? ' is-selected' : '') + (hover?.msg.seq === m.seq ? ' is-hover' : '')}
+                className={'msg-row' + (m.seq === selectedSeq ? ' is-selected' : '')}
                 style={{ position: 'absolute', top: 0, left: 0, width: '100%', height: ROW, transform: `translateY(${row.start}px)` }}
                 onClick={() => onSelect(m.seq)}
-                onMouseEnter={(e) => startHover(m, e.currentTarget)}
                 onContextMenu={(e) => {
                   e.preventDefault()
-                  hideHover()
                   onSelect(m.seq)
                   setMenu({ x: e.clientX, y: e.clientY, msg: m })
                 }}
               >
-                {/* 第一行：时间（后面括号里是延迟）、标签、主题；大小靠右 */}
+                {/* 第一行：主题靠左（后面是复制主题、复制内容），时间和间隔靠右 */}
                 <div className="msg-head">
-                  <span className="msg-time" title={new Date(m.recvAt).toLocaleString()}>
-                    {fmtTime(m.recvAt, true)}
-                    {(() => {
-                      // 配了发送时间字段就算真正的延迟；没配就算和同一主题上一条的间隔。算不出来（-1）时不显示
-                      const ms = latency ? (m.latency >= 0 ? m.latency : undefined) : gaps.get(m.seq)
-                      if (ms === undefined) return null
-                      return (
-                        <span className={'msg-lat' + (ms > 5000 || ms < -5000 ? ' is-slow' : '')} title={latency ? '消息延迟：从发送方发出，到这个客户端收到，经过的时间。负数表示发送方的时钟比这里快' : '和同一主题上一条消息之间隔了多久'}>
-                          {' '}
-                          {latencyText(ms)}
-                        </span>
-                      )
-                    })()}
-                  </span>
-                  {m.qos > 0 && <span className="tag">q{m.qos}</span>}
-                  {m.retain && <span className="tag tag-retain">R</span>}
-                  {m.out && <span className="tag tag-out">发出</span>}
                   {needTopic && (
                     <>
                       <span className="msg-topic-cell ellipsis" title={!showContent || !merged ? `${m.topic}（${fmtBytes(m.size)}）` : m.topic}>
                         <HitText text={topicText} q={q} />
                       </span>
                       <CopyButton text={m.topic} />
+                      <IconButton
+                        icon="clipboard"
+                        className="msg-copy"
+                        title="复制这条消息的内容"
+                        onClick={(e) => {
+                          e.stopPropagation()
+                          void payloadText(m)
+                            .then((text) => svc.ClipboardSetText(text))
+                            .catch(() => toast('这条消息已经被淘汰出历史，取不到内容了', 'error'))
+                        }}
+                      />
                     </>
                   )}
+                  {m.qos > 0 && <span className="tag">q{m.qos}</span>}
+                  {m.retain && <span className="tag tag-retain">R</span>}
+                  {m.out && <span className="tag tag-out">发出</span>}
                   <span className="spacer" />
                   {showContent && <span className="msg-size">{fmtBytes(m.size)}</span>}
+                  <span className="msg-time" title={new Date(m.recvAt).toLocaleString()}>
+                    {fmtDateTime(m.recvAt)}
+                    {(() => {
+                      const ms = gaps.get(m.seq)
+                      if (ms === undefined) return null
+                      return (
+                        <span className={'msg-lat' + (ms > 5000 ? ' is-slow' : '')} title="和同一主题上一条消息之间隔了多久">
+                          {' '}
+                          {latencyText(ms)}
+                        </span>
+                      )
+                    })()}
+                  </span>
                 </div>
                 {/* 第二块：内容最多两行，后面跟着翻译和变化摘要；过滤时只显示命中处附近的一段 */}
                 {showContent && (
-                  <div className="msg-main">
+                  <div className="msg-main" style={{ WebkitLineClamp: msgLines || 6 }}>
                     <span className="msg-text">
                       <HitText text={body} q={q} />
                     </span>
@@ -537,7 +516,6 @@ export const MessageList = memo(function MessageList({ connId, node, selectedSeq
         </div>
       </div>
 
-      {hover && <MessagePopover connId={connId} msg={hover.msg} anchor={hover.el} onClose={hideHover} onKeep={keepHover} />}
       {node && !paused && (!atEdge || unseen > 0) && (
         <button type="button" className="msg-jump" onClick={jumpToLatest}>
           <Icon name={desc ? 'arrowUp' : 'arrowDown'} size={13} />

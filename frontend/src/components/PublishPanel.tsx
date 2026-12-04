@@ -483,7 +483,7 @@ export function PublishPanel({ connId, protocol, live, topicHint, reuse, onClose
               只看收藏
             </Button>
             <Button
-              icon="trash"
+              icon="broom"
               onClick={() => {
                 void askConfirm({ title: '清空发送历史', body: '清空这个连接的发送历史？收藏的模板也会一起删掉，删掉之后收不回来。', ok: '清空', danger: true }).then((ok) => {
                   if (!ok) return

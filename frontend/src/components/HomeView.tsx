@@ -6,6 +6,7 @@ import { Drawer } from './ui'
 import { useStore } from '../store'
 import { newConnection } from '../types'
 import { connectionDrawerWidth } from '../search'
+import { loadRailOrder } from '../rail'
 
 /** HomeView 是没有连接时显示的主界面。 */
 export function HomeView() {
@@ -13,37 +14,39 @@ export function HomeView() {
   const saveLayout = useStore((s) => s.saveLayout)
   const setEditing = useStore((s) => s.setEditing)
   const width = connectionDrawerWidth(layout)
+  const order = loadRailOrder()
+  const orderOf = (key: string) => order.indexOf(key) * 10
   return (
     <div className="session">
       {/* 图标栏照常摆出来，只有连接是能用的；其余的等打开了连接再亮起来 */}
       <nav className="rail">
-        <button type="button" className="rail-btn is-active" title="连接">
+        <button type="button" className="rail-btn is-active" title="连接" style={{ order: orderOf('conn') }}>
           <Icon name="link" size={20} />
         </button>
-        <button type="button" className="rail-add" title="新建连接" onClick={() => setEditing(newConnection('mqtt'))}>
-          <Icon name="plus" size={13} />
+        <button type="button" className="rail-add" title="新建连接" style={{ order: orderOf('conn') + 5 }} onClick={() => setEditing(newConnection('mqtt'))}>
+          <Icon name="plus" size={15} />
         </button>
         {[
-          ['tree', '主题'],
-          ['messages', '消息'],
-        ].map(([icon, label]) => (
-          <button key={icon} type="button" className="rail-btn" title={label} disabled>
+          ['tree', '主题', 'tree'],
+          ['messages', '消息', 'messages'],
+        ].map(([icon, label, key]) => (
+          <button key={icon} type="button" className="rail-btn" title={label} style={{ order: orderOf(key) }} disabled>
             <Icon name={icon} size={20} />
           </button>
         ))}
         <i className="rail-sep" />
         {[
-          ['panelRight', '详情'],
-          ['users', '客户端'],
-          ['record', '录制'],
-          ['log', '日志'],
-        ].map(([icon, label]) => (
-          <button key={icon} type="button" className="rail-btn" title={label} disabled>
+          ['panelRight', '详情', 'main'],
+          ['users', '客户端', 'clients'],
+          ['record', '录制', 'record'],
+          ['log', '日志', 'log'],
+        ].map(([icon, label, key]) => (
+          <button key={icon} type="button" className="rail-btn" title={label} style={{ order: orderOf(key) }} disabled>
             <Icon name={icon} size={20} />
           </button>
         ))}
         <i className="rail-sep" />
-        <button type="button" className="rail-btn" title="发布" disabled>
+        <button type="button" className="rail-btn" title="发布" style={{ order: orderOf('publish') }} disabled>
           <Icon name="send" size={20} />
         </button>
       </nav>

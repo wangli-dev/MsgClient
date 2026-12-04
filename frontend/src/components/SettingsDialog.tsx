@@ -108,7 +108,6 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
           </FormRow>
           <Switch checked={draft.msgTopic} onChange={(on) => set({ msgTopic: on })} label="主题" hint="每一行标出这条消息属于哪个主题。选的是父主题、或者不显示内容时一定会标" />
           <Switch checked={draft.msgContent} onChange={(on) => set({ msgContent: on })} label="消息内容" hint="每一行显示内容的前一段和它相对上一条的变化。关掉之后每行只有时间、标签和翻译" />
-          <Switch checked={draft.msgHover} onChange={(on) => set({ msgHover: on })} label="悬浮预览" hint="鼠标停在一行上时浮出这条消息的完整内容。嫌它挡东西就关掉" />
           <FormRow label="字号" hint="消息列表里文字的大小，11 到 16">
             <select className="input" value={draft.msgFont} onChange={(e) => set({ msgFont: Number(e.target.value) })}>
               {[11, 12, 13, 14, 15, 16].map((n) => (
@@ -118,12 +117,10 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
               ))}
             </select>
           </FormRow>
-          <FormRow label="内容长度" hint="一行里最多显示多少个字符的内容，超出的截掉。完整内容在悬浮预览和详情里">
-            <select className="input" value={draft.msgLen} onChange={(e) => set({ msgLen: Number(e.target.value) })}>
-              {[40, 80, 120, 200, 240].map((n) => (
-                <option key={n} value={n}>
-                  最多 {n} 个字符
-                </option>
+          <FormRow label="内容行数" hint="每一行下面最多显示几行内容；选“全部”时把预览里的内容都列出来">
+            <select className="input" value={draft.msgLines} onChange={(e) => set({ msgLines: Number(e.target.value) })}>
+              {[1, 2, 3, 4, 0].map((n) => (
+                <option key={n} value={n}>{n === 0 ? '全部' : n + ' 行'}</option>
               ))}
             </select>
           </FormRow>
