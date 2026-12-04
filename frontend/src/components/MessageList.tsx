@@ -475,7 +475,7 @@ export const MessageList = memo(function MessageList({ connId, node, selectedSeq
             return (
               <div
                 key={m.seq}
-                className={'msg-row' + (m.seq === selectedSeq ? ' is-selected' : '')}
+                className={'msg-row' + (row.index % 2 === 1 ? ' is-odd' : '') + (m.seq === selectedSeq ? ' is-selected' : '')}
                 ref={(el) => virtualizer.measureElement(el)}
                 data-index={row.index}
                 style={{ position: 'absolute', top: 0, left: 0, width: '100%', minHeight: HEAD_H + 4, transform: `translateY(${row.start}px)` }}

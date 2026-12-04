@@ -430,7 +430,7 @@ export function StatsPanel({ connId, node, want }: Props) {
                       <label key={f.path} className="stat-row is-pick" title={`${f.path}\n出现 ${f.count} 次，最新一次的值：${f.sample || '(空)'}`}>
                         <input type="checkbox" checked={pickedSet.has(f.path)} onChange={() => toggleOne(f.path)} />
                         <span className="stat-path mono ellipsis">
-                          <span className="stat-path-rest">{restOf(f.path, g.name)}</span>
+                          <span className="stat-path-rest">{f.path}</span>
                         </span>
                         <span className="stat-types">
                           {(f.types ?? []).map((t) => (
@@ -459,10 +459,6 @@ export function StatsPanel({ connId, node, want }: Props) {
   )
 }
 
-/** 字段路径去掉分组那一段之后剩下的部分。 */
-function restOf(path: string, group: string): string {
-  return group === '$' || !path.startsWith(group + '.') ? path : path.slice(group.length + 1)
-}
 
 /** FieldRow 是一个字段的统计：路径、类型、出现次数和变化次数；数值字段列出当前值和范围并带一条趋势线，其他字段列出现最多的几个取值。 */
 function FieldRow({ field, parsed, slot, colors, onToggle }: { field: FieldStat; parsed: number; slot: number | undefined; colors: ChartTheme; onToggle: (path: string) => void }) {

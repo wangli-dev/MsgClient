@@ -725,7 +725,7 @@ function TreeRows({ model, view, lineNo, zebra, cur, onToggle, onExpand, onMenu,
               <>
                 <Key path={r.path} label={r.label} value={r.value as JsonValue} marks={r.labelMarks} current={isCur ? cur?.mark : undefined} />
                 <span className="j-punct">: </span>
-                {r.kind === 'head' && <span className="j-punct">{Array.isArray(r.value) ? '[' : '{'}</span>}
+                {r.kind === 'head' && <span className="j-brace">{Array.isArray(r.value) ? '[' : '{'}</span>}
               </>
             )}
             {r.kind === 'leaf' && <Primitive value={r.value as JsonValue} path={r.path} marks={r.textMarks} current={isCur ? cur?.mark : undefined} />}
@@ -733,7 +733,7 @@ function TreeRows({ model, view, lineNo, zebra, cur, onToggle, onExpand, onMenu,
             {r.kind === 'head' && (
               <>
                 <span className="j-count">{fmtCount(r.count ?? 0)}</span>
-                <span className="j-punct">{Array.isArray(r.value) ? ']' : '}'}</span>
+                <span className="j-brace">{Array.isArray(r.value) ? ']' : '}'}</span>
               </>
             )}
             {r.kind === 'inline' && (

@@ -4376,6 +4376,7 @@ button.topic-pop-item.is-active {
 }
 
 /* 详情层级线：每一层一条竖线 */
+/* 不画竖线，缩进靠留白 */
 .j-guides {
   flex: none;
   display: inline-block;
@@ -4395,9 +4396,6 @@ button.topic-pop-item.is-active {
 .tree-pin {
   opacity: 1;
 }
-.tree-body {
-  background-image: repeating-linear-gradient(to right, transparent 0 33px, var(--zebra) 33px 34px);
-}
 
 /* 统计字段更紧凑：宽屏三列，隐藏样例 */
 .stat-group-fields {
@@ -4405,4 +4403,12 @@ button.topic-pop-item.is-active {
 }
 .stat-group-fields .stat-sample {
   display: none;
+}
+
+/* 消息列表的斑马纹 */
+.msg-row.is-odd {
+  background: var(--zebra);
+}
+.msg-row.is-odd:hover {
+  background: var(--bg-2);
 }
