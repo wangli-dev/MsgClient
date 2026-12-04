@@ -65,6 +65,42 @@ wails3 task build       # 只编译出可执行的程序，放到 bin/，不打�
 
 Go 在国内拉取依赖较慢时，可以给命令临时指定镜像：`GOPROXY=https://goproxy.cn,direct`。
 
+## 命令行录制
+
+不想开界面，或者在没装的服务器上长期录制时，用 `record` 子命令：连上 MQTT 之后按订阅过滤器把收到的消息持续写进文件，按 Ctrl+C 或到点就停。
+
+```sh
+MsgClient record --broker post-cn-xxx.mqtt.aliyuncs.com:1883 \
+  --client-id "GID_xxx@@@recorder" \
+  --aliyun-ak <AccessKey> --aliyun-sk <SecretKey> --aliyun-instance <实例ID> \
+  --topics "thing/#" --duration 24h
+```
+
+| 参数 | 说明 |
+| --- | --- |
+| `--broker` | 必填。服务器地址，可以带 `tcp://`、`ssl://`、`ws://`、`wss://` 前缀 |
+| `--client-id` | 必填。客户端标识；阿里云写成 `GroupID@@@设备ID` |
+| `--username` `--password` | 普通账号密码，和 `--aliyun-ak` 二选一 |
+| `--aliyun-ak` `--aliyun-sk` `--aliyun-instance` | 阿里云云消息队列 MQTT 的登录参数：用户名自动拼成 `Signature\|AccessKey\|实例ID`，密码按 `HMAC-SHA1(SecretKey, 完整 clientId)` 推算。实例 ID 必须和接入点属于同一个实例，用错会返回 135 Not authorized |
+| `--topics` | 订阅过滤器，逗号分隔，默认 `#` 全收 |
+| `--qos` | 订阅的服务质量等级，0（默认）、1、2 |
+| `--version` | 协议版本，`5`（默认）或 `3.1.1`。阿里云云消息队列 MQTT 要用 5，而且干净会话也是必须的 |
+| `--clean` | 干净会话，默认开着。阿里云的实例要开着 |
+| `--ssl` `--insecure` | 走 TLS；`--insecure` 跳过证书校验，自签证书时用 |
+| `--duration` | 录多久停，例如 `30m`、`24h`；不写就一直录到按 Ctrl+C |
+| `--note` | 备注，写进录制文件的开头和结尾 |
+
+录制文件放在数据目录的 `recordings` 里（Windows 是 `%APPDATA%\MsgClient\recordings`，Linux 是 `~/.config/MsgClient/recordings`），文件名带开始时间。内容和界面里录的一样：开头一段说明，每行一条消息，结尾一份汇总，可以直接交给 AI 分析。
+
+图形界面程序也带这个子命令（`MsgClient.exe record ...`），但正式版是图形程序、没有控制台，看不到输出。长期挂在服务器上时，交叉编译一个命令行版：
+
+```sh
+CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -ldflags="-w -s" -o msgclient-record ./cmd/record
+```
+
+命令行版的数据目录默认是当前目录下的 `msgclient-data`，可以用环境变量 `MSGCLIENT_DATA` 指定。
+
+两点要留意：MQTT 只能收到订阅之后到达的消息，订阅之前发出去的不在（保留消息除外）；QoS 0 的消息在网络不好时会丢，长期录制要放在到 Broker 线路稳的机器上，客户端和 Broker 之间的链路质量直接决定录到的完整度。
 ## 发布
 
 推送一个 `v` 开头的标签（例如 `v0.3.0`）就会触发 GitHub Actions：分别编译 Windows（amd64）、macOS（arm64）和 Linux（amd64），把结果上传到对应的 GitHub Release。也可以在仓库的 Actions 页面手动运行同一个流程，只编译并留下构建产物，不创建 Release。
@@ -80,6 +116,9 @@ macOS 和 Linux 的构建需要对应的系统依赖，流程里已经装好；W
 
 ```text
 main.go                 程序入口
+cli.go                  命令行录制的子命令入口，把数据目录交给 internal/cli
+cmd/record/             命令行录制的独立程序，不依赖桌面框架，可以交叉编译到服务器
+internal/cli/           命令行录制：不开界面时的连接、订阅、录制与进度输出
 internal/core/          与协议无关的核心：主题树、公平存储、过滤、字段翻译、接入管道
 internal/adapter/       协议适配：mqtt（3.1.1、5.0、连接测试）、ws（通用 WebSocket）、kafka、redis、rabbitmq、rocketmq、serial（串口）、modbus
 internal/app/           应用层：连接、会话、配置、发送历史、日志、导入导出

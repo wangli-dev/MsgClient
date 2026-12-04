@@ -20,6 +20,7 @@ const (
 	configVersion  = 1             // 配置文件的格式版本
 	keyringService = "MsgClient"   // 系统钥匙串里的服务名
 	configFile     = "config.json" // 连接和设置的保存位置
+	passwordFile   = "passwords.json" // 钥匙串不可用时密码的回退保存位置，0600 权限
 	maxHighlights  = 50            // 详情里最多配多少条高亮规则
 )
 
@@ -178,6 +179,9 @@ type Store struct {
 	mu   sync.Mutex
 	path string
 	data fileData
+	// 钥匙串不可用时的密码回退：没有桌面环境的 Linux 服务器没有 secrets 服务，密码存数据目录的 passwords.json
+	keyringOK bool
+	passwords map[string]string
 }
 
 // OpenStore 打开数据目录里的配置。目录或文件不存在时创建，文件损坏时先备份再用默认值。
@@ -186,7 +190,15 @@ func OpenStore(dir string) (*Store, error) {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return nil, fmt.Errorf("创建数据目录失败: %w", err)
 	}
-	s := &Store{path: filepath.Join(dir, configFile), data: fileData{Version: configVersion, Settings: DefaultSettings()}}
+	s := &Store{path: filepath.Join(dir, configFile), data: fileData{Version: configVersion, Settings: DefaultSettings()}, passwords: map[string]string{}}
+	// 探测钥匙串。返回 ErrNotFound 说明钥匙串在、只是没有这个条目，可用；别的错误多半是
+	// 没有桌面环境（没有 secrets 服务），密码改存 passwords.json，不然命令行录制没法保存密码
+	s.keyringOK = isKeyringAvailable()
+	if !s.keyringOK {
+		if raw, err := os.ReadFile(filepath.Join(dir, passwordFile)); err == nil {
+			_ = json.Unmarshal(raw, &s.passwords)
+		}
+	}
 	raw, err := os.ReadFile(s.path)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
@@ -351,6 +363,11 @@ func (s *Store) Remove(id string) error {
 	s.data.Connections = kept
 	_ = keyring.Delete(keyringService, passwordKey(id))
 	_ = keyring.Delete(keyringService, brokerAPIKey(id))
+	// 钥匙串不可用时清掉回退文件里的密码
+	if !s.keyringOK {
+		delete(s.passwords, id)
+		_ = s.savePasswords()
+	}
 	return s.saveLocked()
 }
 
@@ -477,6 +494,9 @@ func (s *Store) SaveSettings(st Settings) error {
 
 // Password 取出一个连接保存的密码，没有或取不到时返回空串。
 func (s *Store) Password(id string) string {
+	if !s.keyringOK {
+		return s.passwords[id]
+	}
 	secret, err := keyring.Get(keyringService, passwordKey(id))
 	if err != nil {
 		return ""
@@ -484,14 +504,22 @@ func (s *Store) Password(id string) string {
 	return secret
 }
 
-// SetPassword 把密码存进系统钥匙串。密码为空时删除已保存的密码。
+// SetPassword 存一个连接的密码。钥匙串可用走钥匙串，不可用（无桌面环境的服务器）写 passwords.json。密码为空时删除已保存的密码。
 func (s *Store) SetPassword(id, password string) error {
 	if password == "" {
+		if !s.keyringOK {
+			delete(s.passwords, id)
+			return s.savePasswords()
+		}
 		// 没保存过密码时删除会报“找不到”，这种情况不算错
 		if err := keyring.Delete(keyringService, passwordKey(id)); err != nil && !errors.Is(err, keyring.ErrNotFound) {
 			return err
 		}
 		return nil
+	}
+	if !s.keyringOK {
+		s.passwords[id] = password
+		return s.savePasswords()
 	}
 	if err := keyring.Set(keyringService, passwordKey(id), password); err != nil {
 		return fmt.Errorf("系统钥匙串不可用，密码没有保存: %w", err)
@@ -501,8 +529,27 @@ func (s *Store) SetPassword(id, password string) error {
 
 // hasPassword 判断一个连接是否保存了密码。调用方要已经加锁。
 func (s *Store) hasPassword(id string) bool {
+	if !s.keyringOK {
+		_, ok := s.passwords[id]
+		return ok
+	}
 	_, err := keyring.Get(keyringService, passwordKey(id))
 	return err == nil
+}
+
+// savePasswords 把回退密码写进数据目录，0600 权限。只在钥匙串不可用时用。
+func (s *Store) savePasswords() error {
+	raw, err := json.Marshal(s.passwords)
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(filepath.Join(filepath.Dir(s.path), passwordFile), raw, 0o600)
+}
+
+// isKeyringAvailable 探测系统钥匙串能不能用。
+func isKeyringAvailable() bool {
+	_, err := keyring.Get(keyringService, "probe")
+	return errors.Is(err, keyring.ErrNotFound)
 }
 
 // passwordKey 生成一个连接在钥匙串里的条目名。

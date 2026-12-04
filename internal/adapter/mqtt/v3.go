@@ -57,8 +57,8 @@ func dialV3(ctx context.Context, cfg Config, ev adapter.Events) (adapter.Session
 		SetKeepAlive(time.Duration(keepAlive(cfg.KeepAlive)) * time.Second).
 		SetCleanSession(cfg.CleanSession).
 		SetAutoReconnect(true).
-		SetConnectRetry(true).
-		SetConnectRetryInterval(2 * time.Second).
+		// 不开 ConnectRetry：实测它与阿里云云消息队列 MQTT 不兼容，收到 CONNACK 后 token 也不完成，
+		// 建连一直超时（2026-12-04 录制阿里云时发现）。断线重连由上面的 AutoReconnect 负责。
 		SetMaxReconnectInterval(30 * time.Second).
 		SetConnectTimeout(connectTimeout).
 		SetOrderMatters(true).
