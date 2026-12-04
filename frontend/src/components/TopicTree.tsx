@@ -574,7 +574,7 @@ export const TopicTree = memo(function TopicTree({
                 onClick={() => {
                   if (pinned) return pickNode(node)
                   // 再点一次已经选中的节点，就展开或收起它
-                  if (hasKids && !searching && model.selected === node.id) toggle(node)
+                  if (hasKids && !searching) toggle(node)
                   if (searching) {
                     model.putNode(node)
                     pickedFromSearch.current = node
@@ -607,8 +607,6 @@ export const TopicTree = memo(function TopicTree({
                   </span>
                   {node.retain && <span className="tag tag-retain">R</span>}
                   <span className="spacer" />
-                  {/* 主题后面的复制图标放在这一行的右边，和数量、收藏对齐 */}
-                  <CopyButton text={node.full} />
                   {rates && <span className="tree-rate">{node.rate >= 0.5 ? fmtRate(node.rate) : ''}</span>}
                   {counts && (
                     <span className="tree-count" title={known ? countTitle(node) : '这个主题还没有收到过消息'}>
@@ -626,6 +624,8 @@ export const TopicTree = memo(function TopicTree({
                   >
                     <Icon name="star" size={13} />
                   </button>
+                  {/* 复制图标放到这一行的最后 */}
+                  <CopyButton text={node.full} />
                 </div>
                 {last && (
                   <div className="tree-sub" style={{ paddingLeft: subPad }}>

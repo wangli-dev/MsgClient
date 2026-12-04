@@ -11,8 +11,7 @@ import type { Highlight, MessageDetail, MessageInfo, NodeInfo } from '../types'
 import { TopicPath } from './bits'
 import { Icon } from './Icon'
 import { HighlightRules } from './HighlightRules'
-import { LatencyControl } from './LatencyControl'
-import { Button, ContextMenu, CopyButton, IconButton, Popover, SegTabs, Switch, useDismiss, type MenuItem } from './ui'
+import { ContextMenu, CopyButton, IconButton, Popover, SegTabs, Switch, useDismiss, type MenuItem } from './ui'
 
 type View = 'pretty' | 'text' | 'hex' | 'b64' | 'diff'
 type Encoding = 'utf-8' | 'gb18030'
@@ -319,9 +318,7 @@ export function MessageDetail({ connId, node, latest, pinnedSeq, paused, onToggl
               {fmtDateTime(info.recvAt)} · {info.size} 字节
             </span>
             {info.latency >= 0 && (
-              <span className="tag tag-latency nowrap" title="从发送方发出，到这个客户端收到，经过的时间">
-                延迟 {fmtLatency(info.latency)}
-              </span>
+              <span className="msg-lat" title="从发送方发出，到这个客户端收到，经过的时间">（{fmtLatency(info.latency)}）</span>
             )}
             {info.truncated && <span className="warn-text">载荷超过存储上限，只保留了前一段</span>}
           </span>
@@ -372,9 +369,9 @@ export function MessageDetail({ connId, node, latest, pinnedSeq, paused, onToggl
                 <IconButton icon="plus" title="多展开一层" disabled={depth >= DEPTH_MAX} onClick={() => void changeDepth(1)} />
               </span>
               {/* 朝下的箭头是展开，朝上的是收起 */}
-              <IconButton icon="arrowDown" active={mode === 'all'} title="全部展开：每一层都展开" onClick={() => (setForce(new Map()), setMode('all'))} />
+              <IconButton icon="unfold" active={mode === 'all'} title="全部展开：每一层都展开" onClick={() => (setForce(new Map()), setMode('all'))} />
               <IconButton
-                icon="arrowUp"
+                icon="fold"
                 active={mode === 'none'}
                 title="全部收起：只留最上面一层，下面都收成一行"
                 onClick={() => {
@@ -435,7 +432,6 @@ export function MessageDetail({ connId, node, latest, pinnedSeq, paused, onToggl
             </Popover>
           )}
           <span className="spacer" />
-          <LatencyControl connId={connId} />
           <select className="input input-sm" title="文本编码" value={encoding} onChange={(e) => setEncoding(e.target.value as Encoding)}>
             <option value="utf-8">UTF-8</option>
             <option value="gb18030">GB18030</option>
@@ -448,15 +444,8 @@ export function MessageDetail({ connId, node, latest, pinnedSeq, paused, onToggl
             disabled={!node}
             onClick={() => node && onMapping(node.children > 0 ? node.full + '/#' : node.full)}
           />
-          {/* 复制主题、复制内容收在一个弹出菜单里 */}
-          <Popover icon="copy" title="复制：主题或者内容" width={300}>
-            <Button icon="copy" className="popover-action" onClick={() => void svc.ClipboardSetText(info.topic)}>
-              复制主题
-            </Button>
-            <Button icon="copy" className="popover-action" onClick={() => void svc.ClipboardSetText(text)}>
-              复制内容
-            </Button>
-          </Popover>
+          {/* 复制内容：直接放剪贴板 */}
+          <IconButton icon="copy" title="复制这条消息的内容" onClick={() => void svc.ClipboardSetText(text)} />
           <IconButton icon="send" title="用作发送内容：把这条消息的主题和内容填进发布抽屉" onClick={() => onReuse(info.topic, text, info.format === 'json' ? 'json' : 'text')} />
         </div>
       )}
