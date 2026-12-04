@@ -4254,7 +4254,6 @@ button.topic-pop-item.is-active {
   border-radius: 4px;
   background: transparent;
   color: var(--fg-2);
-  opacity: 0;
   cursor: pointer;
 }
 
