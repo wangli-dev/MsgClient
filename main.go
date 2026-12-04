@@ -89,8 +89,11 @@ func (h *host) ShowInFolder(path string) error {
 	return reveal(path)
 }
 
-// main 是程序入口：创建应用层和桌面应用，打开主窗口。
+// main 是程序入口：命令行 record 子命令走命令行录制模式，其余情况开图形界面。
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "record" {
+		os.Exit(runRecordCLI(os.Args[2:]))
+	}
 	dataDir, err := os.UserConfigDir()
 	if err != nil {
 		log.Fatal("找不到存放配置的目录: ", err)

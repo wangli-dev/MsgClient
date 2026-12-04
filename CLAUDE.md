@@ -4,14 +4,16 @@ MsgClient 是以 MQTT 为核心的开源多协议桌面消息客户端，支持 
 
 ## 先读什么
 
-- 设计、实测数据、踩过的坑和待办都在 `docs/总体设计-2026-11-27.md`。动手之前先读第 12 节（决定与待办）、第 13～18 节（第二到第七轮的改动：布局重做、Kafka 接入、字段翻译与日志、Redis/RabbitMQ/RocketMQ 接入、界面收紧与串口/Modbus 接入、主题复制图标与消息列表按长短分配宽度等）。
+- 设计、实测数据、踩过的坑和待办都在 `docs/总体设计-2026-11-27.md`。动手之前先读第 12 节（决定与待办）、第 13～22 节（第二到第十一轮的改动：布局重做、Kafka 接入、字段翻译与日志、Redis/RabbitMQ/RocketMQ 接入、界面收紧与串口/Modbus 接入、主题复制图标与消息列表按长短分配宽度、导入连接的订阅回退、面板内查找与配色、命令行录制与阿里云 MQTT 接入要求等）。
 - 第三方依赖和许可证在 `THIRD-PARTY-NOTICES.md`。引入新的依赖之前先核对许可证，并补登到这个文件里。
 - 接新协议：适配器放在 `internal/adapter/<协议>`，实现 `adapter.go` 里的 `Session`（能的话再实现 `Reporter`、`Seeder`），照着 `kafka` 写；应用层这一侧的参数换算、保存前的检查、连接测试、列服务器上的目标，都集中在 `internal/app/protocols.go`（Kafka 的在 `app.go`）。不能订阅的协议（串口、Modbus、Kafka）照 `serial`、`modbus` 写：采集点或者分帧规则在连接的设置里定，编辑窗口的“订阅”页只写一句说明。
 - 改 MQTT 订阅相关的逻辑，走 `internal/app/subs.go` 的 `syncSubs`，不要直接调适配器的 `Subscribe`：Broker 对每个匹配的订阅各投一份，那里只把真正需要的订阅发出去（见设计文档 17.11）。
 
 ## 工作约定
 
-- 编译一律用 `wails3 task build`，不要直接 `go build`。直接编译出来的是调试版：Windows 上会带一个控制台窗口，任务栏显示的是系统默认图标。
+- 编译一律用 `wails3 task build`，不要直接 `go build`。直接编译出来的是调试版：Windows 上会带一个控制台窗口，任务栏显示的是系统默认图标。命令行录制（`record` 子命令、`cmd/record`）不依赖桌面框架，改这一部分用 `go build` 验证就行。
+- 命令行录制的数据目录默认是当前目录下的 `msgclient-data`，用环境变量 `MSGCLIENT_DATA` 指定。验证时别用用户的正式数据目录，也别往用户的录制目录里写测试数据。
+- 阿里云云消息队列 MQTT 的实例 ID 必须和接入点属于同一个实例，用错会回 `CONNACK 135`；插件包里的 `config.yaml` 只是模板默认值，平台下发的配置会覆盖它。这两条在第 22 节里有完整记录，改阿里云相关的代码之前先看。
 - 应用层（`internal/app`）不依赖桌面框架，需要的桌面能力通过 `Host` 接口由 `main.go` 提供。
 - 界面用到的数据类型来自生成的绑定代码（`frontend/bindings`）。Go 侧导出的类型或方法变了，要重新运行 `wails3 generate bindings`。
 - 要自动化验证界面时，用带 `devtools` 标签的构建，并设置两个环境变量：`MSGCLIENT_DEVTOOLS_PORT` 指定本机调试端口；`MSGCLIENT_DEVTOOLS_INSTANCE` 指定一个隔离实例的后缀，它用独立的单实例标识和数据目录，窗口放到屏幕外。正式构建里没有这两样。
