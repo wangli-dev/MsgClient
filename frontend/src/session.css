@@ -4354,3 +4354,12 @@ button.topic-pop-item.is-active {
   flex: none;
   display: inline-block;
 }
+
+/* 显示全部内容：不再限制行数，按宽度自动换行，行高由虚拟列表自己量 */
+.msg-main.is-all {
+  display: block;
+  -webkit-line-clamp: unset;
+  overflow: visible;
+  white-space: pre-wrap;
+  word-break: break-word;
+}

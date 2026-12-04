@@ -83,6 +83,8 @@ export const MessageList = memo(function MessageList({ connId, node, selectedSeq
   const [digests, setDigests] = useState<Map<number, MessageDigest>>(() => new Map())
   // 在完整内容里命中的消息：流水号 → 命中处附近的一段文字。列表里的缩略内容只有前 240 个字符，后面的字段要靠桌面端在完整载荷里找
   const [fieldHits, setFieldHits] = useState<Map<number, string>>(() => new Map())
+  // “全部”行数时要显示完整内容：取回来的原文按流水号存着
+  const [fullTexts, setFullTexts] = useState<Map<number, string>>(() => new Map())
   const [menu, setMenu] = useState<{ x: number; y: number; msg: MessageInfo } | null>(null)
   const lastSeq = useRef(0)
   const stick = useRef(true)
@@ -102,7 +104,8 @@ export const MessageList = memo(function MessageList({ connId, node, selectedSeq
   // 行高跟着字号走：上面一行是时间、标签和主题，下面最多两行内容
   const HEAD_H = font + 12
   const BODY_LH = Math.round(font * 1.45)
-  const ROW = showContent ? HEAD_H + BODY_LH * 2 + 8 : HEAD_H + 8
+  const allContent = showContent && msgLines === 0
+  const ROW = showContent ? HEAD_H + BODY_LH * (msgLines || 6) + 8 : HEAD_H + 8
 
 
   /** 是不是停在“最新”的那一头。 */
@@ -231,6 +234,34 @@ export const MessageList = memo(function MessageList({ connId, node, selectedSeq
     overscan: 15,
   })
   const virtualItems = virtualizer.getVirtualItems()
+
+  // 显示全部内容时，给看得见的那几行取回完整载荷，取回来之后虚拟列表自己会重新量高度
+  useEffect(() => {
+    if (!allContent) return
+    const need = virtualItems.map((v) => shown[v.index]).filter((m): m is MessageInfo => !!m && !fullTexts.has(m.seq))
+    if (need.length === 0) return
+    let cancelled = false
+    void Promise.all(
+      need.map((m) =>
+        loadPayload(connId, m.seq)
+          .then((bytes) => [m.seq, decodeText(bytes, 'utf-8')] as const)
+          .catch(() => null),
+      ),
+    ).then((got) => {
+      if (cancelled) return
+      const add = got.filter((x): x is readonly [number, string] => !!x)
+      if (add.length === 0) return
+      setFullTexts((old) => {
+        const next = new Map(old)
+        for (const [seq, text] of add) next.set(seq, text)
+        return next
+      })
+    })
+    return () => {
+      cancelled = true
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [allContent, virtualItems.map((v) => shown[v.index]?.seq).join(',')])
 
   // 字号或者“显示内容”变了，行高跟着变，让虚拟列表按新的行高重新量一遍
   useLayoutEffect(() => {
@@ -436,7 +467,7 @@ export const MessageList = memo(function MessageList({ connId, node, selectedSeq
             const m = shown[row.index]
             const d = showContent ? digests.get(m.seq) : undefined
             // 完整内容里命中时用桌面端给的那一段，命中处才看得见；否则显示缩略内容
-            const body = showContent ? fieldHits.get(m.seq) || snippet(m.preview || '(空)') : ''
+            const body = showContent ? (allContent ? fullTexts.get(m.seq) ?? m.preview ?? '(空)' : fieldHits.get(m.seq) || snippet(m.preview || '(空)')) : ''
             // 主题这一格：选的是父主题时标出子主题（去掉上面已经显示的父主题那一段）；不显示内容时从头写全。
             // 选的是末级主题时主题都一样，默认也标出来，可以在“显示方式”里关掉
             const topicText = !showContent || !merged ? m.topic : m.topic.length > prefixLen ? m.topic.slice(prefixLen + 1) : '(本级)'
@@ -445,7 +476,9 @@ export const MessageList = memo(function MessageList({ connId, node, selectedSeq
               <div
                 key={m.seq}
                 className={'msg-row' + (m.seq === selectedSeq ? ' is-selected' : '')}
-                style={{ position: 'absolute', top: 0, left: 0, width: '100%', height: ROW, transform: `translateY(${row.start}px)` }}
+                ref={(el) => virtualizer.measureElement(el)}
+                data-index={row.index}
+                style={{ position: 'absolute', top: 0, left: 0, width: '100%', ...(allContent ? { minHeight: ROW } : { height: ROW }), transform: `translateY(${row.start}px)` }}
                 onClick={() => onSelect(m.seq)}
                 onContextMenu={(e) => {
                   e.preventDefault()
@@ -495,7 +528,7 @@ export const MessageList = memo(function MessageList({ connId, node, selectedSeq
                 </div>
                 {/* 第二块：内容最多两行，后面跟着翻译和变化摘要；过滤时只显示命中处附近的一段 */}
                 {showContent && (
-                  <div className="msg-main" style={{ WebkitLineClamp: msgLines || 6 }}>
+                  <div className={'msg-main' + (allContent ? ' is-all' : '')} style={allContent ? undefined : { WebkitLineClamp: msgLines }}>
                     <span className="msg-text">
                       <HitText text={body} q={q} />
                     </span>
