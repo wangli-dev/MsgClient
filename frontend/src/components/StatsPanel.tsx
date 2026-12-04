@@ -344,6 +344,44 @@ export function StatsPanel({ connId, node, want }: Props) {
         <span className="muted small">消息</span>
       </div>
 
+      {nodeId && (stats || loading) && (
+        <>
+          <div className="stats-pick">
+            {stats && stats.messages > 0 && (
+              <span className="panel-meta muted" title={stats.messages >= stats.limit ? '历史消息太多时只统计最新的一部分' : undefined}>
+                最近 {fmtNum(stats.messages)} 条 · {fmtTime(stats.from)} – {fmtTime(stats.to)}
+              </span>
+            )}
+            <span className="spacer" />
+            <IconButton icon="refresh" title="用现在的历史消息重新统计一次" disabled={loading} onClick={() => void start()} />
+            {lines.length > 0 && numericCount > 0 && (
+              <IconButton icon="chart" active={!chartOn} title={chartOn ? '收起图表，把高度让给字段列表' : '显示图表'} onClick={() => setChartOn((o) => !o)} />
+            )}
+          </div>
+
+          {resultNote ? (
+            <div className="empty small">{resultNote}</div>
+          ) : (
+            <>
+              {lines.length > 0 && chartOn ? (
+                <div className="stats-chart">
+                  <TrendChart series={lines} theme={theme} />
+                </div>
+              ) : (
+                lines.length === 0 && numericCount > 0 && (
+                  <div className="stats-hint small muted">点一个数值字段，把它画成随时间变化的折线；最多同时画 {MAX_CHART_SERIES} 条。</div>
+                )
+              )}
+              <div className="stats-body">
+                {loading && !stats && <div className="empty small">正在统计…</div>}
+                {fields.map((f) => (
+                  <FieldRow key={f.path} field={f} parsed={stats?.parsed ?? 0} slot={series[f.path]} colors={colors} onToggle={toggle} />
+                ))}
+              </div>
+            </>
+          )}
+        </>
+      )}
       {nodeId && (
         <>
           <div className="stats-pick">
@@ -416,44 +454,6 @@ export function StatsPanel({ connId, node, want }: Props) {
         </>
       )}
 
-      {nodeId && (stats || loading) && (
-        <>
-          <div className="stats-pick">
-            {stats && stats.messages > 0 && (
-              <span className="panel-meta muted" title={stats.messages >= stats.limit ? '历史消息太多时只统计最新的一部分' : undefined}>
-                最近 {fmtNum(stats.messages)} 条 · {fmtTime(stats.from)} – {fmtTime(stats.to)}
-              </span>
-            )}
-            <span className="spacer" />
-            <IconButton icon="refresh" title="用现在的历史消息重新统计一次" disabled={loading} onClick={() => void start()} />
-            {lines.length > 0 && numericCount > 0 && (
-              <IconButton icon="chart" active={!chartOn} title={chartOn ? '收起图表，把高度让给字段列表' : '显示图表'} onClick={() => setChartOn((o) => !o)} />
-            )}
-          </div>
-
-          {resultNote ? (
-            <div className="empty small">{resultNote}</div>
-          ) : (
-            <>
-              {lines.length > 0 && chartOn ? (
-                <div className="stats-chart">
-                  <TrendChart series={lines} theme={theme} />
-                </div>
-              ) : (
-                lines.length === 0 && numericCount > 0 && (
-                  <div className="stats-hint small muted">点一个数值字段，把它画成随时间变化的折线；最多同时画 {MAX_CHART_SERIES} 条。</div>
-                )
-              )}
-              <div className="stats-body">
-                {loading && !stats && <div className="empty small">正在统计…</div>}
-                {fields.map((f) => (
-                  <FieldRow key={f.path} field={f} parsed={stats?.parsed ?? 0} slot={series[f.path]} colors={colors} onToggle={toggle} />
-                ))}
-              </div>
-            </>
-          )}
-        </>
-      )}
       {!nodeId && <div className="empty small">在主题树里选一个主题，就可以统计它的消息。</div>}
     </div>
   )

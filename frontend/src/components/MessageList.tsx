@@ -233,7 +233,7 @@ export const MessageList = memo(function MessageList({ connId, node, selectedSeq
   const virtualItems = virtualizer.getVirtualItems()
 
   // 字号或者“显示内容”变了，行高跟着变，让虚拟列表按新的行高重新量一遍
-  useEffect(() => {
+  useLayoutEffect(() => {
     virtualizer.measure()
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ROW])

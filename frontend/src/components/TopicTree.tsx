@@ -527,18 +527,6 @@ export const TopicTree = memo(function TopicTree({
         />
         {query && <IconButton icon="close" title="清除" onClick={() => setQuery('')} />}
       </div>
-      {/* 当前选中的主题写全，不只有最后一段：树上的名字只显示本级，看不出它在上面的哪一层 */}
-      {selected && !searching && (
-        <div className="tree-current" title={`双击复制\n${selected.full}`}>
-          <span className="tree-current-dot" style={{ background: levelColor(selected.full.split('/').length - 1, theme) }} />
-          <TopicPath topic={selected.full} className="ellipsis" />
-          <span className="spacer" />
-          <CopyButton text={selected.full} />
-          <IconButton icon="star" active={pins.includes(selected.full)} title={pins.includes(selected.full) ? '取消收藏' : '收藏主题'} onClick={() => togglePin(selected.full)} />
-          <IconButton icon="close" title="取消选中" onClick={onDeselect} />
-        </div>
-      )}
-
       <div className="tree-body" ref={parentRef} tabIndex={0} onKeyDown={onKey}>
         {rows.length === 0 && (
           <div className="empty small">{searching ? '没有匹配的主题' : pins.length > 0 ? '' : canSub ? '还没有主题。在上面添加一个订阅，或者等消息到达。' : '还没有主题。等消息到达。'}</div>
@@ -700,6 +688,18 @@ export const TopicTree = memo(function TopicTree({
             }}
           />
           <IconButton icon="check" title="订阅上面填的过滤器" disabled={!live || newSub.trim() === ''} onClick={addSubscription} />
+        </div>
+      )}
+
+      {/* 当前选中的主题写全，不只有最后一段：树上的名字只显示本级，看不出它在上面的哪一层 */}
+      {selected && !searching && (
+        <div className="tree-current" title={`双击复制\n${selected.full}`}>
+          <span className="tree-current-dot" style={{ background: levelColor(selected.full.split('/').length - 1, theme) }} />
+          <TopicPath topic={selected.full} className="ellipsis" />
+          <span className="spacer" />
+          <CopyButton text={selected.full} />
+          <IconButton icon="star" active={pins.includes(selected.full)} title={pins.includes(selected.full) ? '取消收藏' : '收藏主题'} onClick={() => togglePin(selected.full)} />
+          <IconButton icon="close" title="取消选中" onClick={onDeselect} />
         </div>
       )}
 
