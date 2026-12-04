@@ -243,7 +243,7 @@ export function ConnectionDialog({ conn, onClose }: { conn: Connection; onClose:
       </div>
       {draft.hasPassword && (
         <div className="row">
-          <Button icon="close" onClick={() => void doClearPassword()}>
+          <Button icon="broom" onClick={() => void doClearPassword()}>
             清除已保存的密码
           </Button>
         </div>

@@ -120,11 +120,11 @@ func brokerAPIBase(address string, conn Connection) (string, string, error) {
 func (a *App) brokerAPIOf(conn Connection) (*brokerAPI, error) {
 	api := conn.MQTT.API
 	if api == nil || api.Key == "" {
-		return nil, errors.New("还没有填写管理接口的账号，请先在“客户端”页的设置里填写")
+		return nil, errors.New("还没有填写管理接口的账号，请在“服务器上的主题”窗口或者“客户端”页的设置里填写")
 	}
 	secret := a.store.APISecret(conn.ID)
 	if secret == "" {
-		return nil, errors.New("还没有填写管理接口的密码，请先在“客户端”页的设置里填写")
+		return nil, errors.New("还没有填写管理接口的密码，请在“服务器上的主题”窗口或者“客户端”页的设置里填写")
 	}
 	return makeBrokerAPI(conn, *api, secret)
 }
@@ -591,7 +591,7 @@ func (a *App) BrokerTopics(id string) (BrokerTopicList, error) {
 	}
 	// 管理接口用不了：列出这条连接收到过消息的主题
 	out.Source = "local"
-	out.Note = "管理接口用不了（" + apiErr.Error() + "），列出的是这条连接收到过消息的主题。要看到服务器上全部的主题，请在“客户端”页里配置 EMQX 的管理接口。"
+	out.Note = "管理接口用不了（" + apiErr.Error() + "），列出的是这条连接收到过消息的主题。要看到服务器上全部的主题，请在这个窗口上面的“管理接口”里填好 EMQX 管理接口的账号和密码。"
 	var seen []string
 	s.pipe.Read(func(t *core.Tree, _ *core.Store) { seen, out.Truncated = t.Seen(localTopicsMax) })
 	out.Topics = markSubscribed(seen, conn.Subscriptions, nil)

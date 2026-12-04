@@ -562,12 +562,14 @@ export function Switch({
 
 /** Popover 是点一下按钮才浮出来的一块面板，里面可以放任何东西。点了面板外面或者按 Esc 就收起。
  * label 是触发按钮上的文字，icon 是图标，title 是提示，active 表示现在有东西是开着的（按钮高亮）。
+ * strong 为真时按钮一直带着底色，留给常用的那几个。
  * inset 为真时面板贴着它所在那一栏的右边放：抽屉窄，按钮离右边近，面板跟着按钮走会伸出抽屉被裁掉。 */
 export function Popover({
   label,
   icon,
   title,
   active = false,
+  strong = false,
   right = true,
   inset = false,
   width,
@@ -577,6 +579,8 @@ export function Popover({
   icon?: string
   title?: string
   active?: boolean
+  /** 按钮一直带着底色，和旁边几个常用按钮排在一起。 */
+  strong?: boolean
   /** 面板靠右对齐（免得伸出抽屉的右边）。面板内容比较宽、按钮又靠左时关掉它。 */
   right?: boolean
   inset?: boolean
@@ -608,7 +612,7 @@ export function Popover({
   }, [open])
   return (
     <div className={'anchor' + (right && !inset ? ' pop-right' : '') + (inset ? ' pop-inset' : '')} ref={ref}>
-      <button type="button" data-pop-toggle className={'btn' + (active ? ' is-active' : '') + (label ? '' : ' icon-btn')} title={title} onClick={() => setOpen((o) => !o)}>
+      <button type="button" data-pop-toggle className={'btn' + (active ? ' is-active' : '') + (label ? '' : ' icon-btn') + (strong ? ' tool-strong' : '')} title={title} onClick={() => setOpen((o) => !o)}>
         {icon && <Icon name={icon} size={14} />}
         {label}
         {label && <Icon name="chevronDown" size={12} />}

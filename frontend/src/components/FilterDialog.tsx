@@ -85,7 +85,7 @@ export function FilterDialog({ connId, filter, problem, onClose }: Props) {
       width={820}
       foot={
         <>
-          <Button onClick={clearAll}>全部清空</Button>
+          <Button icon="broom" onClick={clearAll}>全部清空</Button>
           <span className="muted small">各类条件之间是与的关系：一条消息要同时满足才留下。</span>
           <span className="spacer" />
           <Button onClick={onClose}>取消</Button>

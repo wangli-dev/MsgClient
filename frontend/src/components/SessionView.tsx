@@ -211,20 +211,43 @@ export function SessionView({ connId }: { connId: string }) {
 
   const selected = model.selected ? (model.nodes.get(model.selected) ?? null) : null
   const nodeId = selected?.id ?? 0
-  // 图标栏的顺序：可以拖动调整，记在本机
+  // 图标栏的顺序：按住一个图标拖到另一个图标上就能调换，顺序记在本机
   const [railOrder, setRailOrder] = useState<string[]>(loadRailOrder)
-  const railDrag = useRef('')
+  // 正拖着的那一个、此刻停在哪个图标上，只用来画出提示
+  const [railDrag, setRailDrag] = useState('')
+  const [railOver, setRailOver] = useState('')
   const railOrderOf = (key: string) => railOrder.indexOf(key) * 10
   const railDragProps = (key: string) => ({
     style: { order: railOrderOf(key) },
     draggable: true,
-    onDragStart: () => (railDrag.current = key),
-    onDragOver: (e: React.DragEvent) => e.preventDefault(),
-    onDrop: () => {
-      const next = moveRailKey(railOrder, railDrag.current, key)
-      railDrag.current = ''
-      setRailOrder(next)
-      saveRailOrder(next)
+    'data-drag': railDrag === key ? 'src' : railOver === key ? 'over' : undefined,
+    onDragStart: (e: React.DragEvent<HTMLElement>) => {
+      e.dataTransfer.effectAllowed = 'move'
+      setRailDrag(key)
+    },
+    onDragOver: (e: React.DragEvent<HTMLElement>) => {
+      e.preventDefault()
+      e.dataTransfer.dropEffect = 'move'
+      if (railOver !== key) setRailOver(key)
+    },
+    onDragLeave: () => {
+      if (railOver === key) setRailOver('')
+    },
+    onDrop: (e: React.DragEvent<HTMLElement>) => {
+      e.preventDefault()
+      // 松手的位置在目标图标的上半截就放到它前面，下半截放到后面
+      if (railDrag && railDrag !== key) {
+        const r = e.currentTarget.getBoundingClientRect()
+        const next = moveRailKey(railOrder, railDrag, key, e.clientY > r.top + r.height / 2)
+        setRailOrder(next)
+        saveRailOrder(next)
+      }
+      setRailDrag('')
+      setRailOver('')
+    },
+    onDragEnd: () => {
+      setRailDrag('')
+      setRailOver('')
     },
   })
   // 当前主题有没有统计结果：统计页签上会亮一个小圆点
@@ -507,7 +530,7 @@ export function SessionView({ connId }: { connId: string }) {
   return (
     <div className="session">
       {/* 竖向的图标栏，从上到下就是界面从左到右的顺序：连接、主题、消息，然后是右边的详情、客户端、录制、日志，最下面是发布 */}
-      <nav className="rail">
+      <nav className="rail" title="按住一个图标拖到另一个上面，可以调整顺序">
         <RailButton
           icon="link"
           label="连接"

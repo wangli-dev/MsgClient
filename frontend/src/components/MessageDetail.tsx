@@ -412,6 +412,19 @@ export function MessageDetail({ connId, node, latest, pinnedSeq, paused, onToggl
             disabled={!node}
             onClick={() => node && onMapping(node.children > 0 ? node.full + '/#' : node.full)}
           />
+          {/* 着色高亮挨着查找和翻译：三个都是看内容时常用的，按钮一直带着底色。规则放在它的弹出面板里，随设置保存 */}
+          {searchable && (
+            <Popover
+              strong
+              icon="highlighter"
+              active={hlOn && highlights.length > 0}
+              title="着色高亮：把指定的文字换成别的颜色，方便在一大段内容里一眼找到"
+              width={360}
+            >
+              <Switch checked={hlOn} onChange={setHlOn} label="着色高亮" hint="只改文字的颜色，不铺底色。规则在下面，随设置保存" />
+              {hlOn && <HighlightRules value={highlights} onChange={(next) => void saveSettings({ highlights: next })} />}
+            </Popover>
+          )}
           {canSearch && finding && (
             <div className="j-find">
               <Icon name="search" size={13} />
@@ -447,13 +460,11 @@ export function MessageDetail({ connId, node, latest, pinnedSeq, paused, onToggl
               <IconButton icon="close" title="关闭查找" onClick={() => (setFind(''), setFinding(false))} />
             </div>
           )}
-          {/* 行号、斑马纹、高亮规则都在这一个弹出面板里，改了就记下来。行号默认是显示的，关掉了才算改过 */}
+          {/* 行号和斑马纹的开关在这一个弹出面板里，改了就记下来。行号默认是显示的，关掉了才算改过 */}
           {searchable && (
-            <Popover icon="eye" active={!lineNo || zebra || (hlOn && highlights.length > 0)} title="显示方式：行号、斑马纹、高亮规则" width={360}>
+            <Popover icon="eye" active={!lineNo || zebra} title="显示方式：行号、斑马纹" width={300}>
               <Switch checked={lineNo} onChange={(on) => void saveSettings({ detailLinesOff: !on })} label="行号" />
               <Switch checked={zebra} onChange={(on) => void saveSettings({ detailZebra: on })} label="斑马纹" hint="隔一行铺一层淡底色，看长内容时不容易串行" />
-              <Switch checked={hlOn} onChange={setHlOn} label="高亮" hint="把指定的文字着色。规则在下面，随设置保存" />
-              {hlOn && <HighlightRules value={highlights} onChange={(next) => void saveSettings({ highlights: next })} />}
             </Popover>
           )}
           <span className="spacer" />
@@ -511,12 +522,13 @@ interface DetailRow {
   /** 行号，从 1 起，也是这一行的标识。 */
   n: number
   path: string
-  /** 缩进几层。 */
+  /** 缩进几层：最外面一层键是 1，整个内容自己的括号是 0。 */
   depth: number
-  /** 键名的文字（已经带引号）；数组的元素和文本视图的行没有。 */
+  /** 键名的文字（已经带引号）；数组的元素、收尾的括号和文本视图的行没有。 */
   label: string
-  kind: 'leaf' | 'inline' | 'empty' | 'head' | 'plain'
-  /** 值的文字：基本值、收成一行的内容、空的容器、文本视图里的一行。 */
+  /** head 是展开着的容器那一行（键名加开括号），close 是它收尾的括号那一行。 */
+  kind: 'leaf' | 'inline' | 'empty' | 'head' | 'close' | 'plain'
+  /** 值的文字：基本值、收成一行的内容、空的容器、收尾的括号、文本视图里的一行。 */
   text: string
   /** 收成一行的内容和展开着的容器有几项。 */
   count?: number
@@ -569,21 +581,22 @@ interface TreeState {
   showAll: Set<string>
 }
 
-/** buildTree 按展开状态把一个 JSON 值摊平成一行一行，顺便找出每行里要着色的地方。
- * 对象的键下面是容器时，键名单独占一行（带一个能折起的箭头）；数组的元素直接排在下面。
- * 默认展开不到 setting 里的层数就收成一行；全部展开、全部收起是整体覆盖；用户单独折起或者展开过的键，以用户的为准。 */
+/** buildTree 按展开状态把一个 JSON 值摊平成一行一行，顺便找出每行里要着色的地方。排出来就是一段格式化过的 JSON：
+ * 展开着的容器占一行（键名加开括号），它里面的内容缩进一层排在下面，最后单独一行是收尾的括号；整个内容自己的括号也这样。
+ * 默认展开不到设置里的层数就收成一行；全部展开、全部收起是整体覆盖；用户单独折起或者展开过的键，以用户的为准。 */
 function buildTree(root: JsonValue, st: TreeState, find: string, rules: Highlight[]): RowModel {
   const rows: DetailRow[] = []
   const matches: { row: number; mark: Mark }[] = []
   let truncated = false
-  // 最上面那层键的 depth 是 0，整个内容自己也是 0。“展开 N 层”指的是前 N 层键按层展开：所以整个内容和它下面第 N 层键的容器都展开，
-  // 再深一层的收起来。把整个内容当成第 0 层来比就对了
-  const isOpen = (path: string, depth: number) => {
+  // level 是嵌套的第几层（最上面一层键是 0），只用来看展开到第几层；depth 是画出来的缩进，比 level 多一层，
+  // 因为整个内容自己的括号也占缩进。“展开 N 层”指的是前 N 层键按层展开：所以整个内容和它下面第 N 层键的容器都展开，
+  // 再深一层的收起来
+  const isOpen = (path: string, level: number) => {
     const f = st.force.get(path)
     if (f !== undefined) return f
     if (st.mode === 'all') return true
     if (st.mode === 'none') return path === '$'
-    return (path === '$' ? 0 : depth + 1) < st.openDepth
+    return (path === '$' ? 0 : level + 1) < st.openDepth
   }
   const push = (r: Omit<DetailRow, 'n' | 'labelMarks' | 'textMarks'>) => {
     if (rows.length >= MAX_ROWS) {
@@ -595,7 +608,7 @@ function buildTree(root: JsonValue, st: TreeState, find: string, rules: Highligh
     for (const m of row.textMarks) if (m.find) matches.push({ row: rows.length - 1, mark: m })
     for (const m of row.labelMarks) if (m.find) matches.push({ row: rows.length - 1, mark: m })
   }
-  const walk = (v: JsonValue, path: string, depth: number, key: string | null) => {
+  const walk = (v: JsonValue, path: string, level: number, key: string | null, depth: number) => {
     if (truncated) return
     const label = key === null ? '' : JSON.stringify(key)
     if (isPrimitive(v)) {
@@ -610,23 +623,25 @@ function buildTree(root: JsonValue, st: TreeState, find: string, rules: Highligh
     }
     // 项数太多的先收成一行：一个几千项的数组展开会把界面拖住。点一下才全部列出
     const big = count > MAX_ITEMS && !st.showAll.has(path)
-    const open = isOpen(path, depth) && !big
+    const open = isOpen(path, level) && !big
     if (!open) {
       push({ path, depth, label, kind: 'inline', text: JSON.stringify(v), count, big, value: v })
       return
     }
-    if (key !== null) push({ path, depth, label, kind: 'head', text: '', count, open: true, value: v })
-    const childDepth = key !== null ? depth + 1 : depth
+    // 开括号跟着键名在同一行，项数写在括号后面当提示
+    push({ path, depth, label, kind: 'head', text: '', count, open: true, value: v })
+    const childLevel = key !== null ? level + 1 : level
     if (isArray) {
-      for (let i = 0; i < v.length && !truncated; i++) walk(v[i], `${path}[${i}]`, childDepth, null)
-      return
+      for (let i = 0; i < v.length && !truncated; i++) walk(v[i], `${path}[${i}]`, childLevel, null, depth + 1)
+    } else {
+      for (const k of Object.keys(v)) {
+        if (truncated) break
+        walk((v as { [k: string]: JsonValue })[k], path === '$' ? k : `${path}.${k}`, childLevel, k, depth + 1)
+      }
     }
-    for (const k of Object.keys(v)) {
-      if (truncated) break
-      walk((v as { [k: string]: JsonValue })[k], path === '$' ? k : `${path}.${k}`, childDepth, k)
-    }
+    if (!truncated) push({ path, depth, label: '', kind: 'close', text: isArray ? ']' : '}', value: v })
   }
-  walk(root, '$', 0, null)
+  walk(root, '$', 0, null, 0)
   return { rows, matches, truncated }
 }
 
@@ -674,9 +689,12 @@ interface RowsProps {
   onStat: (path: string) => void
 }
 
-/** TreeRows 画出内容树的各行（文本视图的各行也走这里）。隔行铺底色，左边一栏是行号和折起的箭头。 */
+/** TreeRows 画出内容树的各行（文本视图的各行也走这里）。隔行铺底色；最左边一栏是加入统计、行号和展开的箭头，
+ * 后面每一层一条竖向的层级线，再后面才是内容，排出来像编辑器里格式化过的 JSON。 */
 function TreeRows({ model, view, lineNo, zebra, cur, onToggle, onExpand, onMenu, onStat }: RowsProps) {
   const plain = view === 'text'
+  // 左边那一栏的宽度：加入统计、展开的箭头，显示行号时再多一栏行号。和样式表里 .j-line 的 padding-left 是同一个数
+  const pad = lineNo ? 60 : 35
   return (
     <div className={'j-tree' + (lineNo ? ' has-line-no' : '')}>
       {model.rows.map((r, i) => {
@@ -685,57 +703,65 @@ function TreeRows({ model, view, lineNo, zebra, cur, onToggle, onExpand, onMenu,
         const ctx = (e: ReactMouseEvent) => {
           if (!plain) onMenu(e, r.path, r.value as JsonValue)
         }
+        // 值和容器能拿去统计；收尾的括号、文本视图的行不行
+        const canStat = r.path !== '' && r.kind !== 'plain' && r.kind !== 'close'
         return (
           <div
             key={r.n}
             data-line={r.n}
-            className={'j-line' + (zebra && i % 2 === 1 ? ' is-odd' : '') + (r.kind === 'inline' ? ' is-inline' : '') + (isCur ? ' is-cur' : '')}
+            className={'j-line' + (zebra && i % 2 === 1 ? ' is-odd' : '') + (r.kind === 'inline' ? ' is-inline' : '') + (r.kind === 'close' ? ' is-close' : '') + (isCur ? ' is-cur' : '')}
+            // 缩进只缩第一行：用 text-indent，不占文档流，全选复制出来的文字里不带缩进和行号
+            style={{ textIndent: r.depth * 14 }}
             onContextMenu={ctx}
           >
-            {/* 行号前面一个加入统计的快捷按钮，鼠标停在这一行上才露出来 */}
-            <span className="j-stat">
-              {r.path !== '' && r.kind !== 'plain' && (
-                <button type="button" className="j-stat-btn" title="把这一行加入统计" onClick={(e) => { e.stopPropagation(); onStat(r.path) }}>
-                  <Icon name="chart" size={11} />
-                </button>
-              )}
+            {/* 最左边一栏：行号前面一个加入统计的快捷按钮（一直显示着）、行号、展开的箭头。整栏脱离文档流，不参与选中复制 */}
+            <span className="j-gix">
+              <span className="j-stat">
+                {canStat && (
+                  <button type="button" className="j-stat-btn" title="把这一行加入统计" onClick={(e) => { e.stopPropagation(); onStat(r.path) }}>
+                    <Icon name="chart" size={11} />
+                  </button>
+                )}
+              </span>
+              {lineNo && <span className="j-ln">{r.n}</span>}
+              {/* 展开的箭头紧跟在行号后面；收尾的括号那一行空出同样的位置，括号才和上面的键名对齐 */}
+              <span className="j-gutter">
+                {r.kind === 'head' && (
+                  <button
+                    type="button"
+                    className="j-twisty"
+                    title={r.open ? '折起这个键下面的内容' : '展开这个键下面的内容'}
+                    onClick={() => onToggle(r.path, !!r.open)}
+                  >
+                    <Icon name={r.open ? 'chevronDown' : 'chevronRight'} size={12} />
+                  </button>
+                )}
+                {/* 被收成一行的对象、数组：也给一个展开按钮，点了才列出全部 */}
+                {r.kind === 'inline' && (
+                  <button type="button" className="j-twisty" title={r.big ? `${r.count} 项，点一下全部列出` : `${r.count} 项，点一下展开`} onClick={() => onExpand(r)}>
+                    <Icon name="chevronRight" size={12} />
+                  </button>
+                )}
+              </span>
+              {/* 层级线：每深一层，在它和上一层内容的正中间画一条竖线，上下行连起来，看得出哪几行是同一个键下面的 */}
+              {r.depth > 1 && <i className="j-guides" style={{ left: pad + 21, width: (r.depth - 1) * 14 + 1 }} />}
             </span>
-            {lineNo && <span className="j-ln">{r.n}</span>}
-            <span className="j-gutter">
-              {/* 缩进只加在箭头和内容上，行号固定在左边 */}
-              {r.kind === 'head' && (
-                <button
-                  type="button"
-                  className="j-twisty"
-                  title={r.open ? '折起这个键下面的内容' : '展开这个键下面的内容'}
-                  onClick={() => onToggle(r.path, !!r.open)}
-                >
-                  <Icon name={r.open ? 'chevronDown' : 'chevronRight'} size={12} />
-                </button>
-              )}
-              {/* 被收成一行的对象、数组：也给一个展开按钮，点了才列出全部 */}
-              {r.kind === 'inline' && (
-                <button type="button" className="j-twisty" title={r.big ? `${r.count} 项，点一下全部列出` : `${r.count} 项，点一下展开`} onClick={() => onExpand(r)}>
-                  <Icon name="chevronRight" size={12} />
-                </button>
-              )}
-            </span>
-            <span className="j-pad" style={{ width: r.depth * 14 }} />
             {r.label !== '' && (
               <>
                 <Key path={r.path} label={r.label} value={r.value as JsonValue} marks={r.labelMarks} current={isCur ? cur?.mark : undefined} />
                 <span className="j-punct">: </span>
-                {r.kind === 'head' && <span className="j-brace">{Array.isArray(r.value) ? '[' : '{'}</span>}
               </>
             )}
             {r.kind === 'leaf' && <Primitive value={r.value as JsonValue} path={r.path} marks={r.textMarks} current={isCur ? cur?.mark : undefined} />}
             {r.kind === 'empty' && <span className="j-punct">{r.text}</span>}
             {r.kind === 'head' && (
               <>
+                <span className="j-brace">{Array.isArray(r.value) ? '[' : '{'}</span>
                 <span className="j-count">{fmtCount(r.count ?? 0)}</span>
-                <span className="j-brace">{Array.isArray(r.value) ? ']' : '}'}</span>
               </>
             )}
+            {/* 收尾的括号自己占一行，和开括号缩进相同 */}
+            {r.kind === 'close' && <span className="j-brace">{r.text}</span>}
             {r.kind === 'inline' && (
               <span
                 className={'j-inline' + (r.big ? ' is-big' : '')}

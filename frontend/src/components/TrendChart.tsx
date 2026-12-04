@@ -10,6 +10,8 @@ interface Props {
   series: ChartSeries[]
   /** 界面实际使用的主题，决定网格、坐标轴和线的颜色。 */
   theme: 'dark' | 'light'
+  /** 画图区域的高度，不含横轴那一栏。右栏比较矮时由外面给一个小一点的值，给下面的字段清单多留几行 */
+  plotHeight?: number
 }
 
 /** 画图区域的高度，不含横轴那一栏。右栏的高度有限，图表矮一些才能多露出几行字段。 */
@@ -24,12 +26,13 @@ interface Readout {
 }
 
 /** TrendChart 画一条或多条随时间变化的线。多条线时读数栏兼作图例：点一项可以隐藏或显示对应的线。 */
-export function TrendChart({ series, theme }: Props) {
+export function TrendChart({ series, theme, plotHeight }: Props) {
   const box = useRef<HTMLDivElement>(null)
   const plot = useRef<uPlot | null>(null)
   const [width, setWidth] = useState(0)
   const [readout, setReadout] = useState<Readout | null>(null)
   const [hidden, setHidden] = useState<boolean[]>(() => series.map(() => false))
+  const plotH = plotHeight ?? PLOT_HEIGHT
   const data = useMemo(() => alignSeries(series), [series])
   // 系列的名称变了才需要重建图表，只是数值变了就原地更新
   const labels = series.map((s) => s.label).join('\n')
@@ -58,18 +61,18 @@ export function TrendChart({ series, theme }: Props) {
   useEffect(() => {
     const el = box.current
     if (!el || !ready || series.length === 0) return
-    const created = new uPlot(chartOptions(series, colors, width, setReadout), data, el)
+    const created = new uPlot(chartOptions(series, colors, width, plotH, setReadout), data, el)
     plot.current = created
     return () => {
       created.destroy()
       plot.current = null
     }
-  }, [ready, labels, theme])
+  }, [ready, labels, theme, plotH])
 
-  // 宽度变了就改图表的尺寸，不用重建
+  // 宽度或高度变了就改图表的尺寸，不用重建
   useEffect(() => {
-    if (plot.current && width > 0) plot.current.setSize({ width, height: PLOT_HEIGHT + AXIS_BAND })
-  }, [width])
+    if (plot.current && width > 0) plot.current.setSize({ width, height: plotH + AXIS_BAND })
+  }, [width, plotH])
 
   // 数据变了就原地替换
   useEffect(() => {
@@ -110,10 +113,10 @@ export function TrendChart({ series, theme }: Props) {
 }
 
 /** 生成图表的配置。鼠标移动时把那一刻的值交给 onReadout。 */
-function chartOptions(series: ChartSeries[], colors: ChartTheme, width: number, onReadout: (r: Readout | null) => void): uPlot.Options {
+function chartOptions(series: ChartSeries[], colors: ChartTheme, width: number, plotH: number, onReadout: (r: Readout | null) => void): uPlot.Options {
   return {
     width,
-    height: PLOT_HEIGHT + AXIS_BAND,
+    height: plotH + AXIS_BAND,
     padding: [8, 10, 0, 0],
     // 图例自己画在图表上方，库自带的不用
     legend: { show: false },

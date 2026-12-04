@@ -1,6 +1,6 @@
-// 统计抽屉：让用户挑字段，再只统计挑中的字段。不会一上来把一个主题的全部字段都统计一遍。
-// 用法分两步：先从最近的一些消息里列出字段（这一步很轻），用户勾选之后点“开始统计”，才去解析最多几千条消息。
-import { useEffect, useMemo, useState, useRef } from 'react'
+// 统计抽屉：图表在上面，字段清单在下面，同一页不用切换。勾上哪个字段就自动统计，数值字段直接画进图表。
+// 先从最近的一些消息里列出字段（这一步很轻），勾选之后才去解析最多几千条消息。点字段名可以展开它的明细。
+import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
 import { chartTheme, fmtValue, MAX_CHART_SERIES, withAlpha, type ChartSeries, type ChartTheme } from '../chart'
 import { errMsg, svc } from '../api'
 import { fmtNum, fmtTime } from '../format'
@@ -32,8 +32,10 @@ interface Group {
 interface StatsPref {
   picked: string[]
   range: Range
+  /** 画在图表里的字段：字段路径到它占用的颜色槽位。 */
   series: Record<string, number>
-  view: 'fields' | 'result'
+  /** 用户从图表里去掉的数值字段，勾选之后不再自动画回去。 */
+  off: string[]
 }
 
 /** 统计偏好的保存位置。按连接存，里面按主题编号分。 */
@@ -47,7 +49,7 @@ function readPref(connId: string, nodeId: number): StatsPref | null {
     const all = JSON.parse(localStorage.getItem(prefsKey(connId)) ?? '{}') as Record<string, StatsPref>
     const p = all[String(nodeId)]
     if (!p || !Array.isArray(p.picked) || !RANGES.includes(p.range)) return null
-    return { picked: p.picked, range: p.range, series: p.series ?? {}, view: p.view === 'result' ? 'result' : 'fields' }
+    return { picked: p.picked, range: p.range, series: p.series ?? {}, off: Array.isArray(p.off) ? p.off : [] }
   } catch {
     return null
   }
@@ -73,6 +75,14 @@ function cacheKey(connId: string, nodeId: number, range: Range, fields: string[]
   return `${connId}|${nodeId}|${range}|${[...fields].sort().join(',')}`
 }
 
+/** 找一个空着的颜色槽位。已经在图表里的字段保持原来的颜色。 */
+function freeSlot(series: Record<string, number>): number {
+  const used = new Set(Object.values(series))
+  let slot = 0
+  while (used.has(slot)) slot++
+  return slot
+}
+
 /** StatsPanel 统计一个主题（含它的下级）的历史消息里，用户选中的 JSON 字段。 */
 export function StatsPanel({ connId, node, want }: Props) {
   const theme = useStore((s) => s.theme)
@@ -81,23 +91,41 @@ export function StatsPanel({ connId, node, want }: Props) {
   const [schema, setSchema] = useState<FieldInfo[] | null>(null)
   const [overflow, setOverflow] = useState(false)
   const [loadingSchema, setLoadingSchema] = useState(false)
-  // 选中的字段路径
+  // 勾选的字段路径
   const [picked, setPicked] = useState<string[]>([])
   const [query, setQuery] = useState('')
   const [range, setRange] = useState<Range>('2000')
   const [stats, setStats] = useState<TopicStats | null>(null)
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(false)
-  // 是在挑字段还是在看结果
-  const [view, setView] = useState<'fields' | 'result'>('fields')
-  // 选进图表的字段：字段路径到它占用的颜色槽位。槽位分配之后不变，去掉一个字段不会让别的字段换颜色。
+  // 画在图表里的字段：字段路径到它占用的颜色槽位。槽位分配之后不变，去掉一个字段不会让别的字段换颜色。
   const [series, setSeries] = useState<Record<string, number>>({})
-  // 用户在当前主题上改过图表里的字段之后，不再自动替他选
-  const [touched, setTouched] = useState(false)
-  // 图表显示与否。收起图表可以把高度让给下面的字段列表
+  // 用户从图表里拿掉的数值字段：之后勾着它也不再自动画上去，除非用户再点“画到图表”
+  const [offChart, setOffChart] = useState<string[]>([])
+  // 展开着明细的那个字段，空串表示都收着
+  const [detail, setDetail] = useState('')
+  // 图表显示与否。收起图表可以把高度让给下面的字段清单
   const [chartOn, setChartOn] = useState(true)
+  // 画图区域的高度。右栏比较矮时（窗口小、发布抽屉开着）把图表压矮，给下面的字段清单至少留出五行
+  const panelRef = useRef<HTMLDivElement>(null)
+  const [plotH, setPlotH] = useState(120)
 
   const nodeId = node?.id ?? 0
+
+  useEffect(() => {
+    const el = panelRef.current
+    if (!el) return
+    const fit = () => {
+      // 上面两栏（条数、勾选）的实际高度，加上图表自己的读数栏、横轴和留白
+      const bars = (el.querySelector('.stats-bar')?.clientHeight ?? 0) + (el.querySelector('.stats-pick')?.clientHeight ?? 0)
+      const want = Math.round(el.clientHeight - bars - 55 - 130)
+      setPlotH((old) => (old === want ? old : Math.min(120, Math.max(56, want))))
+    }
+    const ob = new ResizeObserver(fit)
+    ob.observe(el)
+    fit()
+    return () => ob.disconnect()
+  }, [])
 
   /** 读一遍最近的消息，列出里面有哪些字段。只看最近的三百条，很轻。 */
   const loadSchema = async () => {
@@ -120,33 +148,22 @@ export function StatsPanel({ connId, node, want }: Props) {
     setStats(null)
     setError('')
     setQuery('')
+    setDetail('')
+    setOffChart([])
     if (!nodeId) {
       setPicked([])
       setSeries({})
-      setTouched(false)
-      setView('fields')
       return
     }
     const saved = readPref(connId, nodeId)
     setPicked(saved?.picked ?? [])
     setRange(saved?.range ?? '2000')
     setSeries(saved?.series ?? {})
-    setTouched(!!saved?.series && Object.keys(saved.series).length > 0)
-    setView(saved?.view ?? 'fields')
-    // 之前算过同样的字段和条数：直接把结果放回去，切回来不用重算
-    if (saved && saved.view === 'result' && saved.picked.length > 0) {
-      const hit = statsCache.get(cacheKey(connId, nodeId, saved.range, saved.picked))
-      if (hit) {
-        setStats(hit)
-        markStats(`${connId}:${nodeId}`, true)
-      }
-    }
-    // 上次选过字段但没有现成的结果：默认按上次的字段和条数直接统计
+    setOffChart(saved?.off ?? [])
+    // 之前算过同样的字段和条数：结果直接放回去，切回来不用重算
     if (saved && saved.picked.length > 0) {
-      setView('result')
-      void start(saved.picked, saved.range)
-    } else {
-      markStats(`${connId}:${nodeId}`, false)
+      const hit = statsCache.get(cacheKey(connId, nodeId, saved.range, saved.picked))
+      if (hit) setStats(hit)
     }
     let cancelled = false
     setLoadingSchema(true)
@@ -165,7 +182,36 @@ export function StatsPanel({ connId, node, want }: Props) {
     }
   }, [connId, nodeId])
 
-  // 勾选变化后自动统计（停一下再算），不用再点“开始统计”
+  /** 统计勾选的字段。which、rangeOverride 用于指定字段和条数（为空用现在勾选的）；fresh 为真时不用缓存，重新算一遍。
+   * 之前算过一样的就不重算。 */
+  const start = async (which?: string[], rangeOverride?: Range, fresh = false) => {
+    const fields = which ?? picked
+    if (!nodeId || fields.length === 0) return
+    const useRange = rangeOverride ?? range
+    const key = cacheKey(connId, nodeId, useRange, fields)
+    const hit = fresh ? undefined : statsCache.get(key)
+    if (hit) {
+      setStats(hit)
+      setError('')
+      markStats(`${connId}:${nodeId}`, true)
+      return
+    }
+    setLoading(true)
+    try {
+      const st = await svc.TopicStats(connId, nodeId, fields, Number(useRange))
+      statsCache.set(key, st)
+      setStats(st)
+      setError('')
+      markStats(`${connId}:${nodeId}`, true)
+    } catch (e) {
+      setError(errMsg(e))
+      markStats(`${connId}:${nodeId}`, false)
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  // 勾选、条数变了就自动统计（停一下再算，连续勾好几个只算一次）
   useEffect(() => {
     if (!nodeId) return
     if (picked.length === 0) {
@@ -178,46 +224,34 @@ export function StatsPanel({ connId, node, want }: Props) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [picked, range, nodeId])
 
-  // 选了什么、看多少条、图表里画哪些，都记在本机；切到别的主题再回来还是原样
+  // 统计结果出来之后，勾选的数值字段自动画进图表（最多 MAX_CHART_SERIES 条）；不再勾选的从图表里去掉
+  useEffect(() => {
+    if (!stats) return
+    setSeries((old) => {
+      const next: Record<string, number> = {}
+      for (const [p, slot] of Object.entries(old)) if (picked.includes(p)) next[p] = slot
+      for (const f of fields) {
+        if (Object.keys(next).length >= MAX_CHART_SERIES) break
+        if (!f.isNum || !(f.points?.length) || !picked.includes(f.path)) continue
+        if (next[f.path] !== undefined || offChart.includes(f.path)) continue
+        next[f.path] = freeSlot(next)
+      }
+      const same = Object.keys(next).length === Object.keys(old).length && Object.entries(next).every(([p, slot]) => old[p] === slot)
+      return same ? old : next
+    })
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [stats, picked, offChart])
+
+  // 勾了什么、看多少条、图表里画哪些，都记在本机；切到别的主题再回来还是原样
   useEffect(() => {
     if (!nodeId) return
-    writePref(connId, nodeId, { picked, range, series, view })
-  }, [connId, nodeId, picked, range, series, view])
-
-  /** 统计选中的字段。which 是要统计的字段路径，为空表示用现在勾选的；rangeOverride 用于刚恢复上次设置时按上次的条数算。
-   * 之前算过一样的就不重算。 */
-  const start = async (which?: string[], rangeOverride?: Range) => {
-    const fields = which ?? picked
-    if (!nodeId || fields.length === 0) return
-    const useRange = rangeOverride ?? range
-    const mark = (on: boolean) => markStats(`${connId}:${nodeId}`, on)
-    const key = cacheKey(connId, nodeId, useRange, fields)
-    const hit = statsCache.get(key)
-    if (hit) {
-      setStats(hit)
-      setError('')
-      mark(true)
-      return
-    }
-    setLoading(true)
-    try {
-      const st = await svc.TopicStats(connId, nodeId, fields, Number(useRange))
-      statsCache.set(key, st)
-      setStats(st)
-      setError('')
-      mark(true)
-    } catch (e) {
-      setError(errMsg(e))
-      mark(false)
-    } finally {
-      setLoading(false)
-    }
-  }
+    writePref(connId, nodeId, { picked, range, series, off: offChart })
+  }, [connId, nodeId, picked, range, series, offChart])
 
   // 用户在消息详情里点了“统计这个字段”。字段清单还没读回来时先等着，不然会把“清单还是空的”当成“没有这个字段”
   const wantPath = want?.path ?? ''
   const wantNonce = want?.nonce ?? 0
-  // 已经处理过的要求：清单之后再刷新，不要把用户从挑字段的页面拉回结果页
+  // 已经处理过的要求：清单之后再刷新，不要重复处理
   const handled = useRef('')
   useEffect(() => {
     if (!want || !nodeId || schema === null) return
@@ -226,61 +260,49 @@ export function StatsPanel({ connId, node, want }: Props) {
     handled.current = key
     // 选的是一个还有下级的字段时，把它下面的字段都算上
     const exact = (schema ?? []).some((f) => f.path === want.path)
-    const fields = exact ? [want.path] : (schema ?? []).map((f) => f.path).filter((p) => p.startsWith(want.path + '.') || p.startsWith(want.path + '[]'))
-    if (fields.length === 0) {
+    const paths = exact ? [want.path] : (schema ?? []).map((f) => f.path).filter((p) => p.startsWith(want.path + '.') || p.startsWith(want.path + '[]'))
+    if (paths.length === 0) {
       toast(`最近的消息里没有字段 ${want.path}`, 'error')
       return
     }
-    setPicked(fields)
-    setView('result')
+    setDetail(exact ? want.path : '')
+    setPicked(paths)
     setStats(null)
-    void start(fields)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [wantNonce, wantPath, nodeId, schema])
 
   const fields = (stats?.fields ?? []) as FieldStat[]
-  // 统计结果里已经没有的字段，从图表里去掉
+  // 统计结果里已经没有的字段，不在图表里
   const chosen = Object.entries(series).filter(([path]) => fields.some((f) => f.path === path))
-
-  // 刚统计完时，默认把出现最多的数值字段画出来
-  useEffect(() => {
-    if (touched || chosen.length > 0 || !stats) return
-    const first = fields.find((f) => f.isNum && (f.points?.length ?? 0) > 0)
-    if (first) setSeries({ [first.path]: 0 })
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [stats, touched])
 
   const colors = chartTheme(theme)
   const lines: ChartSeries[] = chosen
     .sort((a, b) => a[1] - b[1])
     .map(([path, slot]) => ({ label: path, slot, points: (fields.find((f) => f.path === path)?.points ?? []) as FieldPoint[] }))
 
-  /** 把一个数值字段加进图表，或者从图表里去掉。 */
-  const toggle = (path: string) => {
-    setTouched(true)
+  /** 把一个数值字段画到图表里，或者从图表里去掉。 */
+  const toggleChart = (path: string) => {
     if (series[path] !== undefined) {
       setSeries((old) => {
         const next = { ...old }
         delete next[path]
         return next
       })
+      setOffChart((old) => (old.includes(path) ? old : [...old, path]))
       return
     }
-    if (chosen.length >= MAX_CHART_SERIES) {
+    if (Object.keys(series).length >= MAX_CHART_SERIES) {
       toast(`图表里最多同时画 ${MAX_CHART_SERIES} 条线，先去掉一条再添加`, 'error')
       return
     }
-    // 用空着的最小槽位，已经在图表里的字段保持原来的颜色
-    const used = new Set(Object.values(series))
-    let slot = 0
-    while (used.has(slot)) slot++
-    setSeries((old) => ({ ...old, [path]: slot }))
+    setSeries((old) => ({ ...old, [path]: freeSlot(old) }))
+    setOffChart((old) => old.filter((p) => p !== path))
   }
 
   const all = schema ?? []
   const q = query.trim().toLowerCase()
   const shownFields = useMemo(() => all.filter((f) => q === '' || f.path.toLowerCase().includes(q)), [all, q])
-  // 字段按最上面一段分组
+  // 字段按最上面的一段分组
   const groups = useMemo<Group[]>(() => {
     const out: Group[] = []
     const index = new Map<string, Group>()
@@ -297,7 +319,7 @@ export function StatsPanel({ connId, node, want }: Props) {
     return out
   }, [shownFields])
   const pickedSet = useMemo(() => new Set(picked), [picked])
-  const numericCount = fields.filter((f) => f.isNum && (f.points?.length ?? 0) > 0).length
+  const numericCount = fields.filter((f) => f.isNum && (f.points?.length ?? 0)).length
 
   /** 勾选或者取消一组字段。on 为 true 是全部勾上。 */
   const setMany = (paths: string[], on: boolean) => {
@@ -311,6 +333,7 @@ export function StatsPanel({ connId, node, want }: Props) {
     })
   }
   const toggleOne = (path: string) => setMany([path], !pickedSet.has(path))
+  const toggleDetail = (path: string) => setDetail((d) => (d === path ? '' : path))
 
   const note = loadingSchema && schema === null ? '正在读取最近消息里的字段…' : error ? `统计失败：${error}` : null
   const resultNote =
@@ -318,90 +341,58 @@ export function StatsPanel({ connId, node, want }: Props) {
       ? '这个主题名下还没有消息。'
       : stats && stats.parsed === 0
         ? '这些消息的内容都不是 JSON，没有可以统计的字段。'
-        : stats && fields.every((f) => f.count === 0)
-          ? '选中的字段在这些消息里一次都没有出现。换一批字段试试。'
+        : stats && fields.length > 0 && fields.every((f) => f.count === 0)
+          ? '勾选的字段在这些消息里一次都没有出现。换一批字段试试。'
           : ''
 
+  /** 一个字段的明细：统计结果里有就列次数、范围、取值分布，没有就只说最近的出现情况。 */
+  const detailOf = (path: string) => {
+    const f = fields.find((x) => x.path === path)
+    if (f) return <FieldRow field={f} parsed={stats?.parsed ?? 0} slot={series[f.path]} colors={colors} onChart={() => toggleChart(f.path)} />
+    const info = all.find((x) => x.path === path)
+    if (!info) return null
+    return <div className="muted small stat-detail-empty">勾选之后才会统计它在所选条数里的情况。最近的消息里它出现了 {fmtNum(info.count)} 次，最新一次的值：{info.sample || '(空)'}。</div>
+  }
+
   return (
-    <div className="stats-panel">
+    <div className="stats-panel" ref={panelRef}>
       <div className="stats-bar">
         <span className="muted small nowrap">最近</span>
-        <SegTabs<Range>
-          value={range}
-          onChange={(r) => {
-            setRange(r)
-            // 之前算过这个条数的结果就直接显示，没算过时先清掉（结果是按原来的条数算的，不能混着看）
-            if (!nodeId || picked.length === 0) {
-              setStats(null)
-              return
-            }
-            const hit = statsCache.get(cacheKey(connId, nodeId, r, picked))
-            setStats(hit ?? null)
-            if (hit) setView('result')
-          }}
-          items={RANGES.map((r) => ({ value: r, label: `${fmtNum(Number(r))} 条` }))}
-        />
+        <SegTabs<Range> value={range} onChange={setRange} items={RANGES.map((r) => ({ value: r, label: `${fmtNum(Number(r))} 条` }))} />
         <span className="muted small">消息</span>
+        {stats && stats.messages > 0 && (
+          <span className="panel-meta muted ellipsis" title={stats.messages >= stats.limit ? '历史消息太多时只统计最新的一部分' : undefined}>
+            最近 {fmtNum(stats.messages)} 条 · {fmtTime(stats.from)} – {fmtTime(stats.to)}
+          </span>
+        )}
+        <span className="spacer" />
+        {loading && <span className="muted small nowrap">统计中…</span>}
+        {lines.length > 0 && (
+          <IconButton icon="chart" active={!chartOn} title={chartOn ? '收起图表，把高度让给字段清单' : '显示图表'} onClick={() => setChartOn((o) => !o)} />
+        )}
+        {picked.length > 0 && <IconButton icon="refresh" title="用现在的历史消息重新统计一次（不用之前算过的结果）" disabled={loading} onClick={() => void start(undefined, undefined, true)} />}
       </div>
 
-      {nodeId && (stats || loading) && (
-        <>
-          <div className="stats-pick">
-            {stats && stats.messages > 0 && (
-              <span className="panel-meta muted" title={stats.messages >= stats.limit ? '历史消息太多时只统计最新的一部分' : undefined}>
-                最近 {fmtNum(stats.messages)} 条 · {fmtTime(stats.from)} – {fmtTime(stats.to)}
-              </span>
-            )}
-            <span className="spacer" />
-            <IconButton icon="refresh" title="用现在的历史消息重新统计一次" disabled={loading} onClick={() => void start()} />
-            {lines.length > 0 && numericCount > 0 && (
-              <IconButton icon="chart" active={!chartOn} title={chartOn ? '收起图表，把高度让给字段列表' : '显示图表'} onClick={() => setChartOn((o) => !o)} />
-            )}
+      {chartOn &&
+        (lines.length > 0 ? (
+          <div className="stats-chart">
+            <TrendChart series={lines} theme={theme} plotHeight={plotH} />
           </div>
+        ) : (
+          numericCount > 0 && <div className="stats-hint small muted">勾选的数值字段会画成随时间变化的折线，最多同时画 {MAX_CHART_SERIES} 条；在字段的明细里可以换。</div>
+        ))}
+      {error && <div className="err-text small stats-note">统计失败：{error}</div>}
+      {resultNote && <div className="empty small stats-note">{resultNote}</div>}
 
-          {resultNote ? (
-            <div className="empty small">{resultNote}</div>
-          ) : (
-            <>
-              {lines.length > 0 && chartOn ? (
-                <div className="stats-chart">
-                  <TrendChart series={lines} theme={theme} />
-                </div>
-              ) : (
-                lines.length === 0 && numericCount > 0 && (
-                  <div className="stats-hint small muted">点一个数值字段，把它画成随时间变化的折线；最多同时画 {MAX_CHART_SERIES} 条。</div>
-                )
-              )}
-              <div className="stats-body">
-                {loading && !stats && <div className="empty small">正在统计…</div>}
-                {fields.map((f) => (
-                  <FieldRow key={f.path} field={f} parsed={stats?.parsed ?? 0} slot={series[f.path]} colors={colors} onToggle={toggle} />
-                ))}
-              </div>
-            </>
-          )}
-        </>
-      )}
       {nodeId && (
         <>
           <div className="stats-pick">
             <span className="stats-pick-count">
               已选 <b>{picked.length}</b> 个字段
             </span>
-            <Button
-              onClick={() =>
-                setMany(
-                  all.filter((f) => (f.types ?? []).includes('number')).map((f) => f.path),
-                  true,
-                )
-              }
-            >
-              全部数值字段
-            </Button>
+            <Button onClick={() => setMany(all.filter((f) => (f.types ?? []).includes('number')).map((f) => f.path), true)}>数值字段</Button>
             <Button onClick={() => setMany(all.map((f) => f.path), true)}>全部字段</Button>
-            <Button disabled={picked.length === 0} onClick={() => setPicked([])}>
-              清空
-            </Button>
+            <IconButton icon="broom" title="清空勾选" disabled={picked.length === 0} onClick={() => setPicked([])} />
             <span className="spacer" />
             <div className="inline-filter">
               <Icon name="search" size={13} />
@@ -409,47 +400,61 @@ export function StatsPanel({ connId, node, want }: Props) {
             </div>
             <IconButton icon="refresh" title="用现在的消息重新列一遍字段" disabled={loadingSchema} onClick={() => void loadSchema()} />
           </div>
-          <div className="stats-body">
-            {note && <div className="empty small">{note}</div>}
-            {!note && schema !== null && shownFields.length === 0 && <div className="empty small">{all.length === 0 ? '最近的消息里没有可以统计的字段。' : '没有匹配的字段'}</div>}
+          <div className="stats-body stats-grid">
+            {note && <div className="empty small span-all">{note}</div>}
+            {!note && schema !== null && shownFields.length === 0 && <div className="empty small span-all">{all.length === 0 ? '最近的消息里没有可以统计的字段。' : '没有匹配的字段'}</div>}
             {!note &&
+              // 只有一个字的组不单独占一行标题，直接和别的字段排在一起；多个字段的组才有组名，能整组勾选
               groups.map((g, gi) => {
+                const cell = (f: FieldInfo) => (
+                  <label
+                    key={f.path}
+                    className={'stat-cell' + (pickedSet.has(f.path) ? ' is-on' : '')}
+                    title={`${f.path}\n最近的消息里出现 ${f.count} 次，最新一次的值：${f.sample || '(空)'}\n点字段名看明细`}
+                  >
+                    <input type="checkbox" checked={pickedSet.has(f.path)} onChange={() => toggleOne(f.path)} />
+                    <span
+                      className="stat-path mono ellipsis"
+                      onClick={(e) => {
+                        // 在标签里点文字本来会勾选复选框，这里改成展开明细
+                        e.preventDefault()
+                        toggleDetail(f.path)
+                      }}
+                    >
+                      {f.path}
+                    </span>
+                    <span className="stat-types">
+                      {(f.types ?? []).map((t) => (
+                        <span key={t} className={'tag' + (t === 'number' ? ' tag-num' : '')}>
+                          {t}
+                        </span>
+                      ))}
+                    </span>
+                  </label>
+                )
+                const det = detail !== '' && g.fields.some((f) => f.path === detail) && <div className="stat-detail span-all">{detailOf(detail)}</div>
+                if (g.fields.length === 1)
+                  return (
+                    <Fragment key={g.name}>
+                      {cell(g.fields[0])}
+                      {det}
+                    </Fragment>
+                  )
                 const paths = g.fields.map((f) => f.path)
                 const n = paths.filter((p) => pickedSet.has(p)).length
                 return (
-                  <div key={g.name} className={'stat-group' + (gi % 2 === 1 ? ' is-alt' : '')}>
-                    <label className="stat-group-head" title={g.name === '$' ? '载荷本身就是一个值，不是对象' : g.name === '' ? '' : g.name}>
+                  <div key={g.name} className={'stat-group span-all' + (gi % 2 === 1 ? ' is-alt' : '')}>
+                    <label className="stat-group-head" title={g.name === '$' ? '载荷本身就是一个值，不是对象' : g.name}>
                       <input type="checkbox" checked={n === paths.length} ref={(el) => el && (el.indeterminate = n > 0 && n < paths.length)} onChange={(e) => setMany(paths, e.target.checked)} />
                       <span className="ellipsis">{g.name === '$' ? '(载荷本身)' : g.name}</span>
-                      <span className="muted small">
-                        {g.fields.length} 项
-                      </span>
+                      <span className="muted small">{g.fields.length} 项</span>
                     </label>
-                    <div className="stat-group-fields">
-                    {g.fields.map((f) => (
-                      <label key={f.path} className="stat-row is-pick" title={`${f.path}\n出现 ${f.count} 次，最新一次的值：${f.sample || '(空)'}`}>
-                        <input type="checkbox" checked={pickedSet.has(f.path)} onChange={() => toggleOne(f.path)} />
-                        <span className="stat-path mono ellipsis">
-                          <span className="stat-path-rest">{f.path}</span>
-                        </span>
-                        <span className="stat-types">
-                          {(f.types ?? []).map((t) => (
-                            <span key={t} className={'tag' + (t === 'number' ? ' tag-num' : '')}>
-                              {t}
-                            </span>
-                          ))}
-                        </span>
-                        <span className="stat-sample mono ellipsis">{f.sample || '(空)'}</span>
-                      </label>
-                    ))}
-                    </div>
+                    <div className="stat-group-fields">{g.fields.map(cell)}</div>
+                    {det}
                   </div>
                 )
               })}
-            {overflow && <div className="muted small stats-overflow">字段太多，只列出了其中一部分。可以用上面的框过滤，或者换一个更具体的主题。</div>}
-          </div>
-          <div className="stats-foot">
-            <span className="muted small ellipsis">勾选字段后会自动统计；结果和图表跟着变。</span>
+            {overflow && <div className="muted small stats-overflow span-all">字段太多，只列出了其中一部分。可以用上面的框过滤，或者换一个更具体的主题。</div>}
           </div>
         </>
       )}
@@ -459,28 +464,29 @@ export function StatsPanel({ connId, node, want }: Props) {
   )
 }
 
+interface RowProps {
+  field: FieldStat
+  parsed: number
+  /** 画在图表里时是它占的颜色槽位。 */
+  slot: number | undefined
+  colors: ChartTheme
+  onChart: () => void
+}
 
-/** FieldRow 是一个字段的统计：路径、类型、出现次数和变化次数；数值字段列出当前值和范围并带一条趋势线，其他字段列出现最多的几个取值。 */
-function FieldRow({ field, parsed, slot, colors, onToggle }: { field: FieldStat; parsed: number; slot: number | undefined; colors: ChartTheme; onToggle: (path: string) => void }) {
+/** FieldRow 是一个字段的明细：路径、类型、出现次数和变化次数；数值字段列出当前值和范围并带一条趋势线，其他字段列出现最多的几个取值。
+ * 数值字段还有一个按钮，把它画到图表里或者从图表里去掉。 */
+function FieldRow({ field, parsed, slot, colors, onChart }: RowProps) {
   const numeric = field.isNum && (field.points?.length ?? 0) > 0
   const inChart = slot !== undefined
   const pct = parsed > 0 ? Math.round((field.count / parsed) * 100) : 0
   const lineColor = inChart ? colors.series[slot] : colors.axis
-  const dot = field.path.lastIndexOf('.')
-  const rest = dot < 0 ? '' : field.path.slice(0, dot + 1)
-  const leaf = dot < 0 ? field.path : field.path.slice(dot + 1)
 
   return (
-    <div
-      className={'stat-row' + (numeric ? ' is-numeric' : '') + (inChart ? ' is-picked' : '')}
-      onClick={numeric ? () => onToggle(field.path) : undefined}
-      title={numeric ? (inChart ? '点击从图表里去掉' : '点击画到图表里') : field.path}
-    >
+    <div className={'stat-row' + (numeric ? ' is-numeric' : '') + (inChart ? ' is-picked' : '')} title={field.path}>
       <div className="stat-line">
         {numeric && <i className="stat-key" style={{ background: lineColor }} />}
         <span className="stat-path mono ellipsis" title={field.path}>
-          {rest && <span className="stat-path-rest">{rest}</span>}
-          <b>{leaf}</b>
+          {field.path}
         </span>
         <span className="stat-types">
           {(field.types ?? []).map((t) => (
@@ -495,6 +501,11 @@ function FieldRow({ field, parsed, slot, colors, onToggle }: { field: FieldStat;
           {pct < 100 ? ` · ${pct}%` : ''}
           {field.changes > 0 && <span className="stat-changes" title="相对上一条出现过的值，变了的次数">· 变了 {fmtNum(field.changes)} 次</span>}
         </span>
+        {numeric && (
+          <Button active={inChart} onClick={onChart}>
+            {inChart ? '图表里显示着' : '画到图表'}
+          </Button>
+        )}
       </div>
 
       {numeric ? (

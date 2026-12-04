@@ -171,6 +171,13 @@ func (a *App) SaveConnection(conn Connection, password string) error {
 			return err
 		}
 	}
+	// 管理接口的设置只由 SetBrokerAPI 改，连接的编辑窗口里没有这一项。界面发来的连接里没有它时（例如编辑窗口是在填管理接口之前
+	// 打开的），保留已经保存的那份，不然保存一次连接就把管理接口的账号弄丢了
+	if conn.MQTT.API == nil {
+		if old, ok := a.store.Get(conn.ID); ok {
+			conn.MQTT.API = old.MQTT.API
+		}
+	}
 	// 上次测试的结果属于服务端，以已有的为准
 	if old, ok := a.store.Get(conn.ID); ok {
 		conn.LastTest = old.LastTest

@@ -1,11 +1,12 @@
 // 服务器上的主题列表：把 Broker 上此刻能订阅的主题列出来，勾选几个就订阅上。
 // MQTT 的 Broker 通过管理接口取（EMQX 的路由表，也就是此刻有订阅的全部主题）；管理接口没配时退回到这条连接收到过消息的主题。
+// 管理接口的地址、账号、密码可以就在这个窗口里填、测试、保存（存进这条连接，密码进系统钥匙串），也能回看已经保存的。
 // Kafka 取全部的主题，勾选之后加进这条连接要消费的主题里。
 import { useEffect, useMemo, useState } from 'react'
 import { errMsg, svc } from '../api'
 import { fmtNum } from '../format'
 import { useStore } from '../store'
-import type { BrokerAPI, BrokerTopic } from '../types'
+import type { BrokerAPI, BrokerAPITest, BrokerTopic } from '../types'
 import { Icon } from './Icon'
 import { Button, CopyButton, IconButton, Modal, askConfirm } from './ui'
 
@@ -35,23 +36,24 @@ export function BrokerTopicsDialog({ connId, onClose }: Props) {
   const [onlyNew, setOnlyNew] = useState(true)
   const [checked, setChecked] = useState<Record<string, boolean>>({})
   const [busy, setBusy] = useState(false)
-  // 管理接口的设置：地址、版本、账号和密码。密码留在系统钥匙串里，这里只记新填的
-  const [api, setApi] = useState<BrokerAPI>(() => ({ url: conn?.mqtt?.api?.url ?? '', version: conn?.mqtt?.api?.version ?? '', key: conn?.mqtt?.api?.key ?? '' }))
+  // 管理接口的设置：地址、版本、账号和密码。密码存在系统钥匙串里，读不回来，这里只记新填的
+  // （连接里这一项叫 brokerApi）
+  const [api, setApi] = useState<BrokerAPI>(() => ({ url: conn?.mqtt?.brokerApi?.url ?? '', version: conn?.mqtt?.brokerApi?.version ?? '', key: conn?.mqtt?.brokerApi?.key ?? '' }))
   const [secret, setSecret] = useState('')
   const [showSecret, setShowSecret] = useState(false)
-  const [hasSecret, setHasSecret] = useState(!!conn?.mqtt?.api?.key)
-  const saveAPI = async () => {
-    try {
-      await svc.SetBrokerAPI(connId, api, secret)
-      setSecret('')
-      setHasSecret(true)
-      await refresh()
-      toast('管理接口的设置已经保存')
-      void load()
-    } catch (e) {
-      toast(errMsg(e), 'error')
-    }
-  }
+  // 管理接口那一栏平时收成一行，点开才展开表单；还没配过账号时默认展开
+  const [apiOpen, setApiOpen] = useState(!conn?.mqtt?.brokerApi?.key)
+  const [apiBusy, setApiBusy] = useState(false)
+  const [test, setTest] = useState<BrokerAPITest | null>(null)
+  // 这条连接是不是已经保存过管理接口的密码。看的是钥匙串里有没有，不是账号填没填
+  const [hasSecret, setHasSecret] = useState(false)
+  useEffect(() => {
+    if (protocol !== 'mqtt') return
+    svc
+      .Clients(connId)
+      .then((l) => setHasSecret(!!l?.hasSecret))
+      .catch(() => undefined)
+  }, [connId, protocol])
 
   const load = async () => {
     setBusy(true)
@@ -67,6 +69,29 @@ export function BrokerTopicsDialog({ connId, onClose }: Props) {
       setError(errMsg(e))
     } finally {
       setBusy(false)
+    }
+  }
+
+  /** 先试一下管理接口连不连得上，连得上才保存，然后重新读一遍主题。 */
+  const saveAPI = async () => {
+    setApiBusy(true)
+    try {
+      const res = await svc.TestBrokerAPI(connId, api, secret)
+      setTest(res)
+      if (!res.ok) return
+      // 版本选的是“自动识别”时，把认出来的版本记下来：以后不用每次先识别，收着的那一行也写明是 EMQX 几
+      const toSave = api.version === '' || api.version === 'auto' ? { ...api, version: res.version } : api
+      await svc.SetBrokerAPI(connId, toSave, secret)
+      setApi(toSave)
+      setSecret('')
+      setHasSecret(true)
+      await refresh()
+      toast('管理接口的设置已经保存')
+      void load()
+    } catch (e) {
+      setTest({ ok: false, message: errMsg(e), version: '', clients: 0, millis: 0 })
+    } finally {
+      setApiBusy(false)
     }
   }
 
@@ -110,10 +135,10 @@ export function BrokerTopicsDialog({ connId, onClose }: Props) {
     try {
       if (protocol === 'kafka') {
         // Kafka 要消费的主题在连接的设置里：加进去，重新连接之后生效
-        const conn = useStore.getState().connections.find((c) => c.id === connId)
-        if (!conn) return
-        const topics = [...new Set([...(conn.kafka?.topics ?? []), ...picked.map((t) => t.topic)])]
-        await svc.SaveConnection({ ...conn, kafka: { ...conn.kafka, topics } }, '')
+        const cur = useStore.getState().connections.find((c) => c.id === connId)
+        if (!cur) return
+        const topics = [...new Set([...(cur.kafka?.topics ?? []), ...picked.map((t) => t.topic)])]
+        await svc.SaveConnection({ ...cur, kafka: { ...cur.kafka, topics } }, '')
         await refresh()
         toast(`已经加进要消费的主题，重新连接之后生效（一共 ${topics.length} 个）`)
         onClose()
@@ -144,31 +169,77 @@ export function BrokerTopicsDialog({ connId, onClose }: Props) {
         {protocol === 'kafka'
           ? 'Broker 上全部的主题。勾选几个加进这条连接要消费的主题里，重新连接之后生效。'
           : '服务器上此刻能订阅的主题。勾选几个就订阅上，订阅随连接保存。'}
-        {source === 'local' && (
-          <div className="warn-text">{note}</div>
-        )}
+        {source === 'local' && <div className="warn-text">{note}</div>}
         {source === 'api' && note && <div className="muted small">{note}</div>}
       </div>
       {protocol === 'mqtt' && (
-        <div className="topics-api">
-          <div className="topics-api-title">
-            <Icon name="gear" size={13} />
-            管理接口（用来看服务器上的全部客户端和主题）
-          </div>
-          <div className="topics-api-row">
-            <input className="input grow" placeholder="接口地址，留空按连接地址推算，例如 http://主机:18083" value={api.url} onChange={(e) => setApi({ ...api, url: e.target.value })} />
-            <select className="input input-sm" title="EMQX 版本" value={api.version} onChange={(e) => setApi({ ...api, version: e.target.value })}>
-              <option value="">自动识别</option>
-              <option value="4">EMQX 4</option>
-              <option value="5">EMQX 5</option>
-            </select>
-          </div>
-          <div className="topics-api-row">
-            <input className="input grow" placeholder="账号 / API 密钥" value={api.key} onChange={(e) => setApi({ ...api, key: e.target.value })} />
-            <input className="input grow" type={showSecret ? 'text' : 'password'} placeholder={hasSecret ? '密码已保存，留空不改' : '密码 / API 密钥的密码'} autoComplete="new-password" value={secret} onChange={(e) => setSecret(e.target.value)} />
-            <IconButton icon={showSecret ? 'eyeOff' : 'eye'} title={showSecret ? '隐藏密码' : '显示密码'} onClick={() => setShowSecret((v) => !v)} />
-            <Button kind="primary" onClick={() => void saveAPI()}>保存设置</Button>
-          </div>
+        <div className={'topics-api' + (apiOpen ? ' is-open' : '')}>
+          {/* 收着的一行：点一下展开表单，能回看保存过的地址、版本和账号 */}
+          <button type="button" className="topics-api-head" title={apiOpen ? '收起管理接口的设置' : '展开管理接口的设置'} onClick={() => setApiOpen((o) => !o)}>
+            <Icon name={apiOpen ? 'chevronDown' : 'chevronRight'} size={12} />
+            <span className="topics-api-title">管理接口</span>
+            <span className="muted small ellipsis">
+              {api.key
+                ? `${api.version === '4' || api.version === '5' ? `EMQX ${api.version} · ` : ''}账号 ${api.key} · ${hasSecret ? '密码已保存' : '密码还没填'}`
+                : '还没填账号。不填的话，这里只列出这条连接收到过消息的主题'}
+            </span>
+          </button>
+          {apiOpen && (
+            <>
+              <div className="topics-api-row">
+                <input
+                  className="input grow"
+                  placeholder="接口地址，例如 http://主机:18083；留空按连接的地址推算"
+                  spellCheck={false}
+                  value={api.url}
+                  onChange={(e) => {
+                    setApi({ ...api, url: e.target.value })
+                    setTest(null)
+                  }}
+                />
+                <select className="input input-sm" title="EMQX 的大版本" value={api.version} onChange={(e) => { setApi({ ...api, version: e.target.value }); setTest(null) }}>
+                  <option value="">自动识别版本</option>
+                  <option value="4">EMQX 4</option>
+                  <option value="5">EMQX 5</option>
+                </select>
+              </div>
+              <div className="topics-api-row">
+                <input
+                  className="input grow"
+                  placeholder="账号（EMQX 5 是 API 密钥，EMQX 4 是控制台的用户名）"
+                  autoComplete="off"
+                  spellCheck={false}
+                  value={api.key}
+                  onChange={(e) => {
+                    setApi({ ...api, key: e.target.value })
+                    setTest(null)
+                  }}
+                />
+                <input
+                  className="input grow"
+                  type={showSecret ? 'text' : 'password'}
+                  placeholder={hasSecret ? '密码已保存，留空不改' : '密码（EMQX 5 是 API 密钥的密码）'}
+                  autoComplete="new-password"
+                  spellCheck={false}
+                  value={secret}
+                  onChange={(e) => {
+                    setSecret(e.target.value)
+                    setTest(null)
+                  }}
+                />
+                <IconButton icon={showSecret ? 'eyeOff' : 'eye'} title={showSecret ? '隐藏密码' : '显示刚输入的密码'} onClick={() => setShowSecret((v) => !v)} />
+                <Button kind="primary" disabled={apiBusy || api.key.trim() === ''} onClick={() => void saveAPI()}>
+                  {apiBusy ? '测试中…' : '测试并保存'}
+                </Button>
+              </div>
+              {test && (
+                <div className={'api-test-result small ' + (test.ok ? 'is-ok' : 'is-bad')}>
+                  {test.message}
+                  {test.millis > 0 && `（${test.millis} 毫秒）`}
+                </div>
+              )}
+            </>
+          )}
         </div>
       )}
       {error && <div className="err-text small">{error}</div>}
@@ -196,7 +267,7 @@ export function BrokerTopicsDialog({ connId, onClose }: Props) {
         {shown.map((t) => (
           <label key={t.topic + (t.kind ?? '')} className={'topics-row' + (t.subscribed ? ' is-done' : '')}>
             <input type="checkbox" checked={!!checked[t.topic]} disabled={busy} onChange={(e) => setChecked((c) => ({ ...c, [t.topic]: e.target.checked }))} />
-            <span className="mono ellipsis selectable" title={t.topic}>
+            <span className="mono ellipsis selectable grow" title={t.topic}>
               {t.topic}
             </span>
             <CopyButton text={t.topic} />

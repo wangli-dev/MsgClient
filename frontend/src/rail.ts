@@ -15,11 +15,13 @@ export function loadRailOrder(): string[] {
   }
 }
 
-/** 把一个图标移到另一个图标的位置。 */
-export function moveRailKey(order: string[], from: string, to: string): string[] {
+/** 把一个图标拖到另一个图标上：after 为假时放在它前面，为真时放在它后面。 */
+export function moveRailKey(order: string[], from: string, to: string, after = false): string[] {
+  if (from === to) return order
   const next = order.filter((k) => k !== from)
-  const at = next.indexOf(to)
+  let at = next.indexOf(to)
   if (at < 0) return order
+  if (after) at += 1
   next.splice(at, 0, from)
   return next
 }

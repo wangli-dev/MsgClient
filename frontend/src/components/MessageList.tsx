@@ -254,6 +254,12 @@ export const MessageList = memo(function MessageList({ connId, node, selectedSeq
       setFullTexts((old) => {
         const next = new Map(old)
         for (const [seq, text] of add) next.set(seq, text)
+        // 只留最近取回的几百条：内容可能很长，一路滚下去不能都攒在手里
+        while (next.size > 400) {
+          const oldest = next.keys().next().value
+          if (oldest === undefined) break
+          next.delete(oldest)
+        }
         return next
       })
     })
@@ -419,10 +425,9 @@ export const MessageList = memo(function MessageList({ connId, node, selectedSeq
           <option value="in">收到</option>
           <option value="out">发出</option>
         </select>
-        {/* 消息延迟显示在下面的每一行里，设置就放在这儿 */}
-        <IconButton icon={paused ? 'play' : 'pause'} active={paused} title={paused ? '继续接收新消息' : '暂停刷新，方便往上翻看'} onClick={() => setPaused((p) => !p)} />
-        {/* 顺序、主题、内容、字号、长度、悬浮预览都放在这一个弹出面板里，改了就记下来 */}
-        <Popover inset icon="eye" title="显示方式：顺序、主题、内容、字号、长度、悬浮预览" active={!desc || !showTopic || !showContent || font !== 13 || msgLines !== 2} width={280}>
+                <IconButton icon={paused ? 'play' : 'pause'} active={paused} title={paused ? '继续接收新消息' : '暂停刷新，方便往上翻看'} onClick={() => setPaused((p) => !p)} />
+        {/* 顺序、主题、内容、字号、内容行数都放在这一个弹出面板里，改了就记下来 */}
+        <Popover inset icon="eye" title="显示方式：顺序、主题、内容、字号、内容行数" active={!desc || !showTopic || !showContent || font !== 13 || msgLines !== 2} width={280}>
           <Switch checked={desc} onChange={(on) => void saveSettings({ msgDesc: on })} label="时间倒序" hint="最新的排在最上面；关掉就是最新的在最下面" />
           <Switch checked={showTopic} onChange={(on) => void saveSettings({ msgTopic: on })} label="主题" hint="每一行标出这条消息属于哪个主题" />
           <Switch checked={showContent} onChange={(on) => void saveSettings({ msgContent: on })} label="消息内容" hint="每一行显示内容的前一段和它的变化" />
@@ -457,7 +462,6 @@ export const MessageList = memo(function MessageList({ connId, node, selectedSeq
           stick.current = edge
           setAtEdge((v) => (v === edge ? v : edge))
           if (edge) setUnseen(0)
-          // 自己把列表滚到最新那一头不算用户滚动，悬浮卡片不收起
         }}
       >
         {!node && <div className="empty small">先在主题树里点一个主题，这里会显示它的消息。</div>}
@@ -486,27 +490,26 @@ export const MessageList = memo(function MessageList({ connId, node, selectedSeq
                   setMenu({ x: e.clientX, y: e.clientY, msg: m })
                 }}
               >
-                {/* 第一行：主题靠左（后面是复制主题、复制内容），时间和间隔靠右 */}
+                {/* 第一行：主题靠左，时间（后面括号里是和同一主题上一条的间隔）靠右；主题用强调色，时间是次要色，内容是正文色 */}
                 <div className="msg-head">
                   {needTopic && (
-                    <>
-                      <span className="msg-topic-cell ellipsis" title={!showContent || !merged ? `${m.topic}（${fmtBytes(m.size)}）` : m.topic}>
-                        <HitText text={topicText} q={q} />
-                      </span>
-                      <CopyButton text={m.topic} />
-                      <IconButton
-                        icon="clipboard"
-                        className="msg-copy"
-                        title="复制这条消息的内容"
-                        onClick={(e) => {
-                          e.stopPropagation()
-                          void payloadText(m)
-                            .then((text) => svc.ClipboardSetText(text))
-                            .catch(() => toast('这条消息已经被淘汰出历史，取不到内容了', 'error'))
-                        }}
-                      />
-                    </>
+                    <span className="msg-topic-cell ellipsis" title={!showContent || !merged ? `${m.topic}（${fmtBytes(m.size)}）` : m.topic}>
+                      <HitText text={topicText} q={q} />
+                    </span>
                   )}
+                  {/* 两个复制按钮挨着主题：前一个复制主题，后一个复制内容。不标主题的那一行也有 */}
+                  <CopyButton text={m.topic} />
+                  <IconButton
+                    icon="copyText"
+                    className="msg-copy"
+                    title="复制这条消息的内容"
+                    onClick={(e) => {
+                      e.stopPropagation()
+                      void payloadText(m)
+                        .then((text) => svc.ClipboardSetText(text))
+                        .catch(() => toast('这条消息已经被淘汰出历史，取不到内容了', 'error'))
+                    }}
+                  />
                   {m.qos > 0 && <span className="tag">q{m.qos}</span>}
                   {m.retain && <span className="tag tag-retain">R</span>}
                   {m.out && <span className="tag tag-out">发出</span>}
@@ -526,7 +529,7 @@ export const MessageList = memo(function MessageList({ connId, node, selectedSeq
                     })()}
                   </span>
                 </div>
-                {/* 第二块：内容最多两行，后面跟着翻译和变化摘要；过滤时只显示命中处附近的一段 */}
+                {/* 第二块：内容，最多显示设置的行数（选“全部”时不限，按完整内容换行），后面跟着翻译和变化摘要；过滤时只显示命中处附近的一段 */}
                 {showContent && (
                   <div className={'msg-main' + (allContent ? ' is-all' : '')} style={allContent ? undefined : { WebkitLineClamp: msgLines }}>
                     <span className="msg-text">

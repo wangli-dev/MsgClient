@@ -312,19 +312,30 @@ export const TopicTree = memo(function TopicTree({
   }
 
   // 名下最新的一条换了，就是来了新消息。隔了一会儿才有新消息的行闪一下青绿色；接着上一条就来的（这个主题一直在发消息）不闪，
-  // 免得消息一密满屏都在闪。闪的是盖在行上面的一层，行自己的底色不变，选中的行始终是蓝色
+  // 免得消息一密满屏都在闪。闪的是盖在行上面的一层，行自己的底色不变，选中的行始终是蓝色。
+  // 闪哪一行：消息落在哪个主题上就闪哪一行。那一行此刻没画出来（它的上级收着，或者还没取回来），就闪离它最近的、画着的那一行——
+  // 也就是上级收着时闪父主题，展开着时闪子主题
   useEffect(() => {
     const now = Date.now()
     for (const { node } of visible) {
       if (node.id === 0) continue
       const prevAt = lastAts.current.get(node.id)
-      if (prevAt !== undefined && node.lastSeq > 0 && node.lastAt !== prevAt && now - prevAt >= FLASH_GAP && now - (lastFlash.current.get(node.id) ?? 0) >= FLASH_GAP) {
-        // 展开了子主题就闪下一级（新消息落在最深的那一行），没展开时闪自己
-        const kids = model.expanded.has(node.id) ? (model.childIds.get(node.id) ?? []) : []
-        const targets = kids.length > 0 ? kids : [node.id]
-        for (const id of targets) {
-          rowEls.current.get(id)?.querySelector('.tree-flash')?.animate?.([{ opacity: 1 }, { opacity: 0 }], { duration: 1100, easing: 'ease-out' })
-          lastFlash.current.set(id, now)
+      if (prevAt !== undefined && node.lastSeq > 0 && node.lastAt !== prevAt && now - prevAt >= FLASH_GAP) {
+        let full = node.lastFull || node.full
+        let target = node.id
+        for (;;) {
+          const id = model.idOf(full)
+          if (id && rowEls.current.has(id)) {
+            target = id
+            break
+          }
+          const at = full.lastIndexOf('/')
+          if (at < 0) break
+          full = full.slice(0, at)
+        }
+        if (now - (lastFlash.current.get(target) ?? 0) >= FLASH_GAP) {
+          rowEls.current.get(target)?.querySelector('.tree-flash')?.animate?.([{ opacity: 1 }, { opacity: 0 }], { duration: 1100, easing: 'ease-out' })
+          lastFlash.current.set(target, now)
         }
       }
       lastAts.current.set(node.id, node.lastAt)
@@ -561,7 +572,7 @@ export const TopicTree = memo(function TopicTree({
                 style={{ position: 'absolute', top: 0, left: 0, width: '100%', height: rowH, transform: `translateY(${row.start}px)` }}
                 onClick={() => {
                   if (pinned) return pickNode(node)
-                  // 再点一次已经选中的节点，就展开或收起它
+                  // 有下级的节点点一下就展开或收起，同时选中它（不用先点一次选中、再点一次才展开）
                   if (hasKids && !searching) toggle(node)
                   if (searching) {
                     model.putNode(node)
@@ -569,10 +580,6 @@ export const TopicTree = memo(function TopicTree({
                   }
                   model.select(node.id)
                   onSelect(node)
-                }}
-                onDoubleClick={() => {
-                  if (pinned || searching) return
-                  if (hasKids) void toggle(node)
                 }}
                 onContextMenu={(e) => {
                   e.preventDefault()
@@ -583,6 +590,9 @@ export const TopicTree = memo(function TopicTree({
               >
                 {/* 来了新消息时闪的那一层，平时透明 */}
                 <i className="tree-flash" style={{ background: FRESH[theme] }} />
+                {/* 层级线：上面每一层的展开箭头下面一条竖线，上下行连起来，看得出哪几行在同一个主题下面。
+                    每层的箭头在这个主题的箭头左边 14 像素，所以从 22 像素起、每 14 像素一条，画到上一层为止 */}
+                {depth > 0 && <i className="tree-guides" style={{ width: (depth - 1) * 14 + 1 }} />}
                 <div className="tree-line">
                   <span className="tree-indent" style={{ width: 12 + depth * 14 }} />
                   <span className={`tree-twisty${hasKids && !pinned ? '' : ' is-empty'}`} onClick={(e) => hasKids && !pinned && !searching && (e.stopPropagation(), void toggle(node))}>
