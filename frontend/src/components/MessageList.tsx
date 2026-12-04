@@ -382,9 +382,6 @@ export const MessageList = memo(function MessageList({ connId, node, selectedSeq
           />
           {filter && <IconButton icon="close" title="清除" onClick={() => setFilter('')} />}
         </div>
-        <span className="msg-count" title={dropped > 0 ? `为了保证流畅，列表只保留最近的 ${fmtNum(MAX_ITEMS)} 条，较早的 ${fmtNum(dropped)} 条没有列出来` : undefined}>
-          {q || dir !== 'all' ? `${fmtNum(shown.length)} / ${fmtNum(items.length)}` : fmtNum(items.length)}
-        </span>
         {/* 方向和同类工具一样可以筛：全部、只看收到的、只看本机发出去的。收起来做成下拉，工具栏能省出地方 */}
         <select className="input input-sm msg-dir" title="显示哪些消息：全部、只显示收到的、只显示本机发出的" value={dir} onChange={(e) => setDir(e.target.value as Direction)}>
           <option value="all">全部</option>
