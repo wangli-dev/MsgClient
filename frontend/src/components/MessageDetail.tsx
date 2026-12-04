@@ -710,8 +710,6 @@ function TreeRows({ model, view, lineNo, zebra, cur, onToggle, onExpand, onMenu,
             key={r.n}
             data-line={r.n}
             className={'j-line' + (zebra && i % 2 === 1 ? ' is-odd' : '') + (r.kind === 'inline' ? ' is-inline' : '') + (r.kind === 'close' ? ' is-close' : '') + (isCur ? ' is-cur' : '')}
-            // 缩进只缩第一行：用 text-indent，不占文档流，全选复制出来的文字里不带缩进和行号
-            style={{ textIndent: r.depth * 14 }}
             onContextMenu={ctx}
           >
             {/* 最左边一栏：行号前面一个加入统计的快捷按钮（一直显示着）、行号、展开的箭头。整栏脱离文档流，不参与选中复制 */}
@@ -746,6 +744,9 @@ function TreeRows({ model, view, lineNo, zebra, cur, onToggle, onExpand, onMenu,
               {/* 层级线：每深一层，在它和上一层内容的正中间画一条竖线，上下行连起来，看得出哪几行是同一个键下面的 */}
               {r.depth > 1 && <i className="j-guides" style={{ left: pad + 21, width: (r.depth - 1) * 14 + 1 }} />}
             </span>
+            {/* 缩进：第一行前面一块不放文字的占位，宽度是层数乘每层的宽度。它不参与选中复制，全选出来的文字里没有缩进。
+                不用 text-indent：那个属性会被行号那一格继承，层级越深行号越往右挪 */}
+            {r.depth > 0 && <span className="j-pad" style={{ width: r.depth * 14 }} />}
             {r.label !== '' && (
               <>
                 <Key path={r.path} label={r.label} value={r.value as JsonValue} marks={r.labelMarks} current={isCur ? cur?.mark : undefined} />
@@ -764,7 +765,11 @@ function TreeRows({ model, view, lineNo, zebra, cur, onToggle, onExpand, onMenu,
             {r.kind === 'close' && <span className="j-brace">{r.text}</span>}
             {r.kind === 'inline' && (
               <span
-                className={'j-inline' + (r.big ? ' is-big' : '')}
+                // 前面有键名的（"键": {…}）：跟着键名往后排、到了行尾自然换行，是一个行内的元素。
+                // 前面没有键名的（数组里的一项）：是一整块，最多占到这一行的末尾、给前面的缩进留出地方。不留的话内容一长它就放不进第一行，
+                // 整个掉到下一行顶格显示，行号那一行成了空的，看起来就是收起以后缩进不管用
+                className={'j-inline' + (r.big ? ' is-big' : '') + (r.label !== '' ? ' is-flow' : '')}
+                style={{ maxWidth: `calc(100% - ${r.depth * 14 + 1}px)` }}
                 title={r.big ? `${r.count} 项。点一下全部列出` : `${r.count} 项。点一下展开`}
                 onClick={() => onExpand(r)}
               >

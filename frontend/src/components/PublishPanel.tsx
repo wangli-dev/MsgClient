@@ -8,6 +8,7 @@ import { useStore } from '../store'
 import { treeOf } from '../tree'
 import { LAYOUT_DEFAULTS, type PublishRecord, type PublishRequest } from '../types'
 import { Icon } from './Icon'
+import { CodeEditor } from './CodeEditor'
 import { askConfirm, Button, CopyButton, IconButton } from './ui'
 
 type Mode = 'text' | 'json' | 'hex'
@@ -414,9 +415,10 @@ export function PublishPanel({ connId, protocol, live, topicHint, reuse, onClose
         <div className="publish-editor" ref={editorRef} style={historyOpen && editorH !== undefined ? { height: editorH } : undefined}>
           {/* 上沿正中的横杠：拖它调整内容框的高度，双击回到默认高度 */}
           <div className="publish-grip" title="拖动调整内容框的高度；双击恢复默认" onMouseDown={dragGrip} onDoubleClick={resetGrip} />
-          <textarea
-            className="input textarea mono publish-payload"
-            spellCheck={false}
+          {/* 内容框：左边一行号，内容是 JSON 时按键、值、数字、括号着色 */}
+          <CodeEditor
+            className="publish-payload"
+            json={jsonLike}
             placeholder={
               mode === 'hex'
                 ? '十六进制内容，例如 01 02 ff'
@@ -428,7 +430,7 @@ export function PublishPanel({ connId, protocol, live, topicHint, reuse, onClose
             }
             title="Ctrl+Enter 发送；Alt+Shift+F 格式化"
             value={payload}
-            onChange={(e) => setPayload(e.target.value)}
+            onChange={setPayload}
             onKeyDown={(e) => {
               if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') void send()
               // 和常见的编辑器一样，Alt+Shift+F 格式化

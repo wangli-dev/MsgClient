@@ -12,7 +12,7 @@ import { levelColor, useTree } from '../tree'
 import { branchFilter, leafOf, subPlaceholder, type MessageDigest, type NodeInfo, type Settings } from '../types'
 import { DigestLoading, DigestText, TopicPath } from './bits'
 import { Icon } from './Icon'
-import { ContextMenu, CopyButton, IconButton, Popover, Switch, type MenuItem } from './ui'
+import { Button, ContextMenu, CopyButton, IconButton, Popover, Switch, type MenuItem } from './ui'
 
 interface Props {
   connId: string
@@ -64,10 +64,6 @@ const ROW_TWO = 46
 const HEAD = 26
 /** 一次“全部展开”最多取回多少个主题。 */
 const MAX_EXPAND = 3000
-/** 一行接连来消息时，两次闪烁之间至少隔这么久，毫秒。 */
-const FLASH_GAP = 3000
-/** 有新消息的行闪一下用的颜色，深浅主题各一个。选中的行是蓝色，这里用青绿色，两种状态分得开。 */
-const FRESH = { dark: 'rgba(45, 212, 191, 0.34)', light: 'rgba(13, 148, 136, 0.26)' }
 
 /** 列表里的一行：收藏分组的标题，或者一个主题。 */
 type Row = { kind: 'head' } | { kind: 'node'; node: NodeInfo; depth: number; pinned: boolean }
@@ -120,10 +116,6 @@ export const TopicTree = memo(function TopicTree({
   const digestTried = useRef(new Set<number>())
   // 正在取变化摘要的那一批流水号，上一批没回来之前不发新的
   const digestBusy = useRef(false)
-  const rowEls = useRef(new Map<number, HTMLElement>())
-  // 每个节点上一条消息的时间，和上一次闪烁的时刻。接着上一条就来的新消息不闪，隔了一会儿才来的才闪
-  const lastAts = useRef(new Map<number, number>())
-  const lastFlash = useRef(new Map<number, number>())
   const searching = query.trim() !== ''
   const rowH = last ? ROW_TWO : ROW_ONE
 
@@ -301,7 +293,6 @@ export const TopicTree = memo(function TopicTree({
   useEffect(() => {
     setDigests(new Map())
     digestTried.current.clear()
-    lastAts.current.clear()
   }, [clearSeq])
 
   /** 展开或者收起订阅列表，并记下这次的选择。 */
@@ -310,37 +301,6 @@ export const TopicTree = memo(function TopicTree({
     subsOpenByConn.set(connId, next)
     setSubsOpen(next)
   }
-
-  // 名下最新的一条换了，就是来了新消息。隔了一会儿才有新消息的行闪一下青绿色；接着上一条就来的（这个主题一直在发消息）不闪，
-  // 免得消息一密满屏都在闪。闪的是盖在行上面的一层，行自己的底色不变，选中的行始终是蓝色。
-  // 闪哪一行：消息落在哪个主题上就闪哪一行。那一行此刻没画出来（它的上级收着，或者还没取回来），就闪离它最近的、画着的那一行——
-  // 也就是上级收着时闪父主题，展开着时闪子主题
-  useEffect(() => {
-    const now = Date.now()
-    for (const { node } of visible) {
-      if (node.id === 0) continue
-      const prevAt = lastAts.current.get(node.id)
-      if (prevAt !== undefined && node.lastSeq > 0 && node.lastAt !== prevAt && now - prevAt >= FLASH_GAP) {
-        let full = node.lastFull || node.full
-        let target = node.id
-        for (;;) {
-          const id = model.idOf(full)
-          if (id && rowEls.current.has(id)) {
-            target = id
-            break
-          }
-          const at = full.lastIndexOf('/')
-          if (at < 0) break
-          full = full.slice(0, at)
-        }
-        if (now - (lastFlash.current.get(target) ?? 0) >= FLASH_GAP) {
-          rowEls.current.get(target)?.querySelector('.tree-flash')?.animate?.([{ opacity: 1 }, { opacity: 0 }], { duration: 1100, easing: 'ease-out' })
-          lastFlash.current.set(target, now)
-        }
-      }
-      lastAts.current.set(node.id, node.lastAt)
-    }
-  })
 
   /** 立刻取回一个节点的子节点。展开的时候不等下一次轮询，点了就出来。 */
   const loadChildren = async (id: number) => {
@@ -521,8 +481,16 @@ export const TopicTree = memo(function TopicTree({
           <Switch checked={last} onChange={(on) => saveSetting({ treeLast: on })} label="最新消息" hint="每一行下面显示名下最新的一条和它的变化" />
           <Switch checked={!hideSys} onChange={(on) => saveSetting({ hideSysTopics: !on })} label="系统主题" hint="$ 开头的主题，是 Broker 自己的状态消息" />
         </Popover>
-        <IconButton icon="expandAll" title="全部展开：把所有主题的下级都展开" onClick={() => void expandBranch(0, '整棵树')} />
-        <IconButton icon="collapseAll" title="全部收起：只留最上面一层" onClick={collapseAll} />
+        {/* 一键全部收起、全部展开：有展开着的就全部收起（只留最上面一层），全都收着就把整棵树展开。面板窄时只留图标。
+            用 data 属性来认这个按钮：给 Button 传 className 会把它本来的 btn 类替换掉 */}
+        <Button
+          data-tree-fold=""
+          icon={model.expanded.size <= 1 ? 'expandAll' : 'collapseAll'}
+          title={model.expanded.size <= 1 ? '全部展开：把所有主题的下级都展开' : '全部收起：只留最上面一层'}
+          onClick={model.expanded.size <= 1 ? () => void expandBranch(0, '整棵树') : collapseAll}
+        >
+          {model.expanded.size <= 1 ? '全部展开' : '全部收起'}
+        </Button>
       </div>
       <div className="tree-filter">
         <Icon name="search" size={14} />
@@ -564,10 +532,6 @@ export const TopicTree = memo(function TopicTree({
             return (
               <div
                 key={(pinned ? 'p:' : 'n:') + node.full}
-                ref={(el) => {
-                  if (el && node.id) rowEls.current.set(node.id, el)
-                  else if (node.id) rowEls.current.delete(node.id)
-                }}
                 className={'tree-row' + (isSel ? ' is-selected' : '') + (!known ? ' is-unknown' : '') + (open ? ' is-open' : '')}
                 style={{ position: 'absolute', top: 0, left: 0, width: '100%', height: rowH, transform: `translateY(${row.start}px)` }}
                 onClick={() => {
@@ -588,8 +552,6 @@ export const TopicTree = memo(function TopicTree({
                   setMenu({ x: e.clientX, y: e.clientY, node })
                 }}
               >
-                {/* 来了新消息时闪的那一层，平时透明 */}
-                <i className="tree-flash" style={{ background: FRESH[theme] }} />
                 {/* 层级线：上面每一层的展开箭头下面一条竖线，上下行连起来，看得出哪几行在同一个主题下面。
                     每层的箭头在这个主题的箭头左边 14 像素，所以从 22 像素起、每 14 像素一条，画到上一层为止 */}
                 {depth > 0 && <i className="tree-guides" style={{ width: (depth - 1) * 14 + 1 }} />}

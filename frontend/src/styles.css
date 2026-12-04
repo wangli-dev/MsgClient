@@ -27,6 +27,8 @@
   --diff-del: rgba(239, 68, 68, 0.18);
   --shadow: 0 12px 32px rgba(0, 0, 0, 0.5);
   --zebra: rgba(255, 255, 255, 0.04);
+  /* 消息列表的斑马纹比别处深一点，一行一行才分得清 */
+  --msg-zebra: rgba(255, 255, 255, 0.07);
   --mono: 'Cascadia Mono', 'JetBrains Mono', Consolas, 'Courier New', monospace;
   color-scheme: dark;
 }
@@ -57,6 +59,7 @@
   --diff-del: rgba(220, 38, 38, 0.14);
   --shadow: 0 12px 32px rgba(0, 0, 0, 0.2);
   --zebra: rgba(0, 0, 0, 0.04);
+  --msg-zebra: rgba(37, 99, 235, 0.07);
   --mono: 'Cascadia Mono', 'JetBrains Mono', Consolas, 'Courier New', monospace;
   color-scheme: light;
 }

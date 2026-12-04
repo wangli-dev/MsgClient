@@ -1171,6 +1171,26 @@ button.topic-pop-item.is-active {
   min-width: 0;
   display: flex;
   flex-direction: column;
+  /* 作为一个容器：表头上的按钮够不够宽，按面板的实际宽度来定（见下面 .tree-fold 的 @container） */
+  container: tree / inline-size;
+}
+
+/* 表头上的“全部收起 / 全部展开”：占的地方和图标按钮差不多 */
+.btn[data-tree-fold] {
+  height: 26px;
+  padding: 0 9px;
+  gap: 5px;
+  font-size: 12.5px;
+}
+
+@container tree (max-width: 279px) {
+  .btn[data-tree-fold] {
+    padding: 0 7px;
+  }
+
+  .btn[data-tree-fold] .btn-label {
+    display: none;
+  }
 }
 
 .tree-filter {
@@ -1663,15 +1683,6 @@ button.topic-pop-item.is-active {
   color: var(--ok-text);
 }
 
-.msg-size {
-  flex: none;
-  width: 52px;
-  text-align: right;
-  color: var(--fg-2);
-  font-size: 11px;
-  font-variant-numeric: tabular-nums;
-}
-
 /* 方向的筛选做成下拉，宽度按内容来 */
 .msg-dir {
   flex: none;
@@ -1989,6 +2000,11 @@ button.topic-pop-item.is-active {
   color: var(--accent);
 }
 
+/* 前面有键名的收起内容：不是一整块，跟着键名往后排，到了行尾自然换行 */
+.j-inline.is-flow {
+  display: inline;
+}
+
 /* 项数太多收起来的那一块不让展开：一个几千项的数组展开会把界面拖住 */
 .j-inline.is-big {
   cursor: default;
@@ -2115,6 +2131,131 @@ button.topic-pop-item.is-active {
   min-width: 0;
   min-height: 44px;
   resize: none;
+}
+
+/* 带行号和着色的编辑框（发送内容用，见 CodeEditor）：外面一层可以滚动，里面是行号和一个不折行的文本框 */
+.code-editor {
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--bg);
+  color: var(--fg);
+  transition: border-color 0.12s, box-shadow 0.12s;
+}
+
+.code-editor:hover {
+  border-color: var(--fg-2);
+}
+
+.code-editor:focus-within {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent-soft);
+}
+
+/* 里面一层：行号在左，文本框在右，宽度随最长的一行走，放不下时外面横向滚动 */
+.code-inner {
+  display: flex;
+  align-items: stretch;
+  width: max-content;
+}
+
+/* 行号、着色的那一层、文本框三处的字必须一样大、行距一样，字才能一行对一行 */
+.code-gutter,
+.code-hl,
+.code-input {
+  margin: 0;
+  padding: 6px 8px;
+  font-family: inherit;
+  font-size: 12px;
+  line-height: 21px;
+  letter-spacing: normal;
+  tab-size: 4;
+  white-space: pre;
+  word-break: normal;
+  overflow-wrap: normal;
+}
+
+.code-gutter {
+  flex: none;
+  padding: 6px 6px 6px 0;
+  border-right: 1px solid var(--line);
+  background: var(--bg-2);
+  color: var(--fg-2);
+  text-align: right;
+  user-select: none;
+}
+
+.code-area {
+  position: relative;
+  flex: none;
+}
+
+.code-hl {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  pointer-events: none;
+  color: var(--fg);
+}
+
+/* 文本框自己的字是透明的，看到的字来自下面着色的那一层；光标和选区还是文本框自己的 */
+.code-input {
+  position: relative;
+  z-index: 1;
+  display: block;
+  width: 100%;
+  border: 0;
+  background: transparent;
+  color: transparent;
+  -webkit-text-fill-color: transparent;
+  caret-color: var(--fg);
+  outline: none;
+  resize: none;
+  overflow: hidden;
+}
+
+.code-editor.is-plain .code-input {
+  color: var(--fg);
+  -webkit-text-fill-color: var(--fg);
+}
+
+.code-input::placeholder {
+  color: var(--fg-2);
+  -webkit-text-fill-color: var(--fg-2);
+}
+
+/* 着色用的颜色和详情里的 JSON 是同一套 */
+.tok-key {
+  color: var(--j-key);
+}
+
+.tok-str {
+  color: var(--j-string);
+}
+
+.tok-num {
+  color: var(--j-number);
+}
+
+.tok-bool {
+  color: var(--j-bool);
+}
+
+.tok-null {
+  color: var(--j-null);
+  font-style: italic;
+}
+
+.tok-brace {
+  color: var(--j-brace);
+  font-weight: 600;
+}
+
+.tok-punct {
+  color: var(--j-punct);
 }
 
 /* 横杠贴在内容框上面沿的正中，不另占高度：淡淡的一小条，停上去或拖动时变成强调色 */
@@ -3300,15 +3441,6 @@ button.topic-pop-item.is-active {
   font-weight: 600;
 }
 
-/* 来了新消息时闪的一层：青绿色，盖在行的底色上面、内容的下面。平时透明 */
-.tree-flash {
-  position: absolute;
-  inset: 0;
-  border-radius: inherit;
-  opacity: 0;
-  pointer-events: none;
-}
-
 .tree-line,
 .tree-sub {
   position: relative;
@@ -3615,6 +3747,14 @@ button.topic-pop-item.is-active {
 
 .j-line.is-cur {
   box-shadow: inset 3px 0 0 var(--accent);
+}
+
+/* 缩进用的占位块：没有高度，不撑高这一行；不参与选中复制 */
+.j-pad {
+  display: inline-block;
+  height: 0;
+  vertical-align: baseline;
+  user-select: none;
 }
 
 .j-gutter {
@@ -4334,29 +4474,15 @@ button.topic-pop-item.is-active {
   white-space: nowrap;
 }
 
+/* 消息行最右边的两个复制按钮：复制主题在前，复制内容在后 */
 .msg-row .msg-copy {
   width: 18px;
   height: 18px;
-  margin-left: -5px;
 }
 
-/* 消息行里的两个复制按钮：鼠标停在这一行上、这一行选中时才显示。它们紧跟在主题名后面，一直露着的话，
-   想点一行选中消息时很容易点在按钮上，一下就把剪贴板覆盖了（右键菜单里也有这两项） */
-.msg-row .copy-btn,
-.msg-row .msg-copy {
-  opacity: 0;
-  pointer-events: none;
-  transition: opacity 0.12s;
-}
-
-.msg-row:hover .copy-btn,
-.msg-row:hover .msg-copy,
-.msg-row.is-selected .copy-btn,
-.msg-row.is-selected .msg-copy,
-.msg-row .copy-btn:focus-visible,
-.msg-row .msg-copy:focus-visible {
-  opacity: 1;
-  pointer-events: auto;
+/* 两个复制按钮跟在时间后面：复制主题在前，复制内容在后 */
+.msg-time + .copy-btn {
+  margin-left: 2px;
 }
 
 .msg-tools {
@@ -4411,9 +4537,9 @@ button.topic-pop-item.is-active {
 }
 
 
-/* 消息列表的斑马纹 */
+/* 消息列表的斑马纹：比别处的深一点 */
 .msg-row.is-odd {
-  background: var(--zebra);
+  background: var(--msg-zebra);
 }
 .msg-row.is-odd:hover {
   background: var(--bg-2);
