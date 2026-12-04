@@ -45,10 +45,12 @@ interface Props {
   onStatField: (path: string) => void
   /** 用户要给某个字段配翻译，path 是字段在载荷里的路径。 */
   onMapping: (topic: string, field?: string) => void
+  /** 切到上一条或下一条消息；dir 为 -1 是上一条，1 是下一条。 */
+  onPickSeq: (seq: number) => void
 }
 
 /** MessageDetail 显示一条消息的详情。 */
-export function MessageDetail({ connId, node, latest, pinnedSeq, paused, onTogglePause, onUnpin, onPickTopic, onReuse, onStatField, onMapping }: Props) {
+export function MessageDetail({ connId, node, latest, pinnedSeq, paused, onTogglePause, onUnpin, onPickTopic, onReuse, onStatField, onMapping, onPickSeq }: Props) {
   const [view, setView] = useState<View>('text')
   const [encoding, setEncoding] = useState<Encoding>('utf-8')
   const [pinned, setPinned] = useState<{ info: MessageInfo; bytes: Uint8Array } | null>(null)
@@ -180,6 +182,20 @@ export function MessageDetail({ connId, node, latest, pinnedSeq, paused, onToggl
     document.addEventListener('keydown', key)
     return () => document.removeEventListener('keydown', key)
   }, [connId])
+
+  /** 在当前主题的消息里往前或往后走一条。 */
+  const stepMessage = async (dir: number) => {
+    if (!node || !info) return
+    try {
+      const list = await svc.ListMessages(connId, node.id, 500)
+      const seqs = (list ?? []).map((m) => m.seq)
+      const i = seqs.indexOf(info.seq)
+      const next = i >= 0 ? seqs[i + dir] : undefined
+      if (next !== undefined) onPickSeq(next)
+    } catch {
+      // 消息已经被淘汰时不用提示
+    }
+  }
 
   /** 改默认展开的层数，立刻生效并且记下来。delta 是加几层。 */
   const changeDepth = async (delta: number) => {
@@ -432,6 +448,8 @@ export function MessageDetail({ connId, node, latest, pinnedSeq, paused, onToggl
             </Popover>
           )}
           <span className="spacer" />
+          <IconButton icon="arrowLeftSm" title="上一条消息" onClick={() => void stepMessage(-1)} />
+          <IconButton icon="arrowRightSm" title="下一条消息" onClick={() => void stepMessage(1)} />
           <select className="input input-sm" title="文本编码" value={encoding} onChange={(e) => setEncoding(e.target.value as Encoding)}>
             <option value="utf-8">UTF-8</option>
             <option value="gb18030">GB18030</option>
@@ -684,7 +702,6 @@ function TreeRows({ model, view, lineNo, zebra, cur, onToggle, onExpand, onMenu,
             {lineNo && <span className="j-ln">{r.n}</span>}
             <span className="j-gutter">
               {/* 缩进只加在箭头和内容上，行号固定在左边 */}
-              <span className="j-indent" style={{ width: r.depth * 14 }} />
               {r.kind === 'head' && (
                 <button
                   type="button"
@@ -702,15 +719,22 @@ function TreeRows({ model, view, lineNo, zebra, cur, onToggle, onExpand, onMenu,
                 </button>
               )}
             </span>
+            <span className="j-pad" style={{ width: r.depth * 14 }} />
             {r.label !== '' && (
               <>
                 <Key path={r.path} label={r.label} value={r.value as JsonValue} marks={r.labelMarks} current={isCur ? cur?.mark : undefined} />
                 <span className="j-punct">: </span>
+                {r.kind === 'head' && <span className="j-punct">{Array.isArray(r.value) ? '[' : '{'}</span>}
               </>
             )}
             {r.kind === 'leaf' && <Primitive value={r.value as JsonValue} path={r.path} marks={r.textMarks} current={isCur ? cur?.mark : undefined} />}
             {r.kind === 'empty' && <span className="j-punct">{r.text}</span>}
-            {r.kind === 'head' && <span className="j-count">{fmtCount(r.count ?? 0)}</span>}
+            {r.kind === 'head' && (
+              <>
+                <span className="j-count">{fmtCount(r.count ?? 0)}</span>
+                <span className="j-punct">{Array.isArray(r.value) ? ']' : '}'}</span>
+              </>
+            )}
             {r.kind === 'inline' && (
               <span
                 className={'j-inline' + (r.big ? ' is-big' : '')}

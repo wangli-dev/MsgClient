@@ -152,8 +152,14 @@ export class TreeModel {
 
   /** 把一个节点的各级上级都标成展开的，选中的主题被收在中间哪一层时把它露出来。id 是节点编号。 */
   reveal(id: number): void {
-    for (let cur = this.parentOf.get(id) ?? 0; cur !== 0; cur = this.parentOf.get(cur) ?? 0) this.expanded.add(cur)
-    this.touch()
+    let changed = false
+    for (let cur = this.parentOf.get(id) ?? 0; cur !== 0; cur = this.parentOf.get(cur) ?? 0) {
+      if (!this.expanded.has(cur)) {
+        this.expanded.add(cur)
+        changed = true
+      }
+    }
+    if (changed) this.touch()
   }
 
   /** 把一棵子树里的全部节点编号列出来，取消watch 时用。 */
@@ -171,6 +177,7 @@ export class TreeModel {
 
   /** 展开一个节点。 */
   expand(id: number): void {
+    if (this.expanded.has(id)) return
     this.expanded.add(id)
     this.touch()
   }
@@ -210,6 +217,7 @@ export class TreeModel {
 
   /** 选中一个节点，0 表示取消选中。 */
   select(id: number): void {
+    if (this.selected === id) return
     this.selected = id
     this.touch()
   }

@@ -703,6 +703,7 @@ export function SessionView({ connId }: { connId: string }) {
                     onReuse={onReuse}
                     onStatField={onStatField}
                     onMapping={onMapping}
+                    onPickSeq={setPinnedSeq}
                   />
                 )}
               </div>
