@@ -32,8 +32,8 @@ func (cliHost) ClipboardText() (string, bool) { return "", false }
 func (cliHost) ShowInFolder(string) error     { return nil }
 
 // Run 处理 record 子命令，返回进程退出码。args 是子命令名后面的参数；
-// dir 是数据目录，和图形界面共用时录完的连接和录制结果在界面上也看得到。
-func Run(args []string, dir string) int {
+// dirs 是数据文件放的几个目录，和图形界面共用时录完的连接和录制结果在界面上也看得到。
+func Run(args []string, dirs app.DataDirs) int {
 	fs := flag.NewFlagSet("record", flag.ContinueOnError)
 	fs.SetOutput(os.Stderr)
 	broker := fs.String("broker", "", "MQTT 服务器地址，例如 post-cn-xxx.mqtt.aliyuncs.com:1883")
@@ -56,7 +56,7 @@ func Run(args []string, dir string) int {
 	}
 	if *broker == "" || *clientID == "" {
 		fmt.Fprintln(os.Stderr, "用法: MsgClient record --broker <地址> --client-id <ID> [--aliyun-ak AK --aliyun-sk SK | --username u --password p] [--topics #] [--duration 30m]")
-		fmt.Fprintln(os.Stderr, "录制文件写进数据目录的 recordings 子目录")
+		fmt.Fprintln(os.Stderr, "录制文件写进数据目录下的 recordings 子目录（数据目录在程序旁边，见“设置 → 数据目录”；也可以用环境变量 MSGCLIENT_DATA 指定）")
 		return 2
 	}
 
@@ -82,7 +82,7 @@ func Run(args []string, dir string) int {
 		subs = []app.Subscription{{Filter: "#", QoS: byte(*qos)}}
 	}
 
-	svc, err := app.New(cliHost{}, dir)
+	svc, err := app.New(cliHost{}, dirs)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "初始化失败:", err)
 		return 1

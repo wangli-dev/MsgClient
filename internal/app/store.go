@@ -17,11 +17,11 @@ import (
 )
 
 const (
-	configVersion  = 1             // 配置文件的格式版本
-	keyringService = "MsgClient"   // 系统钥匙串里的服务名
-	configFile     = "config.json" // 连接和设置的保存位置
+	configVersion  = 1                // 配置文件的格式版本
+	keyringService = "MsgClient"      // 系统钥匙串里的服务名
+	configFile     = "config.json"    // 连接和设置的保存位置
 	passwordFile   = "passwords.json" // 钥匙串不可用时密码的回退保存位置，0600 权限
-	maxHighlights  = 50            // 详情里最多配多少条高亮规则
+	maxHighlights  = 50               // 详情里最多配多少条高亮规则
 )
 
 // fileData 是配置文件的内容。
@@ -125,6 +125,14 @@ func normalizeSettings(st *Settings) {
 		st.MsgLines = d.MsgLines
 	}
 	st.Highlights = cleanHighlights(st.Highlights)
+	if st.Density != "compact" {
+		st.Density = "cozy"
+	}
+	switch st.Palette {
+	case "teal", "violet", "green":
+	default:
+		st.Palette = "blue"
+	}
 	switch st.Layout.Pane {
 	case "", "detail", "stats", "clients", "record", "log":
 	default:

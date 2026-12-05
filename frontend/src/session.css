@@ -135,7 +135,7 @@
   display: flex;
   align-items: center;
   gap: 6px;
-  padding: 6px 8px 6px 4px;
+  padding: var(--bar-pad-y) 8px var(--bar-pad-y) 4px;
   white-space: nowrap;
   container: session / inline-size;
 }
@@ -264,7 +264,7 @@
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  height: 26px;
+  height: var(--ctl-h-sm);
   padding: 0 10px;
   border: 1px solid transparent;
   border-radius: 13px;
@@ -476,7 +476,7 @@
   display: flex;
   align-items: center;
   gap: 4px;
-  min-height: 42px;
+  min-height: var(--head-h);
   padding: 4px 8px 4px 12px;
 }
 
@@ -1353,8 +1353,8 @@ button.topic-pop-item.is-active {
   display: flex;
   align-items: center;
   gap: 2px;
-  height: 27px;
-  font-size: 14px;
+  height: var(--tree-row);
+  font-size: var(--tree-font);
 }
 
 /* 层级线：每一层的展开箭头正下方一条竖线，上下行连起来。箭头的中心在 24 像素处，每深一层往右 14 像素；
@@ -1400,14 +1400,11 @@ button.topic-pop-item.is-active {
   margin: 0 3px 0 1px;
 }
 
+/* 主题名：要多长给多长，右边那些（频率、数量、收藏、复制）靠右排着，一行真的放不下了才截短。
+   不给它定上限：定了的话，右边有的东西没显示时（例如频率关着），名字还没顶到那些图标就先截掉了 */
 .tree-name {
   flex: 0 1 auto;
   min-width: 0;
-  max-width: calc(100% - 138px);
-}
-
-.tree-panel.is-stats .tree-name {
-  max-width: 55%;
 }
 
 /* 频率和数量靠右对齐，各占固定宽度，上下行的小数点对得齐 */
@@ -1484,7 +1481,6 @@ button.topic-pop-item.is-active {
 /* 父节点显示的是下级里最新的那条，前面写出它是哪个子主题的 */
 .tree-sub-from {
   flex: 0 1 auto;
-  max-width: 40%;
   overflow: hidden;
   text-overflow: ellipsis;
   color: var(--accent);
@@ -1606,7 +1602,7 @@ button.topic-pop-item.is-active {
 /* 一条消息占两行：上面是时间、标签和主题，下面是内容（最多两行）。行高由组件按字号算好写在 style 里 */
 .msg-row {
   display: block;
-  padding: 2px 8px;
+  padding: var(--msg-pad-y) 8px;
   overflow: hidden;
   cursor: default;
   white-space: nowrap;
@@ -1643,6 +1639,16 @@ button.topic-pop-item.is-active {
   font-variant-numeric: tabular-nums;
 }
 
+/* 和同一个主题上一条消息的间隔（和 MQTT Explorer 一样写在时间前面的括号里）。宽度不定：有就有、没有就不占地方，
+   所以把它放在时间的前面，时间那一列始终贴着右边对齐 */
+.msg-gap {
+  flex: none;
+  color: var(--fg-1);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
 .msg-lat.is-slow {
   color: var(--warn);
 }
@@ -1669,7 +1675,7 @@ button.topic-pop-item.is-active {
   -webkit-line-clamp: 2;
   overflow: hidden;
   margin-top: 1px;
-  line-height: 1.45;
+  line-height: var(--msg-lh);
   white-space: normal;
   word-break: break-all;
 }
@@ -1947,7 +1953,7 @@ button.topic-pop-item.is-active {
    左边那一栏（加入统计、行号、箭头）脱离文档流，不参与选中。完整的样式见下面 .detail-body 之后的 .j-line */
 .j-line {
   display: block;
-  min-height: 21px;
+  min-height: var(--j-lh);
 }
 
 .j-child {
@@ -1993,14 +1999,19 @@ button.topic-pop-item.is-active {
   white-space: pre-wrap;
   word-break: break-all;
   cursor: pointer;
-  border-bottom: 1px dotted var(--fg-2);
+  /* 点线用文字装饰画，不占高度：用边框画的话这一行会比别的行高 1 像素，行距就不匀了 */
+  text-decoration: underline dotted;
+  text-decoration-color: var(--fg-2);
+  text-underline-offset: 3px;
+  text-decoration-skip-ink: none;
 }
 
 .j-inline:hover {
   color: var(--accent);
 }
 
-/* 前面有键名的收起内容：不是一整块，跟着键名往后排，到了行尾自然换行 */
+/* 前面有键名的收起内容（"键": {…}）：不是一整块，是行内文字，跟着键名往后排、到了行尾自然换行。
+   不设成整块的话，它放不进键名后面的第一行，又会掉到下一行 */
 .j-inline.is-flow {
   display: inline;
 }
@@ -2009,7 +2020,7 @@ button.topic-pop-item.is-active {
 .j-inline.is-big {
   cursor: default;
   color: var(--fg-2);
-  border-bottom: 0;
+  text-decoration: none;
 }
 
 .diff-line {
@@ -2167,7 +2178,7 @@ button.topic-pop-item.is-active {
   padding: 6px 8px;
   font-family: inherit;
   font-size: 12px;
-  line-height: 21px;
+  line-height: var(--j-lh);
   letter-spacing: normal;
   tab-size: 4;
   white-space: pre;
@@ -2366,9 +2377,10 @@ button.topic-pop-item.is-active {
   color: var(--fg-2);
 }
 
+/* 发送历史里的主题：要多长给多长，后面的内容占剩下的；一行真放不下了才截短。原来上限是三分之一，内容短的时候主题还没顶到内容就先截掉了 */
 .history-topic {
-  flex: none;
-  max-width: 34%;
+  flex: 0 1 auto;
+  min-width: 0;
 }
 
 .history-preview {
@@ -2465,7 +2477,7 @@ button.topic-pop-item.is-active {
   align-items: center;
   gap: 6px;
   min-width: 0;
-  height: 24px;
+  height: var(--cell-h);
   padding: 0 8px;
   font-size: 12px;
   line-height: 1.5;
@@ -3714,10 +3726,12 @@ button.topic-pop-item.is-active {
 .j-line {
   position: relative;
   display: block;
-  line-height: 21px;
-  min-height: 21px;
+  line-height: var(--j-lh);
+  min-height: var(--j-lh);
   padding: 0 8px 0 35px;
   border-radius: 6px;
+  /* 每一行自成一个层叠上下文：层级线（z-index: -1）才会压在这一行的底色上面、文字的下面 */
+  isolation: isolate;
 }
 
 /* 显示行号时，左边再多空出一栏行号 */
@@ -3725,15 +3739,17 @@ button.topic-pop-item.is-active {
   padding-left: 60px;
 }
 
-/* 左边那一栏：脱离文档流，和这一行的第一行文字对齐，里面的东西都不参与选中复制。层级线也画在这里 */
+/* 左边那一栏：脱离文档流，和这一行的第一行文字对齐，里面的东西都不参与选中复制。
+   这一行为了悬挂缩进带了 text-indent，它会被继承下来：行号那一格是块级的，继承到了数字就会跟着往左挪，所以在这里设回 0 */
 .j-gix {
   position: absolute;
   left: 0;
   top: 0;
-  height: 21px;
+  height: var(--j-lh);
   display: flex;
   align-items: center;
   user-select: none;
+  text-indent: 0;
 }
 
 /* 收尾的括号那一行淡一点，内容的主体还是键和值 */
@@ -3747,14 +3763,6 @@ button.topic-pop-item.is-active {
 
 .j-line.is-cur {
   box-shadow: inset 3px 0 0 var(--accent);
-}
-
-/* 缩进用的占位块：没有高度，不撑高这一行；不参与选中复制 */
-.j-pad {
-  display: inline-block;
-  height: 0;
-  vertical-align: baseline;
-  user-select: none;
 }
 
 .j-gutter {
@@ -3778,11 +3786,14 @@ button.topic-pop-item.is-active {
   opacity: 0.7;
 }
 
-/* 层级线：每深一层一条竖线，上下行连起来。画在哪、画多宽由界面给出（.j-guides 的 left 和 width） */
+/* 层级线：上下撑满这一行，画在哪、画多宽由界面给出（.j-guides 的 left 和 width）。
+   压在行的底色上面、文字的下面：折行以后的文字从行首排过来，会跨过这些线，线在文字下面才不挡字 */
 .j-guides {
   position: absolute;
   top: 0;
   bottom: 0;
+  z-index: -1;
+  pointer-events: none;
   background-image: repeating-linear-gradient(to right, var(--guide) 0 1px, transparent 1px 14px);
   background-repeat: repeat-x;
 }
@@ -3810,8 +3821,15 @@ button.topic-pop-item.is-active {
   background: var(--bg-3);
 }
 
-/* 开括号后面的“N 项”：只是提示，不参与选中复制 */
+/* 开括号后面的“N 项”：只是提示，不参与选中复制。
+   固定成 21 像素高、顶对齐：它的字号小、行高和别处一样，混在一行里比着排基线时行盒会多出零点几像素，这一行就成了 22 像素。
+   text-indent 设回 0：它是块级的，会把这一行的悬挂缩进继承下来 */
 .j-count {
+  display: inline-block;
+  height: var(--j-lh);
+  line-height: var(--j-lh);
+  vertical-align: top;
+  text-indent: 0;
   margin-left: 6px;
   color: var(--fg-2);
   font-size: 11.5px;
@@ -4169,7 +4187,6 @@ button.topic-pop-item.is-active {
 .log-topic {
   flex: 0 1 auto;
   min-width: 0;
-  max-width: 40%;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -4530,8 +4547,15 @@ button.topic-pop-item.is-active {
   color: var(--accent-fg);
 }
 
-/* JSON 的括号用自己的颜色，和键名、值都分得开 */
+/* JSON 的括号用自己的颜色，和键名、值都分得开。
+   固定成 21 像素高、顶对齐：粗体的字和高一级的普通字比着排基线时，行盒会多出零点几像素，这一行就成了 22 像素，行距不匀。
+   text-indent 设回 0：它是块级的，会把这一行的悬挂缩进继承下来 */
 .j-brace {
+  display: inline-block;
+  height: var(--j-lh);
+  line-height: var(--j-lh);
+  vertical-align: top;
+  text-indent: 0;
   color: var(--j-brace);
   font-weight: 600;
 }

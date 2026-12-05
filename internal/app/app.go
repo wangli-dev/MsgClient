@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"os"
 	"strings"
 	"sync"
 	"time"
@@ -91,6 +92,8 @@ type App struct {
 	host    Host
 	store   *Store
 	history *History
+	// 数据文件放的几个目录：配置、录制、日志各自在哪
+	dirs DataDirs
 
 	mu       sync.Mutex
 	sessions map[string]*session           // 已打开的会话，按连接编号
@@ -99,18 +102,21 @@ type App struct {
 	records  map[string]*recordRun         // 各个连接的录制，正在进行的和上一次的结果，按连接编号
 }
 
-// New 创建应用层。host 提供桌面能力，dataDir 是数据目录。
-func New(host Host, dataDir string) (*App, error) {
-	store, err := OpenStore(dataDir)
+// New 创建应用层。host 提供桌面能力，dirs 是数据文件放的几个目录（见 datadir.go）。
+func New(host Host, dirs DataDirs) (*App, error) {
+	store, err := OpenStore(dirs.Config)
 	if err != nil {
 		return nil, err
 	}
-	history, err := OpenHistory(dataDir)
+	history, err := OpenHistory(dirs.Config)
 	if err != nil {
 		return nil, err
+	}
+	if err := os.MkdirAll(dirs.Recordings, 0o755); err != nil {
+		return nil, fmt.Errorf("创建录制目录失败: %w", err)
 	}
 	return &App{
-		host: host, store: store, history: history,
+		host: host, store: store, history: history, dirs: dirs,
 		sessions: make(map[string]*session), opening: make(map[string]bool), testing: make(map[string]context.CancelFunc),
 		records: make(map[string]*recordRun),
 	}, nil

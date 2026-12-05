@@ -127,6 +127,13 @@ export function CreateGroup(name: string): $CancellablePromise<void> {
 }
 
 /**
+ * DataDirs 返回数据文件放在哪几个目录。
+ */
+export function DataDirs(): $CancellablePromise<$models.DataDirs> {
+    return $Call.ByID(1225446924);
+}
+
+/**
  * DeleteConnection 删除一个连接，连同它保存的密码和发送历史；连接是打开着的就先断开。
  */
 export function DeleteConnection(id: string): $CancellablePromise<void> {
@@ -335,6 +342,13 @@ export function MessagePayload(id: string, seq: number): $CancellablePromise<$mo
  */
 export function MessagesAfter(id: string, node: number, afterSeq: number, limit: number): $CancellablePromise<$models.MessagePage> {
     return $Call.ByID(94409950, id, node, afterSeq, limit);
+}
+
+/**
+ * OpenDataDir 在系统的文件管理器里打开一个数据目录。which 是 root、config、recordings、logs 之一。
+ */
+export function OpenDataDir(which: string): $CancellablePromise<void> {
+    return $Call.ByID(539314943, which);
 }
 
 /**

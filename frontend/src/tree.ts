@@ -2,6 +2,7 @@
 // 树只保存界面已经展开过的那部分节点，所以几十万个主题也只占很少的内存；
 // 数据放在普通的映射里按需修改，组件通过版本号订阅变化。
 import { useSyncExternalStore } from 'react'
+import { levelColor as paletteLevelColor } from './palette'
 import type { BranchLevel, NodeInfo } from './types'
 
 /** 树上的一行：节点和它所在的层级，根的直接子节点层级是 0。 */
@@ -288,17 +289,8 @@ export function useTree(connId: string): TreeModel {
   return model
 }
 
-/**
- * 主题层级用的配色，按层级轮流取。
- * 只用蓝、青、绿青、靛这一族冷色，相邻层级的色差不大：不用红、橙、黄这类刺眼的告警色，也不用绿色和强调色，
- * 免得和“已连接”的状态点、选中效果混淆。
- * 深浅两套都按文字对比度核对过：在主题树的面板底色、悬停行和选中行上都不低于 4.5:1。
- */
-const LEVEL_COLORS_DARK = ['#93c5fd', '#2dd4bf', '#a5b4fc', '#22d3ee', '#7dd3fc']
-const LEVEL_COLORS_LIGHT = ['#1d4ed8', '#115e59', '#4338ca', '#155e75', '#075985']
-
-/** 按层级取颜色。theme 是界面实际使用的主题。 */
-export function levelColor(depth: number, theme: 'dark' | 'light'): string {
-  const palette = theme === 'dark' ? LEVEL_COLORS_DARK : LEVEL_COLORS_LIGHT
-  return palette[depth % palette.length]
+/** 按层级取主题名的颜色。theme 是界面实际使用的深浅，palette 是设置里的配色主题（没填按默认的那一套）。
+ * 颜色表在 palette.ts。 */
+export function levelColor(depth: number, theme: 'dark' | 'light', palette?: string): string {
+  return paletteLevelColor(depth, theme, palette)
 }

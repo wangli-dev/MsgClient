@@ -70,6 +70,9 @@ function writePref(connId: string, nodeId: number, p: StatsPref): void {
 /** 已经算过的结果，按连接、主题、条数和字段区分。切到别处再切回来时直接拿这份，不用重算。 */
 const statsCache = new Map<string, TopicStats>()
 
+/** 这份缓存最多留几份结果。一份结果里有几千个数据点，主题多、来回切的时候会越攒越多，超了就把最早算的那几份丢掉 */
+const STATS_CACHE_MAX = 24
+
 /** 缓存用的键：字段顺序不影响结果，排一下再拼。 */
 function cacheKey(connId: string, nodeId: number, range: Range, fields: string[]): string {
   return `${connId}|${nodeId}|${range}|${[...fields].sort().join(',')}`
@@ -200,6 +203,10 @@ export function StatsPanel({ connId, node, want }: Props) {
     try {
       const st = await svc.TopicStats(connId, nodeId, fields, Number(useRange))
       statsCache.set(key, st)
+      for (const old of statsCache.keys()) {
+        if (statsCache.size <= STATS_CACHE_MAX) break
+        statsCache.delete(old)
+      }
       setStats(st)
       setError('')
       markStats(`${connId}:${nodeId}`, true)

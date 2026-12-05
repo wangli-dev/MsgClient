@@ -1,4 +1,4 @@
-/* 界面样式。颜色都走变量，深浅两套主题只改变量。 */
+/* 界面样式。颜色都走变量：深浅两套底色（下面两组），每组上面再套一个配色主题（再往下的 data-palette）。 */
 
 :root,
 :root[data-theme='dark'] {
@@ -12,11 +12,13 @@
   --line: #2b323d;
   --accent: #4c8dff;
   --accent-fg: #ffffff;
-  --accent-soft: rgba(76, 141, 255, 0.18);
+  /* 强调色的三个分量，不带逗号。淡底色、选中色、斑马纹都从它算出来，换配色主题时只换这一处 */
+  --accent-rgb: 76 141 255;
+  --accent-soft-a: 0.18;
+  --sel-a: 0.2;
   --ok: #22c55e;
   --warn: #f59e0b;
   --err: #ef4444;
-  --sel: rgba(76, 141, 255, 0.2);
   --j-key: #93c5fd;
   --j-string: #86efac;
   --j-number: #fcd34d;
@@ -27,7 +29,7 @@
   --diff-del: rgba(239, 68, 68, 0.18);
   --shadow: 0 12px 32px rgba(0, 0, 0, 0.5);
   --zebra: rgba(255, 255, 255, 0.04);
-  /* 消息列表的斑马纹比别处深一点，一行一行才分得清 */
+  /* 消息列表的斑马纹比别处深一点，一行一行才分得清。深色底上用中性色，浅色底上带一点强调色 */
   --msg-zebra: rgba(255, 255, 255, 0.07);
   --mono: 'Cascadia Mono', 'JetBrains Mono', Consolas, 'Courier New', monospace;
   color-scheme: dark;
@@ -44,11 +46,12 @@
   --line: #e2e7ee;
   --accent: #2f6fed;
   --accent-fg: #ffffff;
-  --accent-soft: rgba(47, 111, 237, 0.1);
+  --accent-rgb: 47 111 237;
+  --accent-soft-a: 0.1;
+  --sel-a: 0.12;
   --ok: #16a34a;
   --warn: #d97706;
   --err: #dc2626;
-  --sel: rgba(47, 111, 237, 0.12);
   --j-key: #1d4ed8;
   --j-string: #15803d;
   --j-number: #b45309;
@@ -59,9 +62,91 @@
   --diff-del: rgba(220, 38, 38, 0.14);
   --shadow: 0 12px 32px rgba(0, 0, 0, 0.2);
   --zebra: rgba(0, 0, 0, 0.04);
-  --msg-zebra: rgba(37, 99, 235, 0.07);
+  --msg-zebra: rgb(var(--accent-rgb) / 0.07);
   --mono: 'Cascadia Mono', 'JetBrains Mono', Consolas, 'Courier New', monospace;
   color-scheme: light;
+}
+
+/* 由强调色算出来的几种淡色 */
+:root {
+  --accent-soft: rgb(var(--accent-rgb) / var(--accent-soft-a));
+  --sel: rgb(var(--accent-rgb) / var(--sel-a));
+}
+
+/* ---------- 配色主题 ----------
+   每一套只换强调色（按钮、选中的行、当作文字用的强调色）和主题树的层级色；底色、正文的颜色、JSON 的语法色、图表的分类色都不变，
+   所以几套看起来是同一个风格。强调色在深色底上都够亮、在浅色底上都够深；深色底上的强调色比较亮，压在上面的字改用深色（--accent-fg）。 */
+:root[data-palette='teal'],
+:root[data-palette='teal'][data-theme='dark'] {
+  --accent: #2dd4bf;
+  --accent-fg: #062a25;
+  --accent-rgb: 45 212 191;
+}
+
+:root[data-palette='teal'][data-theme='light'] {
+  --accent: #0f766e;
+  --accent-fg: #ffffff;
+  --accent-rgb: 15 118 110;
+}
+
+:root[data-palette='violet'],
+:root[data-palette='violet'][data-theme='dark'] {
+  --accent: #a78bfa;
+  --accent-fg: #1e1b4b;
+  --accent-rgb: 167 139 250;
+}
+
+:root[data-palette='violet'][data-theme='light'] {
+  --accent: #6d28d9;
+  --accent-fg: #ffffff;
+  --accent-rgb: 109 40 217;
+}
+
+:root[data-palette='green'],
+:root[data-palette='green'][data-theme='dark'] {
+  --accent: #34d399;
+  --accent-fg: #052e1c;
+  --accent-rgb: 52 211 153;
+}
+
+:root[data-palette='green'][data-theme='light'] {
+  --accent: #047857;
+  --accent-fg: #ffffff;
+  --accent-rgb: 4 120 87;
+}
+
+/* ---------- 布局密度 ----------
+   各处行高、控件高度的基准值。默认是宽松；紧凑的一套把行压矮、字和留白收小，同样大的窗口里能多放一成左右的内容。
+   界面代码里跟行高有关的常量在 src/density.ts，和这里一一对应 */
+:root {
+  --tree-row: 27px;
+  --tree-font: 14px;
+  /* 详情和发送框一行的行高 */
+  --j-lh: 21px;
+  /* 各个抽屉标题栏的最小高度 */
+  --head-h: 42px;
+  /* 按钮、输入框的高度 */
+  --ctl-h: 28px;
+  --ctl-h-sm: 26px;
+  /* 统计里字段一格的高度 */
+  --cell-h: 24px;
+  /* 消息列表的行距和上下的留白 */
+  --msg-lh: 1.45;
+  --msg-pad-y: 2px;
+  --bar-pad-y: 6px;
+}
+
+:root[data-density='compact'] {
+  --tree-row: 23px;
+  --tree-font: 13px;
+  --j-lh: 19px;
+  --head-h: 34px;
+  --ctl-h: 26px;
+  --ctl-h-sm: 24px;
+  --cell-h: 21px;
+  --msg-lh: 1.35;
+  --msg-pad-y: 1px;
+  --bar-pad-y: 3px;
 }
 
 * {
@@ -252,7 +337,7 @@ pre {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  height: 28px;
+  height: var(--ctl-h);
   padding: 0 11px;
   border: 1px solid var(--line);
   border-radius: 8px;
@@ -316,8 +401,8 @@ summary.btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 26px;
-  height: 26px;
+  width: var(--ctl-h-sm);
+  height: var(--ctl-h-sm);
   border: 0;
   border-radius: 7px;
   background: transparent;
@@ -389,7 +474,7 @@ summary.btn {
 }
 
 .input {
-  height: 28px;
+  height: var(--ctl-h);
   padding: 0 8px;
   border: 1px solid var(--line);
   border-radius: 8px;
@@ -433,7 +518,7 @@ select.input:focus {
 }
 
 .input-sm {
-  height: 26px;
+  height: var(--ctl-h-sm);
   width: auto;
 }
 
@@ -597,6 +682,58 @@ select.input:focus {
   gap: 12px;
   min-height: 36px;
   padding: 4px 0;
+}
+
+/* 设置里选配色主题的几张色卡：上面一排色点（强调色和主题树各层级的颜色），下面是名字 */
+.palette-picker {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.palette-card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  padding: 8px 10px 7px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--bg-1);
+  color: var(--fg);
+  cursor: pointer;
+}
+
+.palette-card:hover {
+  border-color: var(--fg-2);
+}
+
+.palette-card.is-on {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent-soft);
+}
+
+.palette-dots {
+  display: inline-flex;
+  gap: 4px;
+}
+
+.palette-dots i {
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+}
+
+.palette-name {
+  font-size: 12.5px;
+}
+
+/* 设置里显示数据目录的几行：路径占满剩下的宽度 */
+.data-path {
+  flex: 1 1 auto;
+  min-width: 0;
+  text-align: right;
+  user-select: text;
 }
 
 .form-row:has(.textarea) {

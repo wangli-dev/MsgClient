@@ -1,20 +1,41 @@
-// 全局设置的窗口。左边一列是分类，右边是选中的那一类：外观、主题树、消息列表、消息详情、新连接的默认存储。
+// 全局设置的窗口。左边一列是分类，右边是选中的那一类：外观、主题树、消息列表、消息详情、新连接的默认存储、数据目录。
 // 改了先不生效，点了“保存”才存盘；消息列表和消息详情里也有同样几个开关，在那里改是立刻生效的。
-import { useState } from 'react'
+// 配色主题和布局密度是例外：选上就先换给用户看，不保存关掉时恢复成原来的样子。
+import { useEffect, useRef, useState } from 'react'
 import { errMsg, svc } from '../api'
+import { PALETTES } from '../palette'
 import { useStore } from '../store'
-import { HIGHLIGHT_NAMES, type Settings } from '../types'
+import { HIGHLIGHT_NAMES, type DataDirs, type Settings } from '../types'
 import { HighlightRules } from './HighlightRules'
 import { Button, FormRow, SideModal, Switch } from './ui'
 
-type Page = 'look' | 'tree' | 'messages' | 'detail' | 'store'
+type Page = 'look' | 'tree' | 'messages' | 'detail' | 'store' | 'data'
+
+/** 数据目录里给用户看的几项：哪一项、叫什么、里面放的是什么 */
+const DATA_ROWS: { key: 'config' | 'recordings' | 'logs'; label: string; what: string }[] = [
+  { key: 'config', label: '配置', what: '连接、设置、发送历史' },
+  { key: 'recordings', label: '录制', what: '录制下来的消息文件' },
+  { key: 'logs', label: '日志', what: '出错和崩溃时的记录' },
+]
 
 /** SettingsDialog 编辑全局设置。 */
 export function SettingsDialog({ onClose }: { onClose: () => void }) {
   const settings = useStore((s) => s.settings)
+  const theme = useStore((s) => s.theme)
   const toast = useStore((s) => s.toast)
   const [page, setPage] = useState<Page>('look')
   const [draft, setDraft] = useState<Settings>(() => structuredClone(settings ?? ({} as Settings)))
+  const [dirs, setDirs] = useState<DataDirs | null>(null)
+  const dirsAsked = useRef(false)
+
+  useEffect(() => {
+    // 翻到“数据目录”这一页时问桌面端一次
+    if (page !== 'data' || dirsAsked.current) return
+    dirsAsked.current = true
+    svc.DataDirs()
+      .then((d) => d && setDirs(d))
+      .catch((e) => toast(`读取数据目录失败：${errMsg(e)}`, 'error'))
+  }, [page, toast])
 
   const set = (patch: Partial<Settings>) => setDraft((d) => ({ ...d, ...patch }))
   const setStore = (patch: Partial<Settings['store']>) => setDraft((d) => ({ ...d, store: { ...d.store, ...patch } }))
@@ -22,6 +43,17 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
   const num = (s: string) => Math.max(1, Math.floor(Number(s) || 0))
   const MB = 1048576
   const KB = 1024
+
+  // 配色主题和布局密度：选上就先换给用户看
+  const pick = (patch: { palette?: string; density?: string }) => {
+    set(patch)
+    useStore.getState().previewLook(patch)
+  }
+  // 不保存关掉：恢复成保存着的配色和密度
+  const close = () => {
+    useStore.getState().applyTheme()
+    onClose()
+  }
 
   const doSave = async () => {
     try {
@@ -33,8 +65,18 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
     }
   }
 
+  const openDir = async (which: 'root' | 'config' | 'recordings' | 'logs') => {
+    try {
+      await svc.OpenDataDir(which)
+    } catch (e) {
+      toast(`打不开文件夹：${errMsg(e)}`, 'error')
+    }
+  }
+
   if (!settings) return null
   const st = draft.store
+  const palette = draft.palette || 'blue'
+  const compact = draft.density === 'compact'
 
   return (
     <SideModal<Page>
@@ -45,16 +87,17 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
         { value: 'messages', label: '消息列表', icon: 'messages' },
         { value: 'detail', label: '消息详情', icon: 'panelRight' },
         { value: 'store', label: '默认存储', icon: 'database' },
+        { value: 'data', label: '数据目录', icon: 'folderOpen' },
       ]}
       value={page}
       onChange={setPage}
-      onClose={onClose}
+      onClose={close}
       width={880}
       foot={
         <>
           <span className="muted small">点了“保存”才生效，并且记下来。主题树、消息列表和消息详情里同样的开关，在那几个抽屉里改是立刻生效的。</span>
           <span className="spacer" />
-          <Button onClick={onClose}>取消</Button>
+          <Button onClick={close}>取消</Button>
           <Button kind="primary" onClick={() => void doSave()}>
             保存
           </Button>
@@ -63,13 +106,43 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
     >
       {page === 'look' && (
         <div className="settings-page">
-          <div className="settings-intro">界面的配色和刷新的快慢。</div>
-          <FormRow label="主题" hint="跟随系统时，系统切换深浅色这里也跟着换">
+          <div className="settings-intro">界面的深浅、配色、疏密，和刷新的快慢。配色和疏密选上就能先看到样子，不满意点“取消”恢复。</div>
+          <FormRow label="深浅" hint="跟随系统时，系统切换深浅色这里也跟着换">
             <select className="input" value={draft.theme} onChange={(e) => set({ theme: e.target.value })}>
               <option value="system">跟随系统</option>
               <option value="light">浅色</option>
               <option value="dark">深色</option>
             </select>
+          </FormRow>
+          <FormRow label="配色主题" hint="只换强调色和主题树里各个层级的颜色，底色、正文的颜色、内容的语法色都不变">
+            <div className="palette-picker">
+              {PALETTES.map((p) => (
+                <button
+                  key={p.id}
+                  type="button"
+                  className={'palette-card' + (palette === p.id ? ' is-on' : '')}
+                  title={`强调色和主题树的层级色换成“${p.name}”这一套`}
+                  onClick={() => pick({ palette: p.id })}
+                >
+                  <span className="palette-dots">
+                    {[p.accent[theme], ...p.levels[theme]].map((c, i) => (
+                      <i key={i} style={{ background: c }} />
+                    ))}
+                  </span>
+                  <span className="palette-name">{p.name}</span>
+                </button>
+              ))}
+            </div>
+          </FormRow>
+          <FormRow label="布局密度" hint="紧凑的行更矮、留白更小：同样大的窗口里，主题树能多放一成半的行，别的地方多半成到一成；宽松的看着舒展">
+            <div className="seg">
+              <button type="button" className={'seg-item' + (compact ? ' is-active' : '')} onClick={() => pick({ density: 'compact' })}>
+                紧凑
+              </button>
+              <button type="button" className={'seg-item' + (!compact ? ' is-active' : '')} onClick={() => pick({ density: 'cozy' })}>
+                宽松
+              </button>
+            </div>
           </FormRow>
           <FormRow label="界面刷新间隔" hint="多久从桌面端取一次新消息。消息特别多的时候调大一些，界面占用更低">
             <select className="input" value={draft.uiRefreshMs} onChange={(e) => set({ uiRefreshMs: Number(e.target.value) })}>
@@ -181,6 +254,35 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
             <input className="input input-num" type="number" min={1} value={Math.max(1, Math.round(st.recentSize))} onChange={(e) => setStore({ recentSize: num(e.target.value) })} />
             <span className="form-unit">条</span>
           </FormRow>
+        </div>
+      )}
+
+      {page === 'data' && (
+        <div className="settings-page">
+          <div className="settings-intro">
+            连接、设置、发送历史、录制下来的文件和出错记录都放在数据目录里，分成几个子目录，不混在一起。默认在程序旁边的 data 文件夹里，整个文件夹拷走，数据也跟着走；
+            程序装在写不进去的位置（例如 Program Files）、或者从 macOS 的应用包里运行时，改放系统给当前用户准备的目录。密码不放在这里，存在系统的钥匙串里。
+          </div>
+          {dirs && (
+            <>
+              <FormRow label="数据目录" hint={dirs.portable ? '在程序旁边，跟着程序走' : '程序所在的文件夹写不进去，放在系统给当前用户准备的目录里'}>
+                <span className="data-path mono ellipsis" title={dirs.root}>
+                  {dirs.root}
+                </span>
+                <Button onClick={() => void openDir('root')}>打开文件夹</Button>
+              </FormRow>
+              {DATA_ROWS.map((row) => (
+                <FormRow key={row.key} label={row.label} hint={row.what}>
+                  <span className="data-path mono ellipsis" title={dirs[row.key]}>
+                    {dirs[row.key]}
+                  </span>
+                  <Button onClick={() => void openDir(row.key)}>打开文件夹</Button>
+                </FormRow>
+              ))}
+              {dirs.migrated && <div className="muted small">这一次启动已经把原来放在系统目录里的数据搬到了这里。</div>}
+            </>
+          )}
+          <div className="muted small">想让程序到别的地方找数据：设置环境变量 MSGCLIENT_DATA，值为一个文件夹的路径。</div>
         </div>
       )}
     </SideModal>

@@ -1,9 +1,10 @@
 // 消息抽屉：显示选中主题（含它所有下级）的历史消息，新消息到达时自动接在最新的一头。
 // 默认是收着的，要看的时候再抽出来。每一行显示时间、这条消息的内容、它的翻译和它相对上一条的变化，鼠标停上去浮出完整内容。
 // 默认最新的排在最上面（时间倒序），这几样显示方式都能改，改了记下来：顺序、显示不显示主题、显示不显示内容、字号、内容的长度、要不要悬浮预览。
-import { memo, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { useVirtualizer } from '@tanstack/react-virtual'
 import { loadPayload, svc } from '../api'
+import { msgBodyLineHeight, msgHeadHeight } from '../density'
 import { decodeText, fmtNum, fmtRate, fmtTime } from '../format'
 import { useStore } from '../store'
 import { type MessageDigest, type MessageInfo, type NodeInfo } from '../types'
@@ -59,6 +60,15 @@ function HitText({ text, q }: { text: string; q: string }) {
 }
 
 /** MessageList 显示一个主题的消息，可以暂停、按内容过滤。 */
+/** 和上一条消息隔了多久，写成 MQTT Explorer 那样的一个数（前面带负号、后面带单位，界面放在括号里）：
+ *  超过两小时用小时，超过两分钟用分钟，超过半秒用秒，这三种都保留三位小数；再短的用毫秒。 */
+function gapText(ms: number): string {
+  if (ms > 2 * 60 * 60 * 1000) return `${(ms / (60 * 60 * 1000)).toFixed(3)} 小时`
+  if (ms > 2 * 60 * 1000) return `${(ms / (60 * 1000)).toFixed(3)} 分钟`
+  if (ms > 500) return `${(ms / 1000).toFixed(3)} 秒`
+  return `${Math.round(ms)} 毫秒`
+}
+
 export const MessageList = memo(function MessageList({ connId, node, selectedSeq, rates, onClose, onSelect, onReuse }: Props) {
   const refreshMs = useStore((s) => s.settings?.uiRefreshMs ?? 250)
   const desc = useStore((s) => s.settings?.msgDesc ?? true)
@@ -66,6 +76,7 @@ export const MessageList = memo(function MessageList({ connId, node, selectedSeq
   // 每一行要不要标出主题。选的是父主题、或者不显示内容时，主题是非标不可的，不看这个开关
   const showTopic = useStore((s) => s.settings?.msgTopic ?? true)
   const font = useStore((s) => s.settings?.msgFont ?? 13)
+  const density = useStore((s) => s.density)
   // 每一行下面显示几行内容，0 表示全部（最多预览里的 240 个字符）
   const msgLines = useStore((s) => s.settings?.msgLines ?? 2)
   const saveSettings = useStore((s) => s.saveSettings)
@@ -102,8 +113,8 @@ export const MessageList = memo(function MessageList({ connId, node, selectedSeq
   const prevCount = useRef(0)
 
   // 行高跟着字号走：上面一行是时间、标签和主题，下面最多两行内容
-  const HEAD_H = font + 12
-  const BODY_LH = Math.round(font * 1.45)
+  const HEAD_H = msgHeadHeight(font, density)
+  const BODY_LH = msgBodyLineHeight(font, density)
   const allContent = showContent && msgLines === 0
   const ROW = showContent ? HEAD_H + BODY_LH * (msgLines || 6) + 8 : HEAD_H + 8
 
@@ -364,6 +375,17 @@ export const MessageList = memo(function MessageList({ connId, node, selectedSeq
 
   // 选中的是父主题时，下面各个子主题的消息混在一起，每行标出它是哪个子主题的
   const merged = !!node && node.children > 0
+  // 每条消息和同一个主题上一条之间隔了多久。和 MQTT Explorer 的算法一样：只用客户端自己记下的接收时间相减，不看消息的内容。
+  const gaps = useMemo(() => {
+    const out = new Map<number, number>()
+    const last = new Map<string, number>()
+    for (const m of items) {
+      const prev = last.get(m.topic)
+      if (prev !== undefined) out.set(m.seq, m.recvAt - prev)
+      last.set(m.topic, m.recvAt)
+    }
+    return out
+  }, [items])
   const prefixLen = node?.full.length ?? 0
   /** 一行里显示的内容：超过设定长度的截掉。 */
   const clip = (text: string) => (text.length > 240 ? text.slice(0, 240) + '…' : text)
@@ -488,6 +510,12 @@ export const MessageList = memo(function MessageList({ connId, node, selectedSeq
                   {m.retain && <span className="tag tag-retain">R</span>}
                   {m.out && <span className="tag tag-out">发出</span>}
                   <span className="spacer" />
+                  {/* 和同一个主题上一条消息之间隔了多久，写在时间前面的括号里（见 gapText）。这个主题的第一条消息没有上一条，不写 */}
+                  {gaps.has(m.seq) && (
+                    <span className="msg-gap" title="和同一个主题上一条消息之间隔了多久">
+                      (-{gapText(gaps.get(m.seq)!)}
+                    </span>
+                  )}
                   <span className="msg-time" title={new Date(m.recvAt).toLocaleString()}>
                     {fmtTime(m.recvAt, true)}
                   </span>

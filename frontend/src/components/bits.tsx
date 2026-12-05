@@ -31,13 +31,14 @@ export function DigestLoading() {
 /** TopicPath 把一个完整的主题按层级拆开显示，每一段用所在层级的颜色，中间的斜杠淡一些。 */
 export function TopicPath({ topic, className = '' }: { topic: string; className?: string }) {
   const theme = useStore((s) => s.theme)
+  const palette = useStore((s) => s.palette)
   const parts = topic.split('/')
   return (
     <span className={'topic-path ' + className}>
       {parts.map((part, i) => (
         <span key={i} className="topic-part">
           {i > 0 && <span className="topic-sep">/</span>}
-          <span style={{ color: levelColor(i, theme) }}>{part}</span>
+          <span style={{ color: levelColor(i, theme, palette) }}>{part}</span>
         </span>
       ))}
     </span>

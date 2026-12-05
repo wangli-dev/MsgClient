@@ -221,6 +221,8 @@ type Settings struct {
 	MsgHover     bool   `json:"msgHover"`     // 鼠标停在一行上时是否浮出完整内容
 	Layout       Layout `json:"layout"`       // 上次关闭时窗口和各个面板的大小
 	ConnGrouping string `json:"connGrouping"` // 连接列表的分组方式：none 不分组，type 按类型，custom 自定义分组
+	Density      string `json:"density"`      // 布局密度：cozy 宽松（默认），compact 紧凑（行更矮、字和留白更小，一屏放下更多内容）
+	Palette      string `json:"palette"`      // 配色主题：只换强调色和主题树的层级色，底色、文字色不变。blue 靛蓝（默认）、teal 青碧、violet 紫罗兰、green 松绿
 }
 
 // Layout 是界面上各个部分的大小和位置。关闭程序时记下来，下次打开时恢复；为零值的项用默认值。
@@ -255,6 +257,8 @@ func DefaultSettings() Settings {
 		// 桌面端的缩略内容最多留 240 个字符，所以内容的长度最多也设到 240
 		MsgDesc: true, MsgContent: true, MsgTopic: true, MsgFont: 13, MsgLen: 120, MsgLines: 2, MsgHover: true,
 		Highlights: []Highlight{},
+		Density:    "cozy",
+		Palette:    "blue",
 	}
 }
 

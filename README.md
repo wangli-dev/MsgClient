@@ -90,7 +90,7 @@ MsgClient record --broker post-cn-xxx.mqtt.aliyuncs.com:1883 \
 | `--duration` | 录多久停，例如 `30m`、`24h`；不写就一直录到按 Ctrl+C |
 | `--note` | 备注，写进录制文件的开头和结尾 |
 
-录制文件放在数据目录的 `recordings` 里（Windows 是 `%APPDATA%\MsgClient\recordings`，Linux 是 `~/.config/MsgClient/recordings`），文件名带开始时间。内容和界面里录的一样：开头一段说明，每行一条消息，结尾一份汇总，可以直接交给 AI 分析。
+录制文件放在数据目录的 `recordings` 里（数据目录在哪见下面“数据放在哪里”，默认是程序旁边的 `data` 目录），文件名带开始时间。内容和界面里录的一样：开头一段说明，每行一条消息，结尾一份汇总，可以直接交给 AI 分析。
 
 图形界面程序也带这个子命令（`MsgClient.exe record ...`），但正式版是图形程序、没有控制台，看不到输出。长期挂在服务器上时，交叉编译一个命令行版：
 
@@ -98,7 +98,17 @@ MsgClient record --broker post-cn-xxx.mqtt.aliyuncs.com:1883 \
 CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -ldflags="-w -s" -o msgclient-record ./cmd/record
 ```
 
-命令行版的数据目录默认是当前目录下的 `msgclient-data`，可以用环境变量 `MSGCLIENT_DATA` 指定。
+## 数据放在哪里
+
+图形界面、`record` 子命令和命令行版用的是同一套规则：
+
+1. 环境变量 `MSGCLIENT_DATA` 指定的目录；
+2. 程序旁边的 `data` 目录，分成四个子目录：`config`（连接、设置、发送历史）、`recordings`（录制文件）、`logs`（出错和崩溃时的记录）、`cache`（界面的缓存）。整个文件夹拷到别处，数据也跟着走；
+3. 程序所在的目录写不进去时（例如 `Program Files`、`/usr/local/bin`，或者从 macOS 的应用包里运行），用系统给当前用户准备的目录：Windows 是 `%APPDATA%\MsgClient`，Linux 是 `~/.config/MsgClient`，macOS 是 `~/Library/Application Support/MsgClient`。
+
+0.4.0 以前配置直接放在第 3 条说的目录下。升级以后第一次启动时，如果新位置还没有配置、旧位置里有，旧数据会自动搬到程序旁边，旧位置里留一个 `MOVED.txt` 说明搬到哪儿去了；搬不过去就继续用旧位置。设置里的“数据目录”一页能看到各个目录的位置，也能直接打开。
+
+密码不放在这些目录里，一直存在系统的钥匙串（Windows 的凭据管理器、macOS 的钥匙串、Linux 的 secrets 服务）里；没有钥匙串的环境（多数 Linux 服务器）退回到 `config/passwords.json`。
 
 两点要留意：MQTT 只能收到订阅之后到达的消息，订阅之前发出去的不在（保留消息除外）；QoS 0 的消息在网络不好时会丢，长期录制要放在到 Broker 线路稳的机器上，客户端和 Broker 之间的链路质量直接决定录到的完整度。
 ## 发布
@@ -122,6 +132,7 @@ internal/cli/           命令行录制：不开界面时的连接、订阅、�
 internal/core/          与协议无关的核心：主题树、公平存储、过滤、字段翻译、接入管道
 internal/adapter/       协议适配：mqtt（3.1.1、5.0、连接测试）、ws（通用 WebSocket）、kafka、redis、rabbitmq、rocketmq、serial（串口）、modbus
 internal/app/           应用层：连接、会话、配置、发送历史、日志、导入导出
+internal/app/datadir.go 决定数据文件放在哪里（程序旁边的 data 目录，写不进去时用系统目录），并把旧位置的数据搬过来
 internal/sqlite/        只读的最小 SQLite 读取器，导入 MQTTX 的连接时用
 frontend/               React + TypeScript 界面
 docs/                   设计文档

@@ -58,11 +58,17 @@ export interface StoreState {
   settingsOpen: boolean
   /** 界面实际使用的主题，system 会按系统设置换算成 dark 或 light。 */
   theme: 'dark' | 'light'
+  /** 布局密度，设置里的 density 换算好的：compact 紧凑，cozy 宽松。在设置窗口里预览时也会跟着变 */
+  density: 'compact' | 'cozy'
+  /** 配色主题（设置里的 palette，没填按 blue）。在设置窗口里预览时也会跟着变 */
+  palette: string
   toasts: Toast[]
 
   init: () => Promise<void>
   refreshConnections: () => Promise<void>
   applyTheme: () => void
+  /** 设置窗口里选了配色主题、布局密度时先换给用户看，不动保存着的设置 */
+  previewLook: (patch: { palette?: string; density?: string }) => void
   setTheme: (theme: string) => Promise<void>
   openTab: (id: string) => Promise<void>
   /** 新建一个空白页签：页签里是连接列表，双击一条连接就在这个页签里打开。 */
@@ -128,6 +134,8 @@ export const useStore = create<StoreState>((set, get) => ({
   editing: null,
   settingsOpen: false,
   theme: 'dark',
+  density: 'cozy',
+  palette: 'blue',
   toasts: [],
 
   init: async () => {
@@ -172,9 +180,26 @@ export const useStore = create<StoreState>((set, get) => ({
   },
 
   applyTheme: () => {
-    const theme = resolveTheme(get().settings?.theme ?? 'system')
+    const st = get().settings
+    const theme = resolveTheme(st?.theme ?? 'system')
     document.documentElement.dataset.theme = theme
-    set({ theme })
+    // 配色主题和布局密度也记在根元素上，样式表按它们换强调色、行高
+    const palette = st?.palette || 'blue'
+    document.documentElement.dataset.palette = palette
+    const density = st?.density === 'compact' ? 'compact' : 'cozy'
+    document.documentElement.dataset.density = density
+    set({ theme, density, palette })
+  },
+
+  previewLook: (patch) => {
+    if (patch.palette) {
+      document.documentElement.dataset.palette = patch.palette
+      set({ palette: patch.palette })
+    }
+    if (patch.density) {
+      document.documentElement.dataset.density = patch.density
+      set({ density: patch.density === 'compact' ? 'compact' : 'cozy' })
+    }
   },
 
   setTheme: async (theme) => {
@@ -327,6 +352,7 @@ export const useStore = create<StoreState>((set, get) => ({
     const next = { ...st, ...patch }
     // 先按新的显示，不用等写盘
     set({ settings: next })
+    get().applyTheme()
     try {
       await svc.SaveSettings(next)
       // 桌面端存的时候会整理一遍（去掉空的高亮规则之类），以它存下来的为准；布局那一项界面手里的是最新的，不覆盖

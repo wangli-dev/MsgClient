@@ -705,11 +705,45 @@ function TreeRows({ model, view, lineNo, zebra, cur, onToggle, onExpand, onMenu,
         }
         // 值和容器能拿去统计；收尾的括号、文本视图的行不行
         const canStat = r.path !== '' && r.kind !== 'plain' && r.kind !== 'close'
+        // 键名后面的那一段：值、开括号和项数、收成一行的内容
+        const valuePart = (
+          <>
+            {r.kind === 'leaf' && <Primitive value={r.value as JsonValue} path={r.path} marks={r.textMarks} current={isCur ? cur?.mark : undefined} />}
+            {r.kind === 'empty' && <span className="j-punct">{r.text}</span>}
+            {r.kind === 'head' && (
+              <>
+                <span className="j-brace">{Array.isArray(r.value) ? '[' : '{'}</span>
+                <span className="j-count">{fmtCount(r.count ?? 0)}</span>
+              </>
+            )}
+            {/* 收成一行的对象、数组。前面没有键名的（数组里的一项）是一整块：最多占到这一行的末尾、给前面的缩进留出地方。
+                不留的话内容一长它就放不进第一行，整个掉到下一行顶格显示，行号那一行成了空的，看起来就是收起以后缩进不管用。
+                前面有键名的是行内文字（is-flow），跟着键名往后排、到了行尾自然换行 */}
+            {r.kind === 'inline' && (
+              <span
+                className={'j-inline' + (r.big ? ' is-big' : '') + (r.label !== '' ? ' is-flow' : '')}
+                style={r.label === '' ? { maxWidth: `calc(100% - ${r.depth * 14 + 1}px)` } : undefined}
+                title={r.big ? `${r.count} 项。点一下全部列出` : `${r.count} 项。点一下展开`}
+                onClick={() => onExpand(r)}
+              >
+                <Marked text={r.text} marks={r.textMarks} current={isCur ? cur?.mark : undefined} />
+              </span>
+            )}
+          </>
+        )
+        // 悬挂缩进有多少个字符宽：有键名的行按键名加冒号算，没有键名的行是 0
+        const hang = r.label !== '' && r.kind !== 'plain' ? labelCh(r.label) : 0
         return (
           <div
             key={r.n}
             data-line={r.n}
+            data-depth={r.depth}
             className={'j-line' + (zebra && i % 2 === 1 ? ' is-odd' : '') + (r.kind === 'inline' ? ' is-inline' : '') + (r.kind === 'close' ? ' is-close' : '') + (isCur ? ' is-cur' : '')}
+            // 缩进和悬挂缩进都做在这一行的内边距和 text-indent 上：左内边距 = 左栏 + 这一层的缩进 + 键名的宽度，第一行再往回缩一个键名的宽度。
+            // 这样第一行从这一层的位置开始，放不下时换行，换行以后的文字对齐到值的开头（和编辑器里的悬挂缩进一样），
+            // 长字符串、收起来的长内容都不会折回到最左边；文字始终是普通的行内排版，全选复制出来一行就是一行。
+            // text-indent 会被行里别的块级元素继承，左栏（.j-gix）和括号、项数那两小块里都把它设回 0 了（见样式表）
+            style={{ paddingLeft: `calc(${pad + r.depth * 14}px + ${hang}ch)`, textIndent: `-${hang}ch` }}
             onContextMenu={ctx}
           >
             {/* 最左边一栏：行号前面一个加入统计的快捷按钮（一直显示着）、行号、展开的箭头。整栏脱离文档流，不参与选中复制 */}
@@ -741,40 +775,21 @@ function TreeRows({ model, view, lineNo, zebra, cur, onToggle, onExpand, onMenu,
                   </button>
                 )}
               </span>
-              {/* 层级线：每深一层，在它和上一层内容的正中间画一条竖线，上下行连起来，看得出哪几行是同一个键下面的 */}
-              {r.depth > 1 && <i className="j-guides" style={{ left: pad + 21, width: (r.depth - 1) * 14 + 1 }} />}
             </span>
-            {/* 缩进：第一行前面一块不放文字的占位，宽度是层数乘每层的宽度。它不参与选中复制，全选出来的文字里没有缩进。
-                不用 text-indent：那个属性会被行号那一格继承，层级越深行号越往右挪 */}
-            {r.depth > 0 && <span className="j-pad" style={{ width: r.depth * 14 }} />}
-            {r.label !== '' && (
+            {/* 层级线：这一行上面每两层之间一条，画在上一层内容和这一层内容的正中间，上下行连起来，看得出哪几行是同一个键下面的。
+                深度是 d 的行画 d-1 条（第二层 1 条、第三层 2 条）。宽度按 (d-2)×14+1 给：再宽 1 像素，渐变就会多画一条，正好压在这一行自己文字的第一个字符上。
+                它是这一行的直接子元素、上下撑满，行高有一点出入（21 或 22 像素）时线也不会断开；画在文字的下面，折行以后的文字压过它 */}
+            {r.depth > 1 && <i className="j-guides" style={{ left: pad + 21, width: (r.depth - 2) * 14 + 1 }} />}
+            {/* 收尾的括号自己占一行，和开括号缩进相同 */}
+            {r.kind === 'close' && <span className="j-brace">{r.text}</span>}
+            {r.kind !== 'close' && r.kind !== 'plain' && r.label === '' && valuePart}
+            {/* 有键名的行：键名、冒号、后面的内容，都是行内元素。换行以后的文字靠这一行的左内边距对齐到值的开头 */}
+            {r.kind !== 'close' && r.kind !== 'plain' && r.label !== '' && (
               <>
                 <Key path={r.path} label={r.label} value={r.value as JsonValue} marks={r.labelMarks} current={isCur ? cur?.mark : undefined} />
                 <span className="j-punct">: </span>
+                {valuePart}
               </>
-            )}
-            {r.kind === 'leaf' && <Primitive value={r.value as JsonValue} path={r.path} marks={r.textMarks} current={isCur ? cur?.mark : undefined} />}
-            {r.kind === 'empty' && <span className="j-punct">{r.text}</span>}
-            {r.kind === 'head' && (
-              <>
-                <span className="j-brace">{Array.isArray(r.value) ? '[' : '{'}</span>
-                <span className="j-count">{fmtCount(r.count ?? 0)}</span>
-              </>
-            )}
-            {/* 收尾的括号自己占一行，和开括号缩进相同 */}
-            {r.kind === 'close' && <span className="j-brace">{r.text}</span>}
-            {r.kind === 'inline' && (
-              <span
-                // 前面有键名的（"键": {…}）：跟着键名往后排、到了行尾自然换行，是一个行内的元素。
-                // 前面没有键名的（数组里的一项）：是一整块，最多占到这一行的末尾、给前面的缩进留出地方。不留的话内容一长它就放不进第一行，
-                // 整个掉到下一行顶格显示，行号那一行成了空的，看起来就是收起以后缩进不管用
-                className={'j-inline' + (r.big ? ' is-big' : '') + (r.label !== '' ? ' is-flow' : '')}
-                style={{ maxWidth: `calc(100% - ${r.depth * 14 + 1}px)` }}
-                title={r.big ? `${r.count} 项。点一下全部列出` : `${r.count} 项。点一下展开`}
-                onClick={() => onExpand(r)}
-              >
-                <Marked text={r.text} marks={r.textMarks} current={isCur ? cur?.mark : undefined} />
-              </span>
             )}
             {r.kind === 'plain' && <Marked text={r.text} marks={r.textMarks} current={isCur ? cur?.mark : undefined} />}
           </div>
@@ -787,6 +802,14 @@ function TreeRows({ model, view, lineNo, zebra, cur, onToggle, onExpand, onMenu,
 /** fmtCount 把项数写成简短的文字。 */
 function fmtCount(n: number): string {
   return n >= 10000 ? `${(n / 10000).toFixed(1)} 万项` : `${n} 项`
+}
+
+/** labelCh 算一个键名连同它后面的冒号、空格在等宽字体下占多少个字符宽（键名是带引号的）。
+ *  用来给收起来的内容定悬挂缩进：换行以后的文字对齐到内容的开头。汉字这类全角字符在一个等宽字符格里放不下，按 1.67 个算 */
+function labelCh(label: string): number {
+  let n = 2
+  for (const ch of label) n += ch.codePointAt(0)! > 0x2e7f ? 1.67 : 1
+  return n
 }
 
 /** Key 是一个键名。点一下复制它的路径，右键有复制值、统计这个字段、翻译这个字段。value 是这个键下面的值。 */

@@ -3,12 +3,13 @@
 // 不铺斑马纹；选中的行是蓝色，来了新消息的行闪一下青绿色，两种颜色分得开，连续来消息的行不会一直闪。
 // 这条连接的订阅也在这个抽屉里管理，平时收着只留一行“已订阅 N”，点开才一个个排下来：点一下只在树上显示那个订阅范围里的主题，
 // 右边的小叉退订；添加订阅、服务器主题一直露在外面。收藏的主题排在最上面。
-import { memo, useEffect, useRef, useState, type KeyboardEvent } from 'react'
+import { memo, useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import { useVirtualizer } from '@tanstack/react-virtual'
 import { errMsg, svc } from '../api'
 import { fmtNum, fmtRate } from '../format'
 import { useStore } from '../store'
 import { levelColor, useTree } from '../tree'
+import { treeRowHeights } from '../density'
 import { branchFilter, leafOf, subPlaceholder, type MessageDigest, type NodeInfo, type Settings } from '../types'
 import { DigestLoading, DigestText, TopicPath } from './bits'
 import { Icon } from './Icon'
@@ -56,12 +57,6 @@ interface Props {
   onRatesChanged: () => void
 }
 
-/** 一行只有一个主题时的高度。 */
-const ROW_ONE = 29
-/** 一行分两层（主题、最新消息）时的高度。 */
-const ROW_TWO = 46
-/** “收藏”这个分组标题那一行的高度。 */
-const HEAD = 26
 /** 一次“全部展开”最多取回多少个主题。 */
 const MAX_EXPAND = 3000
 
@@ -89,6 +84,10 @@ export const TopicTree = memo(function TopicTree({
   const refreshMs = useStore((s) => s.settings?.uiRefreshMs ?? 250)
   const hideSys = useStore((s) => s.settings?.hideSysTopics ?? false)
   const theme = useStore((s) => s.theme)
+  const palette = useStore((s) => s.palette)
+  // 一行多高跟着布局密度走：紧凑时行矮一些
+  const density = useStore((s) => s.density)
+  const heights = useMemo(() => treeRowHeights(density), [density])
   const protocol = useStore((s) => s.connections.find((c) => c.id === connId)?.protocol ?? 'mqtt')
   const pins = useStore((s) => s.connections.find((c) => c.id === connId)?.pins ?? [])
   const subs = useStore((s) => s.connections.find((c) => c.id === connId)?.subscriptions ?? [])
@@ -117,7 +116,7 @@ export const TopicTree = memo(function TopicTree({
   // 正在取变化摘要的那一批流水号，上一批没回来之前不发新的
   const digestBusy = useRef(false)
   const searching = query.trim() !== ''
-  const rowH = last ? ROW_TWO : ROW_ONE
+  const rowH = last ? heights.two : heights.one
 
   // 轮询桌面端：补取展开节点的子节点，刷新有变化的节点，再取回收藏主题的状态。按设置的刷新间隔来。
   useEffect(() => {
@@ -205,9 +204,13 @@ export const TopicTree = memo(function TopicTree({
   const virtualizer = useVirtualizer({
     count: rows.length,
     getScrollElement: () => parentRef.current,
-    estimateSize: (i) => (rows[i]?.kind === 'head' ? HEAD : rowH),
+    estimateSize: (i) => (rows[i]?.kind === 'head' ? heights.head : rowH),
     overscan: 8,
   })
+  // 行是按位置摆的，布局密度换了（紧凑、宽松）要让列表按新的高度重新摆一遍
+  useEffect(() => {
+    virtualizer.measure()
+  }, [virtualizer, heights])
   const items = virtualizer.getVirtualItems()
   const visible = items.map((v) => rows[v.index]).filter((r): r is Extract<Row, { kind: 'node' }> => r.kind === 'node')
 
@@ -515,7 +518,7 @@ export const TopicTree = memo(function TopicTree({
             const r = rows[row.index]
             if (r.kind === 'head')
               return (
-                <div key="head" className="tree-head" style={{ position: 'absolute', top: 0, left: 0, width: '100%', height: HEAD, transform: `translateY(${row.start}px)` }}>
+                <div key="head" className="tree-head" style={{ position: 'absolute', top: 0, left: 0, width: '100%', height: heights.head, transform: `translateY(${row.start}px)` }}>
                   <Icon name="star" size={12} />
                   收藏的主题
                 </div>
@@ -524,7 +527,7 @@ export const TopicTree = memo(function TopicTree({
             const hasKids = node.children > 0
             const open = model.expanded.has(node.id)
             const isSel = model.selected === node.id && node.id !== 0
-            const color = levelColor(searching ? node.full.split('/').length - 1 : depth, theme)
+            const color = levelColor(searching ? node.full.split('/').length - 1 : depth, theme, palette)
             const d = last && node.lastSeq > 0 ? digests.get(node.lastSeq) : undefined
             const known = node.id !== 0
             // 第二行和上一行的主题名对齐：缩进、展开箭头、圆点各占的地方都算进去
@@ -666,7 +669,7 @@ export const TopicTree = memo(function TopicTree({
       {/* 当前选中的主题写全，不只有最后一段：树上的名字只显示本级，看不出它在上面的哪一层 */}
       {selected && !searching && (
         <div className="tree-current" title={`双击复制\n${selected.full}`}>
-          <span className="tree-current-dot" style={{ background: levelColor(selected.full.split('/').length - 1, theme) }} />
+          <span className="tree-current-dot" style={{ background: levelColor(selected.full.split('/').length - 1, theme, palette) }} />
           <TopicPath topic={selected.full} className="ellipsis" />
           <span className="spacer" />
           <CopyButton text={selected.full} />

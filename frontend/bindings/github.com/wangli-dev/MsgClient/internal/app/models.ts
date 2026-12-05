@@ -347,6 +347,47 @@ export interface Connection {
 }
 
 /**
+ * DataDirs 是程序放数据文件的几个目录。“设置 → 数据目录”会把它们显示给用户。
+ */
+export interface DataDirs {
+    /**
+     * 根目录
+     */
+    "root": string;
+
+    /**
+     * 连接、设置、发送历史
+     */
+    "config": string;
+
+    /**
+     * 录制下来的文件
+     */
+    "recordings": string;
+
+    /**
+     * 出错和崩溃时的记录
+     */
+    "logs": string;
+
+    /**
+     * 界面（内置浏览器）的缓存。为空表示用桌面框架默认的位置
+     */
+    "cache": string;
+
+    /**
+     * Portable 为真表示数据放在程序旁边的 data 目录里，没放在系统给每个用户准备的目录里：
+     * 整个文件夹拷到别处、或者换个系统用户打开，连接、历史、录制都跟着走
+     */
+    "portable": boolean;
+
+    /**
+     * Migrated 为真表示这一次启动把旧位置里的数据搬了过来
+     */
+    "migrated": boolean;
+}
+
+/**
  * ExplorerConnection 是从 MQTT Explorer 的配置里读到的一个连接，用来显示在导入窗口里。
  * 密码不会发给界面，只告诉界面有没有。
  */
@@ -1472,6 +1513,16 @@ export interface Settings {
      * 连接列表的分组方式：none 不分组，type 按类型，custom 自定义分组
      */
     "connGrouping": string;
+
+    /**
+     * 布局密度：cozy 宽松（默认），compact 紧凑（行更矮、字和留白更小，一屏放下更多内容）
+     */
+    "density": string;
+
+    /**
+     * 配色主题：只换强调色和主题树的层级色，底色、文字色不变。blue 靛蓝（默认）、teal 青碧、violet 紫罗兰、green 松绿
+     */
+    "palette": string;
 }
 
 /**

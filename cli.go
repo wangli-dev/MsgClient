@@ -3,17 +3,17 @@ package main
 
 import (
 	"os"
-	"path/filepath"
 
+	"github.com/wangli-dev/MsgClient/internal/app"
 	"github.com/wangli-dev/MsgClient/internal/cli"
 )
 
 // runRecordCLI 处理 record 子命令，返回进程退出码。数据目录和图形界面共用。
 func runRecordCLI(args []string) int {
-	dataDir, err := os.UserConfigDir()
+	exe, _ := os.Executable()
+	dirs, err := app.ResolveDataDirs(exe, e2eSuffix())
 	if err != nil {
 		return 1
 	}
-	dir := filepath.Join(dataDir, "MsgClient"+e2eSuffix())
-	return cli.Run(args, dir)
+	return cli.Run(args, dirs)
 }

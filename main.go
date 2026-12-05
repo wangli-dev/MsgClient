@@ -94,17 +94,19 @@ func main() {
 	if len(os.Args) > 1 && os.Args[1] == "record" {
 		os.Exit(runRecordCLI(os.Args[2:]))
 	}
-	dataDir, err := os.UserConfigDir()
+	// 数据文件放在哪里：默认在程序旁边的 data 目录里，分 config、recordings、logs、cache 几个子目录；
+	// 程序装在只读的位置时退回到系统给每个用户准备的目录。见 internal/app/datadir.go
+	exe, _ := os.Executable()
+	dirs, err := app.ResolveDataDirs(exe, e2eSuffix())
 	if err != nil {
-		log.Fatal("找不到存放配置的目录: ", err)
+		log.Fatal("找不到存放数据的目录: ", err)
 	}
-	suffix := e2eSuffix()
-	dir := filepath.Join(dataDir, "MsgClient"+suffix)
-	openCrashLog(dir)
+	_ = os.MkdirAll(dirs.Logs, 0o755)
+	openCrashLog(dirs.Logs)
 	h := &host{}
-	svc, err := app.New(h, dir)
+	svc, err := app.New(h, dirs)
 	if err != nil {
-		exitFatal(dir, "初始化失败", err)
+		exitFatal(dirs.Logs, "初始化失败", err)
 	}
 
 	wapp := application.New(application.Options{
@@ -115,12 +117,14 @@ func main() {
 			Handler: application.AssetFileServerFS(assets),
 		},
 		// 同一时间只运行一个实例，再点一次图标不会开出第二个窗口
-		SingleInstance: &application.SingleInstanceOptions{UniqueID: "io.github.wangli-dev.msgclient" + suffix},
+		SingleInstance: &application.SingleInstanceOptions{UniqueID: "io.github.wangli-dev.msgclient" + e2eSuffix()},
 		Mac: application.MacOptions{
 			ApplicationShouldTerminateAfterLastWindowClosed: true,
 		},
 		Windows: application.WindowsOptions{
 			AdditionalBrowserArgs: devtoolsArgs(),
+			// 界面的缓存跟着数据目录走，不另外在 %APPDATA% 下留一个文件夹；为空时用桌面框架默认的位置
+			WebviewUserDataPath: dirs.Cache,
 		},
 		// 说明：界面进程（WebView2）空闲时就占约 200MB 私有内存，是内存的大头。
 		// 试过给它加关闭后台联网、组件更新、翻译等的启动参数，多次实测没有可重复的改善，所以不加。
@@ -135,7 +139,7 @@ func main() {
 
 	wapp.OnShutdown(svc.Shutdown)
 	if err := wapp.Run(); err != nil {
-		exitFatal(dir, "运行失败", err)
+		exitFatal(dirs.Logs, "运行失败", err)
 	}
 }
 
@@ -258,10 +262,21 @@ func exitFatal(dir, msg string, err error) {
 	log.Fatal(msg, ": ", err) // 从终端启动时还能在终端里看到
 }
 
-// openLog 在数据目录里打开或新建一个追加写的记录文件，打不开时返回 nil。
+// logMaxBytes 是一个记录文件最多留多大。超过了就改名留一份旧的（文件名后面加 .1），再从空文件开始，免得一直追加下去越长越大。
+const logMaxBytes = 2 << 20
+
+// openLog 在数据目录里打开或新建一个追加写的记录文件，打不开时返回 nil。文件已经很大时先轮换一次。
 func openLog(dir, name string) *os.File {
 	_ = os.MkdirAll(dir, 0o755)
-	f, err := os.OpenFile(filepath.Join(dir, name), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+	path := filepath.Join(dir, name)
+	if info, err := os.Stat(path); err == nil && info.Size() > logMaxBytes {
+		_ = os.Remove(path + ".1")
+		if err := os.Rename(path, path+".1"); err != nil {
+			// 改不了名（例如文件被占着）就把这一份清空，总比让它无限长下去好
+			_ = os.Truncate(path, 0)
+		}
+	}
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
 	if err != nil {
 		return nil
 	}

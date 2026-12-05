@@ -14,8 +14,6 @@ interface Props {
   onKeyDown?: (e: KeyboardEvent<HTMLTextAreaElement>) => void
 }
 
-/** 行高。行号、着色的那一层、文本框都用它，三处的字才能一行对一行 */
-const LINE = 21
 /** 上下的留白，三处相同 */
 const PAD_Y = 6
 /** 内容超过这个长度就不着色了，免得每敲一个字都要重排几万个片段 */
@@ -72,7 +70,8 @@ export function CodeEditor({ value, onChange, json, placeholder, title, classNam
     }
     return max
   }, [lines])
-  const height = lines.length * LINE + PAD_Y * 2
+  // 高度按样式表里的行高（--j-lh，布局密度会改它）算：行号、着色的那一层、文本框三处同高，字才能一行对一行
+  const height = `calc(${lines.length} * var(--j-lh) + ${PAD_Y * 2}px)`
   const areaW = `${cols + 4}ch`
 
   return (

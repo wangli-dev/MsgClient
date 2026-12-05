@@ -18,6 +18,7 @@ export type {
     ClientInfo,
     ClientList,
     Connection,
+    DataDirs,
     ExplorerConnection,
     ExplorerImportResult,
     ExportRequest,

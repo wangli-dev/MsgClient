@@ -2,7 +2,7 @@
 import type {
   Connection, MQTTConfig, WSConfig, BrokerAPI, KafkaConfig, KafkaTopic, Subscription, Settings, SessionInfo, SessionStats,
   MessageInfo, MessagePage, MessageDetail, PublishRequest, PublishRecord, KV, TestRecord, TreeSummary, ExplorerConnection, ExportRequest,
-  Layout, BranchLevel, MessageDigest, RecordOptions, RecordState, ClientInfo, SelfClient, ClientList,
+  Layout, BranchLevel, MessageDigest, RecordOptions, RecordState, ClientInfo, SelfClient, ClientList, DataDirs,
   Highlight, BrokerTopic, BrokerTopicList, BrokerAPITest, BrokerOverview, BrokerNode, BrokerAlarm, LogEntry, LogPage, TraceState,
   MQTTXConnection, MQTTXImportResult, SerialConfig, ModbusConfig, ModbusPoint,
 } from '../bindings/github.com/wangli-dev/MsgClient/internal/app/models'
@@ -14,7 +14,7 @@ export type {
   MessageInfo, MessagePage, MessageDetail, PublishRequest, PublishRecord, KV, TestRecord, TreeSummary,
   NodeInfo, CaptureFilter, StoreConfig, ProbeReport, ProbeStep, TLSConfig, ExplorerConnection,
   TopicStats, FieldStat, FieldPoint, ValueCount, FieldInfo, ExportRequest, Layout, BranchLevel, MessageDigest,
-  RecordOptions, RecordState, ClientInfo, SelfClient, ClientList,
+  RecordOptions, RecordState, ClientInfo, SelfClient, ClientList, DataDirs,
   Highlight, BrokerTopic, BrokerTopicList, BrokerAPITest, BrokerOverview, BrokerNode, BrokerAlarm, LogEntry, LogPage, TraceState,
   MQTTXConnection, MQTTXImportResult, SerialConfig, ModbusConfig, ModbusPoint,
   FieldMapping, FieldValue,

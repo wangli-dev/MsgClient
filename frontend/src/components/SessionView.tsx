@@ -255,6 +255,10 @@ export function SessionView({ connId }: { connId: string }) {
 
   // 详情跟着选中主题名下最新的一条消息走，定时去取。手上那条还是最新的时桌面端只回一个很小的应答。
   // 没有选中任何主题时不取：右边不放一条不知道属于哪个主题的消息
+  // 最新的一条只有详情和概览要用。右边看的是统计、客户端、录制、日志时不去取：
+  // 取了也没人看，消息密的时候每来一条都要把整份内容搬过来、再让整个会话页面重画一遍
+  const needLatest = useRef(!ui.main || ui.pane === 'detail')
+  needLatest.current = !ui.main || ui.pane === 'detail'
   // 暂停着的时候，换了主题仍然把那个主题当前最新的一条取回来一次，只是之后不再跟着换
   useEffect(() => {
     let stopped = false
@@ -264,7 +268,7 @@ export function SessionView({ connId }: { connId: string }) {
     setLatest(null)
     if (!nodeId) return
     const tick = async () => {
-      if (running || stopped || (pausedRef.current && primed)) return
+      if (running || stopped || !needLatest.current || (pausedRef.current && primed)) return
       running = true
       try {
         const d = await svc.LatestMessage(connId, nodeId, lastSeq.current)

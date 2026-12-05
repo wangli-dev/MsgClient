@@ -216,11 +216,10 @@ func (a *App) dropRecord(id string) {
 	a.mu.Unlock()
 }
 
-// recordDir 返回录制文件存放的目录，不存在时创建。
+// recordDir 返回录制文件存放的目录（数据目录下的 recordings 子目录），不存在时创建。
 func (a *App) recordDir() string {
-	dir := filepath.Join(a.store.Dir(), "recordings")
-	_ = os.MkdirAll(dir, 0o755)
-	return dir
+	_ = os.MkdirAll(a.dirs.Recordings, 0o755)
+	return a.dirs.Recordings
 }
 
 // recordSize 把字节数写成带单位的简写，用在日志里。
