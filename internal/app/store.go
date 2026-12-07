@@ -125,6 +125,9 @@ func normalizeSettings(st *Settings) {
 		st.MsgLines = d.MsgLines
 	}
 	st.Highlights = cleanHighlights(st.Highlights)
+	if st.MsgGap == nil {
+		st.MsgGap = boolPtr(true)
+	}
 	if st.Density != "compact" {
 		st.Density = "cozy"
 	}

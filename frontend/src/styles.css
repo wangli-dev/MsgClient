@@ -44,9 +44,9 @@
   --fg-1: #566070;
   --fg-2: #87909e;
   --line: #e2e7ee;
-  --accent: #2f6fed;
+  --accent: #2358d9;
   --accent-fg: #ffffff;
-  --accent-rgb: 47 111 237;
+  --accent-rgb: 35 88 217;
   --accent-soft-a: 0.1;
   --sel-a: 0.12;
   --ok: #16a34a;
@@ -110,9 +110,9 @@
 }
 
 :root[data-palette='green'][data-theme='light'] {
-  --accent: #047857;
+  --accent: #065f46;
   --accent-fg: #ffffff;
-  --accent-rgb: 4 120 87;
+  --accent-rgb: 6 95 70;
 }
 
 /* ---------- 布局密度 ----------

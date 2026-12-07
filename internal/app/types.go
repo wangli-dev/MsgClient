@@ -212,9 +212,11 @@ type Settings struct {
 	DetailZebra    bool             `json:"detailZebra"`    // 消息详情的格式化视图里是否隔行加深底色
 	Highlights     []Highlight      `json:"highlights"`     // 消息详情里要着色高亮的文字
 	// 消息列表的显示方式
-	MsgDesc      bool   `json:"msgDesc"`      // 最新的排在最上面（时间倒序）；关着时最新的在下面
-	MsgContent   bool   `json:"msgContent"`   // 每一行是否显示消息内容
-	MsgTopic     bool   `json:"msgTopic"`     // 每一行是否标出主题。选的是父主题、或者不显示内容时一定要标，不看这一项
+	MsgDesc    bool  `json:"msgDesc"`    // 最新的排在最上面（时间倒序）；关着时最新的在下面
+	MsgContent bool  `json:"msgContent"` // 每一行是否显示消息内容
+	MsgTopic   bool  `json:"msgTopic"`   // 每一行是否标出主题。选的是父主题、或者不显示内容时一定要标，不看这一项
+	MsgGap     *bool `json:"msgGap"`     // 消息列表里是否显示和同一个主题上一条消息的间隔。指针是为了区分“没填”（显示）和“填了 false”（不显示），旧配置里没有这一项
+
 	MsgFont      int    `json:"msgFont"`      // 消息列表的字号，磅
 	MsgLen       int    `json:"msgLen"`       // 旧的内容长度设置，保留读取，不再使用
 	MsgLines     int    `json:"msgLines"`     // 每一行显示几行内容；0 表示全部（最多列出的预览文字）
@@ -247,6 +249,11 @@ type Layout struct {
 	Pane          string `json:"pane"`          // 右边一列最后显示的是哪一页：detail、stats、clients、record、log；为空按 detail
 }
 
+// boolPtr 返回一个指向 b 的指针。设置里几个旧版没有的开关用指针存：nil 表示旧配置里没有这一项，按显示算。
+func boolPtr(b bool) *bool {
+	return &b
+}
+
 // DefaultSettings 返回默认的全局设置。
 func DefaultSettings() Settings {
 	return Settings{
@@ -255,7 +262,7 @@ func DefaultSettings() Settings {
 		TreeCounts: true, TreeRates: false, TreeLast: false, DetailDepth: 3,
 		// 消息列表默认最新的在上面、显示内容、标出主题；悬浮卡片也开着，嫌它挡东西可以在消息抽屉里关掉。
 		// 桌面端的缩略内容最多留 240 个字符，所以内容的长度最多也设到 240
-		MsgDesc: true, MsgContent: true, MsgTopic: true, MsgFont: 13, MsgLen: 120, MsgLines: 2, MsgHover: true,
+		MsgDesc: true, MsgContent: true, MsgTopic: true, MsgFont: 13, MsgLen: 120, MsgLines: 2, MsgHover: true, MsgGap: boolPtr(true),
 		Highlights: []Highlight{},
 		Density:    "cozy",
 		Palette:    "blue",

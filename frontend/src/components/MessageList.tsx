@@ -60,19 +60,17 @@ function HitText({ text, q }: { text: string; q: string }) {
 }
 
 /** MessageList 显示一个主题的消息，可以暂停、按内容过滤。 */
-/** 和上一条消息隔了多久，写成 MQTT Explorer 那样的一个数（前面带负号、后面带单位，界面放在括号里）：
- *  超过两小时用小时，超过两分钟用分钟，超过半秒用秒，这三种都保留三位小数；再短的用毫秒。 */
+/** 和上一条消息隔了多久，写成 MQTT Explorer 那样的一个数（前面带负号，界面放在括号里），单位统一用秒，保留三位小数。 */
 function gapText(ms: number): string {
-  if (ms > 2 * 60 * 60 * 1000) return `${(ms / (60 * 60 * 1000)).toFixed(3)} 小时`
-  if (ms > 2 * 60 * 1000) return `${(ms / (60 * 1000)).toFixed(3)} 分钟`
-  if (ms > 500) return `${(ms / 1000).toFixed(3)} 秒`
-  return `${Math.round(ms)} 毫秒`
+  return `${(ms / 1000).toFixed(3)} s`
 }
 
 export const MessageList = memo(function MessageList({ connId, node, selectedSeq, rates, onClose, onSelect, onReuse }: Props) {
   const refreshMs = useStore((s) => s.settings?.uiRefreshMs ?? 250)
   const desc = useStore((s) => s.settings?.msgDesc ?? true)
   const showContent = useStore((s) => s.settings?.msgContent ?? true)
+  // 括号里的间隔显不显示（设置里的“消息间隔”开关）
+  const showGap = useStore((s) => s.settings?.msgGap ?? true)
   // 每一行要不要标出主题。选的是父主题、或者不显示内容时，主题是非标不可的，不看这个开关
   const showTopic = useStore((s) => s.settings?.msgTopic ?? true)
   const font = useStore((s) => s.settings?.msgFont ?? 13)
@@ -436,9 +434,10 @@ export const MessageList = memo(function MessageList({ connId, node, selectedSeq
         </select>
                 <IconButton icon={paused ? 'play' : 'pause'} active={paused} title={paused ? '继续接收新消息' : '暂停刷新，方便往上翻看'} onClick={() => setPaused((p) => !p)} />
         {/* 顺序、主题、内容、字号、内容行数都放在这一个弹出面板里，改了就记下来 */}
-        <Popover inset icon="eye" title="显示方式：顺序、主题、内容、字号、内容行数" active={!desc || !showTopic || !showContent || font !== 13 || msgLines !== 2} width={280}>
+        <Popover inset icon="eye" title="显示方式：顺序、主题、内容、字号、内容行数" active={!desc || !showTopic || !showContent || !showGap || font !== 13 || msgLines !== 2} width={280}>
           <Switch checked={desc} onChange={(on) => void saveSettings({ msgDesc: on })} label="时间倒序" hint="最新的排在最上面；关掉就是最新的在最下面" />
-          <Switch checked={showTopic} onChange={(on) => void saveSettings({ msgTopic: on })} label="主题" hint="选的是父主题时，每一行标出这条消息属于哪个子主题" />
+          <Switch checked={showTopic} onChange={(on) => void saveSettings({ msgTopic: on })} label="主题" hint="选的是父主题时，每一行标出这条消息属于哪个子主题；选的是末级主题时只写最后一段，不受这个开关影响" />
+          <Switch checked={showGap} onChange={(on) => void saveSettings({ msgGap: on })} label="消息间隔" hint="时间前面括号里和同一个主题上一条消息隔了多久，单位是秒。这个主题的第一条消息没有上一条，不写" />
           <Switch checked={showContent} onChange={(on) => void saveSettings({ msgContent: on })} label="消息内容" hint="每一行显示内容的前一段和它的变化" />
           <div className="settings-row">
             <span className="settings-label">字号</span>
@@ -481,10 +480,10 @@ export const MessageList = memo(function MessageList({ connId, node, selectedSeq
             const d = showContent ? digests.get(m.seq) : undefined
             // 完整内容里命中时用桌面端给的那一段，命中处才看得见；否则显示缩略内容
             const body = showContent ? (allContent ? fullTexts.get(m.seq) ?? m.preview ?? '(空)' : fieldHits.get(m.seq) || snippet(m.preview || '(空)')) : ''
-            // 主题这一格：选的是父主题时，写它在父主题下面的那一段；选的是没有下级的主题时每一行的主题都和标题一样，只写最后一段；
-            // 不显示内容时从头写全
+            // 主题这一格：选的是父主题时，写它在父主题下面的那一段；选的是没有下级的主题时每一行的主题都和标题一样，
+            // 只写最后一段。写不写看 showTopic，但末级主题的简化不受它影响：标题里已经有完整的主题，每行再写全一遍没有意义
             const topicText = !showContent ? m.topic : !merged ? m.topic.slice(m.topic.lastIndexOf('/') + 1) : m.topic.length > prefixLen ? m.topic.slice(prefixLen + 1) : '(本级)'
-            const needTopic = !showContent || merged || showTopic
+            const needTopic = !showContent || merged || showTopic || !merged
             return (
               <div
                 key={m.seq}
@@ -510,8 +509,9 @@ export const MessageList = memo(function MessageList({ connId, node, selectedSeq
                   {m.retain && <span className="tag tag-retain">R</span>}
                   {m.out && <span className="tag tag-out">发出</span>}
                   <span className="spacer" />
-                  {/* 和同一个主题上一条消息之间隔了多久，写在时间前面的括号里（见 gapText）。这个主题的第一条消息没有上一条，不写 */}
-                  {gaps.has(m.seq) && (
+                  {/* 和同一个主题上一条消息之间隔了多久，写在时间前面的括号里（见 gapText）。这个主题的第一条消息没有上一条，
+                      不写；显不显示看设置里的“消息间隔”开关 */}
+                  {showGap && gaps.has(m.seq) && (
                     <span className="msg-gap" title="和同一个主题上一条消息之间隔了多久">
                       (-{gapText(gaps.get(m.seq)!)}
                     </span>

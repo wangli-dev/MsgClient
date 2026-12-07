@@ -1485,6 +1485,11 @@ export interface Settings {
     "msgTopic": boolean;
 
     /**
+     * 消息列表里是否显示和同一个主题上一条消息的间隔。指针是为了区分“没填”（显示）和“填了 false”（不显示），旧配置里没有这一项
+     */
+    "msgGap": boolean | null;
+
+    /**
      * 消息列表的字号，磅
      */
     "msgFont": number;

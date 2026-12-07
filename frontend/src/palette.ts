@@ -20,7 +20,7 @@ export const PALETTES: PaletteDef[] = [
   {
     id: 'blue',
     name: '靛蓝',
-    accent: { dark: '#4c8dff', light: '#2f6fed' },
+    accent: { dark: '#4c8dff', light: '#2358d9' },
     levels: {
       dark: ['#93c5fd', '#2dd4bf', '#a5b4fc', '#22d3ee', '#7dd3fc'],
       light: ['#1d4ed8', '#115e59', '#4338ca', '#155e75', '#075985'],
@@ -47,7 +47,7 @@ export const PALETTES: PaletteDef[] = [
   {
     id: 'green',
     name: '松绿',
-    accent: { dark: '#34d399', light: '#047857' },
+    accent: { dark: '#34d399', light: '#065f46' },
     levels: {
       dark: ['#6ee7b7', '#5eead4', '#86efac', '#7dd3fc', '#a7f3d0'],
       light: ['#047857', '#0f766e', '#15803d', '#0369a1', '#1d4ed8'],
