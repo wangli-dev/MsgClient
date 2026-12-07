@@ -166,9 +166,7 @@ export function BrokerTopicsDialog({ connId, onClose }: Props) {
   return (
     <Modal title="服务器上的主题" onClose={onClose} width={760}>
       <div className="muted small dialog-intro">
-        {protocol === 'kafka'
-          ? 'Broker 上全部的主题。勾选几个加进这条连接要消费的主题里，重新连接之后生效。'
-          : '服务器上此刻能订阅的主题。勾选几个就订阅上，订阅随连接保存。'}
+        {protocol === 'kafka' ? 'Broker 上的全部主题，勾选的加进这条连接要消费的主题里，重新连接后生效。' : '服务器上此刻能订阅的主题，勾选的订阅上，随连接保存。'}
         {source === 'local' && <div className="warn-text">{note}</div>}
         {source === 'api' && note && <div className="muted small">{note}</div>}
       </div>
@@ -181,7 +179,7 @@ export function BrokerTopicsDialog({ connId, onClose }: Props) {
             <span className="muted small ellipsis">
               {api.key
                 ? `${api.version === '4' || api.version === '5' ? `EMQX ${api.version} · ` : ''}账号 ${api.key} · ${hasSecret ? '密码已保存' : '密码还没填'}`
-                : '还没填账号。不填的话，这里只列出这条连接收到过消息的主题'}
+                : '还没填账号，现在只列出这条连接自己收到过消息的主题'}
             </span>
           </button>
           {apiOpen && (
@@ -206,7 +204,7 @@ export function BrokerTopicsDialog({ connId, onClose }: Props) {
               <div className="topics-api-row">
                 <input
                   className="input grow"
-                  placeholder="账号（EMQX 5 是 API 密钥，EMQX 4 是控制台的用户名）"
+                  placeholder="账号：EMQX 5 填 API 密钥，EMQX 4 填控制台的用户名"
                   autoComplete="off"
                   spellCheck={false}
                   value={api.key}
@@ -264,18 +262,24 @@ export function BrokerTopicsDialog({ connId, onClose }: Props) {
       <div className="topics-list">
         {list === null && busy && <div className="empty small">正在读取服务器上的主题…</div>}
         {list && shown.length === 0 && <div className="empty small">{q ? '没有匹配的主题' : onlyNew ? '能订阅的都已经订阅了' : '服务器上没有可订阅的主题'}</div>}
-        {shown.map((t) => (
-          <label key={t.topic + (t.kind ?? '')} className={'topics-row' + (t.subscribed ? ' is-done' : '')}>
-            <input type="checkbox" checked={!!checked[t.topic]} disabled={busy} onChange={(e) => setChecked((c) => ({ ...c, [t.topic]: e.target.checked }))} />
-            <span className="mono ellipsis selectable grow" title={t.topic}>
-              {t.topic}
-            </span>
-            <CopyButton text={t.topic} />
-            {t.kind && <span className="tag">{KIND_NAMES[t.kind] ?? t.kind}</span>}
-            {t.count > 0 && <span className="muted small nowrap">{fmtNum(t.count)}</span>}
-            {t.subscribed && <span className="tag tag-on">已订阅</span>}
-          </label>
-        ))}
+        {shown.map((t) => {
+          // 按主题的层级缩进，每行只写最后一段，看得出层次；公共的前缀不用每行写全（MQTT Explorer 也是这么排的）。
+          // 没有分隔符的主题（Redis 的频道、RabbitMQ 的队列名）就整名一行、不缩进
+          const segs = t.topic.split('/')
+          const depth = segs.length - 1
+          return (
+            <label key={t.topic + (t.kind ?? '')} className={'topics-row' + (t.subscribed ? ' is-done' : '')} style={{ paddingLeft: 10 + depth * 16 }}>
+              <input type="checkbox" checked={!!checked[t.topic]} disabled={busy} onChange={(e) => setChecked((c) => ({ ...c, [t.topic]: e.target.checked }))} />
+              <span className="mono ellipsis selectable grow" title={t.topic}>
+                {segs[depth]}
+              </span>
+              <CopyButton text={t.topic} />
+              {t.kind && <span className="tag">{KIND_NAMES[t.kind] ?? t.kind}</span>}
+              {t.count > 0 && <span className="muted small nowrap">{fmtNum(t.count)}</span>}
+              {t.subscribed && <span className="tag tag-on">已订阅</span>}
+            </label>
+          )
+        })}
         {matched.length > MAX_ROWS && <div className="muted small topics-more">只列出了前 {MAX_ROWS} 个，一共 {fmtNum(matched.length)} 个。在上面的框里输入关键字缩小范围。</div>}
         {truncated && <div className="muted small topics-more">主题太多，没有列全。</div>}
       </div>

@@ -11,6 +11,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"strings"
 	"time"
 
 	"github.com/coder/websocket"
@@ -30,8 +31,9 @@ type Step = adapter.ProbeStep
 // Report 是一次连接测试的结果。
 type Report = adapter.ProbeReport
 
-// Probe 做一次只读的连接测试：域名解析 → TCP → TLS → WebSocket → MQTT 握手 → 断开，逐步计时。
-// 全程不发布、不订阅，使用带随机后缀的客户端标识和干净会话，不会踢掉正在使用同一标识的连接，也不在 Broker 上留下会话。
+// Probe 做一次只读的连接测试：域名解析 → TCP → TLS → WebSocket → MQTT 握手 → 订阅确认 → 断开，逐步计时。
+// 全程不发布，使用带随机后缀的客户端标识和干净会话，不会踢掉正在使用同一标识的连接；
+// 订阅确认真的会在服务器上建立订阅，但干净会话断开即销毁，不会留下会话或订阅。
 // parent 是调用方的上下文，cfg 是连接参数。
 func Probe(parent context.Context, cfg Config) Report {
 	ctx, cancel := context.WithTimeout(parent, ProbeTimeout)
@@ -150,20 +152,99 @@ func Probe(parent context.Context, cfg Config) Report {
 		}
 	}
 
+	var v5c *paho.Client
 	done("MQTT 握手", func() (string, error) {
 		if cfg.Version == Version5 {
-			return handshakeV5(ctx, conn, probe)
+			var detail string
+			var err error
+			v5c, detail, err = handshakeV5(ctx, conn, probe)
+			return detail, err
 		}
 		return handshakeV3(conn, probe)
 	})
+	if rep.OK && len(probe.Subs) > 0 {
+		done("订阅确认", func() (string, error) {
+			if cfg.Version == Version5 {
+				return subConfirmV5(ctx, v5c, probe.Subs)
+			}
+			return subConfirmV3(conn, probe.Subs)
+		})
+	}
+	// 收尾断开：干净会话断开即销毁，测试期间留下的订阅会跟着会话一起消失
+	if v5c != nil {
+		_ = v5c.Disconnect(&paho.Disconnect{ReasonCode: 0})
+	} else if rep.OK {
+		_ = (&pktopackets.DisconnectPacket{FixedHeader: pktopackets.FixedHeader{MessageType: pktopackets.Disconnect}}).Write(conn)
+	}
 	if rep.OK {
-		rep.Message = "连接正常"
+		if len(probe.Subs) > 0 {
+			rep.Message = "连接正常，订阅也确认了"
+		} else {
+			rep.Message = "连接正常"
+		}
 	}
 	return finish()
 }
 
-// handshakeV5 在现成的连接上完成一次 MQTT 5.0 握手然后断开。
-func handshakeV5(ctx context.Context, conn net.Conn, cfg Config) (string, error) {
+// subConfirmV5 把测试订阅发给服务器，核对 SUBACK 里每个过滤器的应答码，v5 走 paho 的客户端。
+func subConfirmV5(ctx context.Context, c *paho.Client, subs []SubProbe) (string, error) {
+	opts := make([]paho.SubscribeOptions, 0, len(subs))
+	for _, t := range subs {
+		opts = append(opts, paho.SubscribeOptions{Topic: t.Filter, QoS: t.QoS})
+	}
+	ack, err := c.Subscribe(ctx, &paho.Subscribe{Subscriptions: opts})
+	if err != nil {
+		return "", fmt.Errorf("订阅失败: %w", err)
+	}
+	var granted []string
+	for i, r := range ack.Reasons {
+		name := "?"
+		if i < len(subs) {
+			name = subs[i].Filter
+		}
+		if r > 127 {
+			return "", fmt.Errorf("服务器拒绝了订阅 %s（应答码 0x%02X），正式连接也订不上", name, r)
+		}
+		granted = append(granted, fmt.Sprintf("%s→QoS %d", name, r))
+	}
+	return "确认了 " + strings.Join(granted, "、"), nil
+}
+
+// subConfirmV3 把测试订阅发给服务器，核对 SUBACK 里每个过滤器的应答码，v3 直接在连接上读写报文。
+func subConfirmV3(conn net.Conn, subs []SubProbe) (string, error) {
+	sp := pktopackets.NewControlPacket(pktopackets.Subscribe).(*pktopackets.SubscribePacket)
+	sp.MessageID = 1
+	for _, t := range subs {
+		sp.Topics = append(sp.Topics, t.Filter)
+		sp.Qoss = append(sp.Qoss, t.QoS)
+	}
+	if err := sp.Write(conn); err != nil {
+		return "", fmt.Errorf("发不出订阅: %w", err)
+	}
+	pk, err := pktopackets.ReadPacket(conn)
+	if err != nil {
+		return "", fmt.Errorf("服务器没有回应订阅确认: %w", err)
+	}
+	sa, ok := pk.(*pktopackets.SubackPacket)
+	if !ok {
+		return "", fmt.Errorf("服务器回的不是订阅确认（%s），可能没接受这次订阅", strings.TrimSpace(pk.String()))
+	}
+	var granted []string
+	for i, code := range sa.ReturnCodes {
+		name := "?"
+		if i < len(subs) {
+			name = subs[i].Filter
+		}
+		if code >= 0x80 {
+			return "", fmt.Errorf("服务器拒绝了订阅 %s，正式连接也订不上", name)
+		}
+		granted = append(granted, fmt.Sprintf("%s→QoS %d", name, code))
+	}
+	return "确认了 " + strings.Join(granted, "、"), nil
+}
+
+// handshakeV5 在现成的连接上完成一次 MQTT 5.0 握手，成功时返回连着的客户端，由调用方断开。
+func handshakeV5(ctx context.Context, conn net.Conn, cfg Config) (*paho.Client, string, error) {
 	c := paho.NewClient(paho.ClientConfig{Conn: conn, Router: paho.NewStandardRouter()})
 	ack, err := c.Connect(ctx, &paho.Connect{
 		ClientID: cfg.ClientID, KeepAlive: 30, CleanStart: true,
@@ -171,17 +252,16 @@ func handshakeV5(ctx context.Context, conn net.Conn, cfg Config) (string, error)
 		UsernameFlag: cfg.Username != "", PasswordFlag: len(cfg.Password) > 0,
 	})
 	if err != nil && ack == nil {
-		return "", fmt.Errorf("服务器没有正常应答: %w", err)
+		return nil, "", fmt.Errorf("服务器没有正常应答: %w", err)
 	}
 	if ack.ReasonCode != 0 {
 		// 服务器拒绝了连接，用中文说明应答码的含义
-		return "", errors.New(connackText5(ack.ReasonCode))
+		return nil, "", errors.New(connackText5(ack.ReasonCode))
 	}
-	_ = c.Disconnect(&paho.Disconnect{ReasonCode: 0})
-	return "应答码 0，成功", nil
+	return c, "应答码 0，成功", nil
 }
 
-// handshakeV3 在现成的连接上完成一次 MQTT 3.1.1 握手然后断开。
+// handshakeV3 在现成的连接上完成一次 MQTT 3.1.1 握手，由调用方断开。
 func handshakeV3(conn net.Conn, cfg Config) (string, error) {
 	cp := &pktopackets.ConnectPacket{
 		FixedHeader:  pktopackets.FixedHeader{MessageType: pktopackets.Connect},
@@ -193,7 +273,6 @@ func handshakeV3(conn net.Conn, cfg Config) (string, error) {
 	if rc != 0 {
 		return "", errors.New(connackText3(rc))
 	}
-	_ = (&pktopackets.DisconnectPacket{FixedHeader: pktopackets.FixedHeader{MessageType: pktopackets.Disconnect}}).Write(conn)
 	return "应答码 0，成功", nil
 }
 

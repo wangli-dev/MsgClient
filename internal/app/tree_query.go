@@ -107,30 +107,6 @@ func (a *App) SetTreeRates(id string, on bool) error {
 	return nil
 }
 
-// SetLatencyField 设置从载荷的哪个字段取发送时间来算延迟，为空表示不算。立即生效，并且随连接保存。
-func (a *App) SetLatencyField(id, field string) error {
-	field = strings.TrimSpace(field)
-	for _, r := range field {
-		if !(r == '.' || r == '_' || r == '-' || r == '[' || r == ']' || r >= '0' && r <= '9' || r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z') {
-			return errBadLatencyField
-		}
-	}
-	conn, ok := a.store.Get(id)
-	if !ok {
-		return errNoConnection
-	}
-	s, err := a.session(id)
-	if err != nil {
-		return err
-	}
-	conn.LatencyField = field
-	if err := a.store.Put(conn); err != nil {
-		return err
-	}
-	s.pipe.SetLatencyField(field)
-	return nil
-}
-
 // MessageDigests 计算一批消息相对各自主题里上一条消息的变化。只对传进来的消息做解析，
 // 所以只有显示出来的那几行有开销。已经被淘汰出历史的消息不会出现在结果里。
 func (a *App) MessageDigests(id string, seqs []uint64) (map[uint64]MessageDigest, error) {

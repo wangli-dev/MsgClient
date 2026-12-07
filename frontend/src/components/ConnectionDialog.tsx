@@ -32,6 +32,8 @@ function testHint(protocol: string): string {
       return '只把串口打开再关上，不收发数据，也不保存上面填的内容。打开串口时有些板子（例如 Arduino）会复位一下。'
     case 'modbus':
       return '只连一次从站、读第一个采集点，不写任何数据，也不保存上面填的内容。'
+    case 'mqtt':
+      return '逐步连上去握手，最后把“订阅”页里填的过滤器真的发给服务器核对一遍（服务器会拒绝权限不够的订阅），不发布、不消费，也不保存上面填的内容。测试用的是干净会话，断开即销毁。'
     default:
       return '只做连接和握手（Kafka、RocketMQ 再取一次主题清单），不发布、不消费，也不保存上面填的内容。'
   }
@@ -74,6 +76,8 @@ export function ConnectionDialog({ conn, onClose }: { conn: Connection; onClose:
   const [containsText, setContainsText] = useState(linesToText(conn.filter.containsAny))
   const [report, setReport] = useState<ProbeReport | null>(null)
   const [busy, setBusy] = useState(false)
+  // 这条连接正开着时它实际在用的客户端标识（留空自动生成时和配置里的不一样），问一次桌面端；连接没开着就为空
+  const [actualClientId, setActualClientId] = useState('')
 
   useEffect(() => {
     let cancelled = false
@@ -86,6 +90,20 @@ export function ConnectionDialog({ conn, onClose }: { conn: Connection; onClose:
       cancelled = true
     }
   }, [])
+
+  // 只在编辑已有连接时问一次：连接开着才拿得到实际在用的客户端标识，没开着、或者请求失败都保持空
+  useEffect(() => {
+    if (!conn.id || conn.protocol !== 'mqtt') return
+    let cancelled = false
+    svc.Clients(conn.id)
+      .then((list) => {
+        if (!cancelled && list?.self?.id) setActualClientId(list.self.id)
+      })
+      .catch(() => undefined)
+    return () => {
+      cancelled = true
+    }
+  }, [conn.id, conn.protocol])
 
   // 编辑已有的连接时把保存的密码取出来填进框里，默认还是遮着的，用户想看的时候点一下眼睛
   useEffect(() => {
@@ -431,13 +449,13 @@ export function ConnectionDialog({ conn, onClose }: { conn: Connection; onClose:
                   />
                 </Field>
                 <div className="grid-3">
-                  <Field label="MQTT 版本">
+                  <Field label="MQTT 版本" hint="不知道就选 3.1.1：它是用得最多的版本，几乎每台服务器都支持；5.0 是新版，多了一些功能（会话过期、原因码等），只有确定服务器支持才选它">
                     <select className="input" value={draft.mqtt.version} onChange={(e) => setMqtt({ version: e.target.value })}>
                       <option value="3.1.1">3.1.1</option>
                       <option value="5">5.0</option>
                     </select>
                   </Field>
-                  <Field label="客户端标识" hint="可空">
+                  <Field label="客户端标识" hint={`服务器用来认这台设备的名字，同一标识重复连接会互踢。留空自动生成；连上后在“客户端”页能看到实际用的标识${actualClientId ? `，现在是 ${actualClientId}` : ''}`}>
                     <input className="input" value={draft.mqtt.clientId} placeholder="留空自动生成" onChange={(e) => setMqtt({ clientId: e.target.value.trim() })} />
                   </Field>
                   <Field label="心跳（秒）">
@@ -446,7 +464,7 @@ export function ConnectionDialog({ conn, onClose }: { conn: Connection; onClose:
                 </div>
                 {authFields(draft.mqtt.username, (v) => setMqtt({ username: v }))}
                 <div className="row">
-                  <label className="check">
+                  <label className="check" title="勾上：断开后服务器丢弃这个会话，订阅和没送达的消息都没了。不勾：服务器保留会话，下次连上订阅还在，离线期间别人发给订阅主题的消息会补发给你。工具调试一般勾着就行">
                     <input type="checkbox" checked={draft.mqtt.cleanSession} onChange={(e) => setMqtt({ cleanSession: e.target.checked })} />
                     干净会话
                   </label>
@@ -455,14 +473,6 @@ export function ConnectionDialog({ conn, onClose }: { conn: Connection; onClose:
             )}
 
             <div className="grid-2">
-              <Field label="延迟字段" hint="可空">
-                <input
-                  className="input mono"
-                  value={draft.latencyField ?? ''}
-                  placeholder="例如 timestamp 或 data.ts"
-                  onChange={(e) => set({ latencyField: e.target.value.trim() })}
-                />
-              </Field>
               <Field label="分组" hint="连接列表按自定义分组显示时用">
                 <select className="input" value={draft.group ?? ''} onChange={(e) => set({ group: e.target.value })}>
                   <option value="">不分组</option>
@@ -476,7 +486,7 @@ export function ConnectionDialog({ conn, onClose }: { conn: Connection; onClose:
                 </select>
               </Field>
             </div>
-            <div className="muted small dialog-note">延迟按载荷里这个字段的发送时间计算，秒和毫秒的时间戳、日期文字都认，结果显示在消息列表里。分组可以在连接列表里用拖动或者右键来调整。</div>
+            <div className="muted small dialog-note">分组可以在连接列表里用拖动或者右键来调整。</div>
 
             <div className="test-box">
               <div className="row">

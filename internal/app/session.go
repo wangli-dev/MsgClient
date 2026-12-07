@@ -93,7 +93,6 @@ func (a *App) newSession(c Connection, password string) (*session, error) {
 	s := &session{app: a, conn: c, watched: make(map[uint64]watchInfo), state: StateConnecting, clients: make(map[string]*ClientInfo)}
 	s.pipe = core.NewPipeline(storeCfg)
 	s.pipe.SetFilter(&c.Filter)
-	s.pipe.SetLatencyField(c.LatencyField)
 	// 配了翻译规则才解析载荷；进来之前先把规则装好，第一条消息就能带上翻译
 	s.pipe.SetMappings(c.Mappings)
 	// 各主题的频率统计默认是关的：它每秒要把所有活跃的节点过一遍，消息密、主题多时开销不小

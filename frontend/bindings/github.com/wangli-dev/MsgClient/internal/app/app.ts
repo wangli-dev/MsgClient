@@ -523,13 +523,6 @@ export function SetFilter(id: string, f: core$0.CaptureFilter): $CancellableProm
 }
 
 /**
- * SetLatencyField 设置从载荷的哪个字段取发送时间来算延迟，为空表示不算。立即生效，并且随连接保存。
- */
-export function SetLatencyField(id: string, field: string): $CancellablePromise<void> {
-    return $Call.ByID(1458871342, id, field);
-}
-
-/**
  * SetTreeRates 打开或关闭这个连接各主题的频率统计，并且记为以后新打开的连接的默认值。
  * 统计各主题的频率要每秒把所有活跃的节点过一遍，关着的时候桌面端不算。
  */

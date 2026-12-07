@@ -128,13 +128,13 @@ export function ImportDialog({ source, onClose }: Props) {
     setBusy(true)
     try {
       const ids = chosen.map((it) => it.id)
-      let r: { added?: number; updated?: number } | null = null
-      if (source === 'mqttx') r = await svc.ImportMQTTXConnections(path, ids, withPasswords)
-      else r = await svc.ImportExplorerConnections(path, ids, withPasswords)
+      const r = source === 'mqttx'
+        ? await svc.ImportMQTTXConnections(path, ids, withPasswords)
+        : await svc.ImportExplorerConnections(path, ids, withPasswords)
       await refresh()
       const parts: string[] = []
-      if ((r?.added ?? 0) > 0) parts.push(`导入了 ${r.added} 个连接`)
-      if ((r?.updated ?? 0) > 0) parts.push(`同步了 ${r.updated} 个连接的订阅`)
+      if ((r.added ?? 0) > 0) parts.push(`导入了 ${r.added} 个连接`)
+      if ((r.updated ?? 0) > 0) parts.push(`同步了 ${r.updated} 个连接的订阅`)
       toast(parts.length > 0 ? `已${parts.join('，')}` : '没有需要导入或同步的连接')
       onClose()
     } catch (e) {

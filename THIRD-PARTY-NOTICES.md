@@ -9,18 +9,18 @@ MsgClient 自身以 [Apache License 2.0](LICENSE) 发布。下面列出它直接
 | --- | --- | --- |
 | Wails v3 | v3.1.0 | MIT |
 | Eclipse Paho MQTT Go 客户端（经典版） | v1.5.2 | EPL-2.0 或 EDL-1.0 双协议 |
-| Eclipse Paho MQTT Go 客户端（新版，仅 5.0） | v0.23.0 | EPL-2.0 或 EDL-1.0 双协议 |
+| Eclipse Paho MQTT Go 客户端（新版，仅 5.0） | v0.24.0 | EPL-2.0 或 EDL-1.0 双协议 |
 | gorilla/websocket | v1.5.3 | BSD-2-Clause |
 | coder/websocket | v1.8.15 | ISC |
 | expr-lang/expr | v1.18.1 | MIT |
-| zalando/go-keyring | v0.2.6 | MIT |
-| golang.org/x/net | v0.60.0 | BSD-3-Clause |
+| zalando/go-keyring | v0.2.8 | MIT |
+| golang.org/x/net | v0.63.0 | BSD-3-Clause |
 | go-ole/go-ole | v1.3.0 | MIT |
-| twmb/franz-go（Kafka 客户端） | v1.22.3 | BSD-3-Clause |
-| twmb/franz-go/pkg/kmsg（Kafka 协议消息） | v1.15.2 | BSD-3-Clause |
-| klauspost/compress（franz-go 的传递依赖） | v1.20.3 | BSD-3-Clause |
-| pierrec/lz4/v4（franz-go 的传递依赖） | v4.1.33 | BSD-3-Clause |
-| golang.org/x/crypto（SCRAM 认证） | v0.57.0 | BSD-3-Clause |
+| twmb/franz-go（Kafka 客户端） | v1.22.4 | BSD-3-Clause |
+| twmb/franz-go/pkg/kmsg（Kafka 协议消息） | v1.15.3 | BSD-3-Clause |
+| klauspost/compress（franz-go 的传递依赖） | v1.20.5 | BSD-3-Clause |
+| pierrec/lz4/v4（franz-go 的传递依赖） | v4.1.34 | BSD-3-Clause |
+| golang.org/x/crypto（SCRAM 认证） | v0.59.0 | BSD-3-Clause |
 | rabbitmq/amqp091-go（RabbitMQ 客户端） | v1.17.0 | BSD-2-Clause |
 | apache/rocketmq-client-go（RocketMQ 客户端） | v2.1.2 | Apache-2.0 |
 | rocketmq-client-go 带进的间接依赖：BurntSushi/toml、emirpasic/gods、json-iterator/go、modern-go/concurrent、modern-go/reflect2、patrickmn/go-cache、pkg/errors、sirupsen/logrus、tidwall/gjson、tidwall/match、tidwall/pretty、google/uuid、go.uber.org/atomic、stathat.com/c/consistent、gopkg.in/natefinch/lumberjack.v2、golang/mock 等 | 各自的版本 | MIT、BSD-2-Clause、BSD-3-Clause、Apache-2.0 |
@@ -36,7 +36,7 @@ Paho 的两个库是双协议，本项目按 EDL-1.0（BSD 类）的条款使用
 | --- | --- | --- |
 | React、React DOM | 18.3.1 | MIT |
 | @wailsio/runtime | 3.1.0 | MIT |
-| @tanstack/react-virtual | 3.14.28 | MIT |
+| @tanstack/react-virtual | 3.14.32 | MIT |
 | zustand | 5.1.0 | MIT |
 | uPlot | 1.6.32 | MIT |
 

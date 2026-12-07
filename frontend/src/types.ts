@@ -134,12 +134,19 @@ export function newConnection(protocol: string = 'mqtt'): Connection {
     rocketmq: { namesrv: [], group: '', start: 'end', topics: [], accessKey: '' },
     serial: emptySerial(),
     modbus: emptyModbus(),
-    subscriptions: [],
+    // MQTT 预填两个常用订阅：# 收所有普通主题，$SYS/# 收 Broker 自己的状态。
+    // 别的协议没有“订阅”的概念（Kafka 看主题、串口按分帧收），保持空着
+    subscriptions:
+      protocol === 'mqtt'
+        ? [
+            { filter: '#', qos: 0 },
+            { filter: '$SYS/#', qos: 0 },
+          ]
+        : [],
     // 存储设置全填 0，表示用默认值，保存时由桌面端补齐
     store: { maxMsgs: 0, hardMaxMsgs: 0, maxBytes: 0, reserve: 0, perTopicMax: 0, maxPayload: 0, recentSize: 0 },
     filter: { include: [], exclude: [], containsAny: [], regex: '', minSize: 0, maxSize: 0, expr: '' },
     hasPassword: false,
-    latencyField: '',
     group: '',
     pins: [],
     mappings: [],

@@ -1,12 +1,12 @@
 {
 	"fixed": {
-		"file_version": "0.4.2",
-		"product_version": "0.4.2"
+		"file_version": "0.4.3",
+		"product_version": "0.4.3"
 	},
 	"info": {
 		"0409": {
-			"FileVersion": "0.4.2",
-			"ProductVersion": "0.4.2",
+			"FileVersion": "0.4.3",
+			"ProductVersion": "0.4.3",
 			"CompanyName": "wangli-dev",
 			"FileDescription": "MsgClient",
 			"LegalCopyright": "Copyright © 2026 wangli-dev",

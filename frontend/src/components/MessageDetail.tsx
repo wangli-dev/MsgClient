@@ -4,7 +4,7 @@
 // 可以查找（上一个、下一个），还能按自己配的规则把某些文字着色高亮。翻译出来的说明（例如“设备状态: 运行”）显示在内容上面。
 import { createContext, useContext, useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react'
 import { b64ToBytes, bytesToB64, svc } from '../api'
-import { decodeText, diffLines, fmtDateTime, fmtLatency, hexDump, prettyJson, tryJson, type DiffLine } from '../format'
+import { decodeText, diffLines, fmtDateTime, hexDump, prettyJson, tryJson, type DiffLine } from '../format'
 import { useStore } from '../store'
 import { useTree } from '../tree'
 import type { Highlight, MessageDetail, MessageInfo, NodeInfo } from '../types'
@@ -333,9 +333,6 @@ export function MessageDetail({ connId, node, latest, pinnedSeq, paused, onToggl
             <span className="muted nowrap ellipsis" title={new Date(info.recvAt).toLocaleString()}>
               {fmtDateTime(info.recvAt)} · {info.size} 字节
             </span>
-            {info.latency >= 0 && (
-              <span className="msg-lat" title="从发送方发出，到这个客户端收到，经过的时间">（{fmtLatency(info.latency)}）</span>
-            )}
             {info.truncated && <span className="warn-text">载荷超过存储上限，只保留了前一段</span>}
           </span>
         )}

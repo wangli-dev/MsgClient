@@ -161,7 +161,6 @@ export function Overview({ connId, node, stats, latest, onOpenMain, onOpenMessag
               <span className="spacer" />
               <span className="muted nowrap">
                 {fmtTime(info.recvAt, true)} · {fmtBytes(info.size)}
-                {info.latency >= 0 && ` · 延迟 ${info.latency < 1000 ? `${info.latency} 毫秒` : `${(info.latency / 1000).toFixed(1)} 秒`}`}
               </span>
             </div>
             {/* 只显示开头的一段，完整的内容在详情抽屉里 */}

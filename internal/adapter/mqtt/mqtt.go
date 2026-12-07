@@ -34,6 +34,13 @@ type Config struct {
 	TLS          adapter.TLSConfig // TLS 设置
 	Headers      map[string]string // WebSocket 的额外请求头
 	Subprotocols []string          // WebSocket 的子协议
+	Subs         []SubProbe        // 连接测试时要在握手之后确认的订阅，正式连接用不到
+}
+
+// SubProbe 是连接测试要确认的一条订阅：过滤器和期望的服务质量等级。
+type SubProbe struct {
+	Filter string // 主题过滤器
+	QoS    byte   // 期望的服务质量等级
 }
 
 var hostPortRe = regexp.MustCompile(`^([^:/?#]+):(\d+)$`)

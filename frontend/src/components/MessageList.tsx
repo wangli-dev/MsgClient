@@ -65,6 +65,20 @@ function gapText(ms: number): string {
   return `${(ms / 1000).toFixed(1)} s`
 }
 
+/** 一行里写的主题：和选中的主题比一比。一样时只写最后一段（选中的是末级主题，标题里已经有全名）；
+ * 不一样时把公共的前缀折成 ~/，只写多出来的那一段，例如选中 thing/product、消息是 thing/product/1581/osd 时写 ~/1581/osd。
+ * 消息主题不在选中主题下面（例如选中的是 thing/product，消息是 $SYS/broker/version）时也一样写 ~/加差集，title 里总有完整主题。 */
+function topicDiffText(topic: string, selected: string): string {
+  if (!selected || topic === selected) return topic.slice(topic.lastIndexOf('/') + 1)
+  // 公共前缀按整段算：选中 thing/product 和消息 thing/product2 不是一个前缀，不能折
+  const a = selected.split('/')
+  const b = topic.split('/')
+  let i = 0
+  while (i < a.length && i < b.length && a[i] === b[i]) i++
+  const rest = b.slice(i).join('/')
+  return rest === '' ? '(本级)' : `~/${rest}`
+}
+
 export const MessageList = memo(function MessageList({ connId, node, selectedSeq, rates, onClose, onSelect, onReuse }: Props) {
   const refreshMs = useStore((s) => s.settings?.uiRefreshMs ?? 250)
   const desc = useStore((s) => s.settings?.msgDesc ?? true)
@@ -384,7 +398,6 @@ export const MessageList = memo(function MessageList({ connId, node, selectedSeq
     }
     return out
   }, [items])
-  const prefixLen = node?.full.length ?? 0
   /** 一行里显示的内容：超过设定长度的截掉。 */
   const clip = (text: string) => (text.length > 240 ? text.slice(0, 240) + '…' : text)
   /** 过滤时把命中处附近的一段显示出来：命中处可能在内容后面，只显示开头会让人看不出为什么匹配上了。 */
@@ -405,6 +418,8 @@ export const MessageList = memo(function MessageList({ connId, node, selectedSeq
         </span>
         {/* 选中的主题后面跟一个复制的小图标 */}
         {node && <CopyButton text={node.full} />}
+        {/* 暂停放最上面一排：翻历史消息时手不用挪到下面一排去找它 */}
+        <IconButton icon={paused ? 'play' : 'pause'} active={paused} title={paused ? '继续接收新消息' : '暂停刷新，方便往上翻看'} onClick={() => setPaused((p) => !p)} />
         <span className="spacer" />
         <span className="msg-count" title={dropped > 0 ? `为了保证流畅，列表只保留最近的 ${fmtNum(MAX_ITEMS)} 条，较早的 ${fmtNum(dropped)} 条没有列出来` : undefined}>
           {q || dir !== 'all' ? `${fmtNum(shown.length)} / ${fmtNum(items.length)}` : fmtNum(items.length)}
@@ -432,11 +447,10 @@ export const MessageList = memo(function MessageList({ connId, node, selectedSeq
           <option value="in">收到</option>
           <option value="out">发出</option>
         </select>
-                <IconButton icon={paused ? 'play' : 'pause'} active={paused} title={paused ? '继续接收新消息' : '暂停刷新，方便往上翻看'} onClick={() => setPaused((p) => !p)} />
         {/* 顺序、主题、内容、字号、内容行数都放在这一个弹出面板里，改了就记下来 */}
         <Popover inset icon="eye" title="显示方式：顺序、主题、内容、字号、内容行数" active={!desc || !showTopic || !showContent || !showGap || font !== 13 || msgLines !== 2} width={280}>
           <Switch checked={desc} onChange={(on) => void saveSettings({ msgDesc: on })} label="时间倒序" hint="最新的排在最上面；关掉就是最新的在最下面" />
-          <Switch checked={showTopic} onChange={(on) => void saveSettings({ msgTopic: on })} label="主题" hint="选的是父主题时，每一行标出这条消息属于哪个子主题；选的是末级主题时只写最后一段，不受这个开关影响" />
+          <Switch checked={showTopic} onChange={(on) => void saveSettings({ msgTopic: on })} label="主题" hint="选的是父主题时，控制每一行标不标这条消息属于哪个子主题；选的是末级主题时一直只写最后一段，不受这个开关影响" />
           <Switch checked={showGap} onChange={(on) => void saveSettings({ msgGap: on })} label="消息间隔" hint="时间前面括号里和同一个主题上一条消息隔了多久，单位是秒、保留一位小数。这个主题的第一条消息没有上一条，不写" />
           <Switch checked={showContent} onChange={(on) => void saveSettings({ msgContent: on })} label="消息内容" hint="每一行显示内容的前一段和它的变化" />
           <div className="settings-row">
@@ -480,10 +494,12 @@ export const MessageList = memo(function MessageList({ connId, node, selectedSeq
             const d = showContent ? digests.get(m.seq) : undefined
             // 完整内容里命中时用桌面端给的那一段，命中处才看得见；否则显示缩略内容
             const body = showContent ? (allContent ? fullTexts.get(m.seq) ?? m.preview ?? '(空)' : fieldHits.get(m.seq) || snippet(m.preview || '(空)')) : ''
-            // 主题这一格：选的是父主题时，写它在父主题下面的那一段；选的是没有下级的主题时每一行的主题都和标题一样，
-            // 只写最后一段。写不写看 showTopic，但末级主题的简化不受它影响：标题里已经有完整的主题，每行再写全一遍没有意义
-            const topicText = !showContent ? m.topic : !merged ? m.topic.slice(m.topic.lastIndexOf('/') + 1) : m.topic.length > prefixLen ? m.topic.slice(prefixLen + 1) : '(本级)'
-            const needTopic = !showContent || merged || showTopic || !merged
+            // 主题这一格：和选中的主题比一比。一样（选的是末级主题）只写最后一段；
+            // 不一样（选的是父主题）把公共的前缀折成 ~/，只写多出来的那一段，例如选中 thing/product、消息
+            // thing/product/1581/osd 时写 ~/1581/osd。末级主题的简化一直显示（标题里已经有完整的主题），
+            // 不受这个开关影响；开关管的是选父主题时标不标子主题。不显示内容时一定要标，不然一行只剩时间
+            const topicText = topicDiffText(m.topic, node?.full ?? '')
+            const needTopic = !showContent || !merged || showTopic
             return (
               <div
                 key={m.seq}

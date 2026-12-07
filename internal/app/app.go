@@ -49,7 +49,6 @@ type MessageInfo struct {
 	Format    string `json:"format"`          // 粗略判断的格式：json、xml、text、binary
 	Preview   string `json:"preview"`         // 缩略内容
 	Trans     string `json:"trans,omitempty"` // 按翻译规则得出的文字，例如“设备状态: 运行”；没有时没有这一项
-	Latency   int64  `json:"latency"`         // 从发送到到达经过的毫秒数，算不出来时为 -1
 }
 
 // MessagePage 是一批消息，以及其中最后一条的流水号。
@@ -192,10 +191,6 @@ func (a *App) SaveConnection(conn Connection, password string) error {
 	}
 	if err := a.store.Put(conn); err != nil {
 		return err
-	}
-	// 连接正开着时，延迟字段立即生效，不用重新连接
-	if s, err := a.session(conn.ID); err == nil {
-		s.pipe.SetLatencyField(conn.LatencyField)
 	}
 	return nil
 }
@@ -369,6 +364,12 @@ func probeConnection(ctx context.Context, c Connection, password string) adapter
 	cfg, err := mqttConfig(c, password)
 	if err != nil {
 		return adapter.ProbeReport{OK: false, Message: err.Error()}
+	}
+	// 连接里填了订阅就顺手确认一遍：握手成功不代表订得上，权限不够的过滤器要在这里才暴露
+	for _, sub := range c.Subscriptions {
+		if f := strings.TrimSpace(sub.Filter); f != "" {
+			cfg.Subs = append(cfg.Subs, mqtt.SubProbe{Filter: f, QoS: sub.QoS})
+		}
 	}
 	return mqtt.Probe(ctx, cfg)
 }
@@ -800,7 +801,6 @@ func toInfo(m *core.Stored) MessageInfo {
 	return MessageInfo{
 		Seq: m.Seq, Topic: m.Topic, RecvAt: m.RecvAt.UnixMilli(), QoS: m.QoS, Retain: m.Retain,
 		Binary: m.Binary, Size: m.Size, Truncated: m.Truncated, Out: m.Out, Key: m.Key, Format: m.Format, Preview: m.Preview, Trans: m.Trans,
-		Latency: m.Latency,
 	}
 }
 

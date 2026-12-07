@@ -5,9 +5,6 @@ import (
 	"strings"
 )
 
-// errBadLatencyField 表示延迟字段的路径里有不允许的字符。
-var errBadLatencyField = errors.New("延迟字段只能由字母、数字和 . _ - [ ] 组成，例如 data.timestamp")
-
 // SaveLayout 记住界面上各个部分的大小和位置，下次打开时恢复。界面在它们变化之后调用，不需要很及时。
 func (a *App) SaveLayout(l Layout) error {
 	st := a.store.Settings()

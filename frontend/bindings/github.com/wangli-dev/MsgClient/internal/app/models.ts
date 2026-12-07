@@ -325,11 +325,6 @@ export interface Connection {
     "hasPassword": boolean;
 
     /**
-     * 载荷里哪个字段是发送时间，用来算延迟，例如 data.timestamp；为空不算
-     */
-    "latencyField": string;
-
-    /**
      * 所属的自定义分组，为空表示没有分组
      */
     "group": string;
@@ -870,11 +865,6 @@ export interface MessageInfo {
      * 按翻译规则得出的文字，例如“设备状态: 运行”；没有时没有这一项
      */
     "trans"?: string;
-
-    /**
-     * 从发送到到达经过的毫秒数，算不出来时为 -1
-     */
-    "latency": number;
 }
 
 /**

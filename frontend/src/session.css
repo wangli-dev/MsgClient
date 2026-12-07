@@ -867,19 +867,6 @@
   right: 0;
 }
 
-.latency-pop {
-  min-width: 340px;
-  max-width: 420px;
-}
-
-.latency-pop .row {
-  margin-bottom: 8px;
-}
-
-.latency-pop .input {
-  flex: 1;
-}
-
 .sub-row {
   display: flex;
   align-items: center;
@@ -1417,6 +1404,15 @@ button.topic-pop-item.is-active {
   font-variant-numeric: tabular-nums;
 }
 
+/* 紧凑模式跟在名字后面的数量说明：MQTT Explorer 那样的括号，(2 主题, 50 条)、(50 条) */
+.tree-inline-count {
+  flex: none;
+  color: var(--fg-2);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
 .tree-count {
   flex: none;
   min-width: 42px;
@@ -1451,6 +1447,20 @@ button.topic-pop-item.is-active {
   opacity: 0.9;
   cursor: pointer;
   transition: opacity 0.12s, color 0.12s;
+}
+
+/* 紧凑模式这一行平时只有名字和内联的数量：收藏、复制都停下来才出现，已经收藏的星号不藏 */
+:root[data-density='compact'] .tree-line .tree-pin:not(.is-on),
+:root[data-density='compact'] .tree-line .copy-btn {
+  display: none;
+}
+
+:root[data-density='compact'] .tree-row:hover .tree-line .tree-pin,
+:root[data-density='compact'] .tree-row:hover .tree-line .copy-btn,
+:root[data-density='compact'] .tree-line .tree-pin:focus-visible,
+:root[data-density='compact'] .tree-line .copy-btn:focus-visible,
+:root[data-density='compact'] .tree-line .tree-pin.is-on {
+  display: inline-flex;
 }
 
 .tree-row:hover .tree-pin,
@@ -1629,13 +1639,6 @@ button.topic-pop-item.is-active {
 .msg-time {
   flex: none;
   color: var(--fg-2);
-  font-variant-numeric: tabular-nums;
-}
-
-/* 延迟写在详情工具栏的括号里（按连接里配置的 latencyField 字段算，没配就不显示） */
-.msg-lat {
-  color: var(--fg-1);
-  font-size: 11px;
   font-variant-numeric: tabular-nums;
 }
 
@@ -2451,16 +2454,18 @@ button.topic-pop-item.is-active {
   overflow: auto;
 }
 
-/* 字段清单排成网格，一行放好几列；一个字段一格，不再一个字段占一行 */
+/* 字段清单排成网格，一行放好几个；一个字段一格，不再一个字段占一行。
+ * 用 flex-wrap 而不是 grid 的 auto-fill：格子宽度跟着内容走，长名字完整写出来不截断，
+ * 一行放得下几个就放几个（grid 的 minmax(max-content, 1fr) 是内在尺寸，规范规定 auto-fill 只给 1 列） */
 .stats-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
-  align-content: start;
+  display: flex;
+  flex-wrap: wrap;
+  align-content: flex-start;
 }
 
 /* 占满一整行的东西：提示、组名加它名下的字段、某个字段的明细 */
 .span-all {
-  grid-column: 1 / -1;
+  flex: 0 0 100%;
 }
 
 .stats-note {
@@ -2472,6 +2477,8 @@ button.topic-pop-item.is-active {
   display: flex;
   align-items: center;
   gap: 6px;
+  /* 宽度跟着内容走，一行能放下几个就放几个；不收缩，长字段名完整显示 */
+  flex: 0 0 auto;
   min-width: 0;
   height: var(--cell-h);
   padding: 0 8px;
@@ -2490,7 +2497,8 @@ button.topic-pop-item.is-active {
 }
 
 .stat-cell .stat-path {
-  flex: 0 1 auto;
+  /* 名字完整写出来，不截断：ellipsis 去掉，格子也不给它设宽度上限 */
+  flex: 0 0 auto;
   color: var(--fg-1);
 }
 
@@ -2509,6 +2517,9 @@ button.topic-pop-item.is-active {
 }
 
 .stat-cell .tag {
+  /* 类型徽标简化成一个字母（number→N、string→S，title 里有全称），占的地方小 */
+  min-width: 16px;
+  justify-content: center;
   padding: 0 4px;
   font-size: 10.5px;
 }
@@ -2559,10 +2570,12 @@ button.topic-pop-item.is-active {
   min-width: 0;
 }
 
-/* 多个字段的组：组名下面也是网格，和外面的字段一样一行放好几列 */
+/* 多个字段的组：组名下面是子字段，缩进一级，和组名形成父子关系；子字段一行也放好几个 */
 .stat-group-fields {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+  display: flex;
+  flex-wrap: wrap;
+  align-content: flex-start;
+  padding-left: 16px;
 }
 
 /* 明细里的一行 */

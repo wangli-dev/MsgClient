@@ -589,7 +589,7 @@ interface HoverProps {
   testing?: boolean
 }
 
-/** ConnHoverCard 是鼠标停在一个连接上时浮出的详情：地址、账号、订阅、延迟字段、上次测试的结果，这些不用打开编辑窗口就能看到。 */
+/** ConnHoverCard 是鼠标停在一个连接上时浮出的详情：地址、账号、订阅、上次测试的结果，这些不用打开编辑窗口就能看到。 */
 export function ConnHoverCard({ conn: c, group = '', state, error, testing }: HoverProps) {
   const subs = c.subscriptions ?? []
   const pins = c.pins ?? []
@@ -620,7 +620,6 @@ export function ConnHoverCard({ conn: c, group = '', state, error, testing }: Ho
               {t.ok ? '通过' : '失败'}：{t.message}（{fmtDateTime(t.at)}，{t.millis} 毫秒）
             </span>
           ))}
-        {c.latencyField && row('延迟字段', <span className="mono">{c.latencyField}</span>)}
         {group && row('分组', group)}
         {pins.length > 0 && row('收藏的主题', `${pins.length} 个`)}
         {row(

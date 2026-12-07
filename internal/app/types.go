@@ -171,7 +171,6 @@ type Connection struct {
 	Store         core.StoreConfig    `json:"store"`         // 历史消息存储设置，零值表示用默认
 	Filter        core.CaptureFilter  `json:"filter"`        // 采集过滤条件
 	HasPassword   bool                `json:"hasPassword"`   // 是否已保存密码，只读
-	LatencyField  string              `json:"latencyField"`  // 载荷里哪个字段是发送时间，用来算延迟，例如 data.timestamp；为空不算
 	Group         string              `json:"group"`         // 所属的自定义分组，为空表示没有分组
 	Pins          []string            `json:"pins"`          // 收藏的主题，显示在主题树的最上面
 	Mappings      []core.FieldMapping `json:"mappings"`      // 字段翻译规则，把消息里的数字取值换成人看得懂的说明

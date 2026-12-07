@@ -413,37 +413,44 @@ export function StatsPanel({ connId, node, want }: Props) {
             {!note &&
               // 只有一个字的组不单独占一行标题，直接和别的字段排在一起；多个字段的组才有组名，能整组勾选
               groups.map((g, gi) => {
-                const cell = (f: FieldInfo) => (
-                  <label
-                    key={f.path}
-                    className={'stat-cell' + (pickedSet.has(f.path) ? ' is-on' : '')}
-                    title={`${f.path}\n最近的消息里出现 ${f.count} 次，最新一次的值：${f.sample || '(空)'}\n点字段名看明细`}
-                  >
-                    <input type="checkbox" checked={pickedSet.has(f.path)} onChange={() => toggleOne(f.path)} />
-                    <span
-                      className="stat-path mono ellipsis"
-                      onClick={(e) => {
-                        // 在标签里点文字本来会勾选复选框，这里改成展开明细
-                        e.preventDefault()
-                        toggleDetail(f.path)
-                      }}
+                // strip 为 true 时组头已经写着父级名字，子字段只显示组名后面的部分（缩进已经表达了层级）
+                const cell = (f: FieldInfo, strip: boolean) => {
+                  const rest = strip && f.path !== g.name && f.path.startsWith(g.name + '.') ? f.path.slice(g.name.length + 1) : f.path
+                  // 层级：组名之外每多一段加 12 像素（BatteryInfo.alarmInfo1 是 0，deep.level1.mid 是 1）
+                  const depth = Math.max(0, f.path.split('.').length - (strip ? 2 : 1))
+                  return (
+                    <label
+                      key={f.path}
+                      className={'stat-cell' + (pickedSet.has(f.path) ? ' is-on' : '')}
+                      style={depth > 0 ? { paddingLeft: `${8 + depth * 12}px` } : undefined}
+                      title={`${f.path}\n最近的消息里出现 ${f.count} 次，最新一次的值：${f.sample || '(空)'}\n点字段名看明细`}
                     >
-                      {f.path}
-                    </span>
-                    <span className="stat-types">
-                      {(f.types ?? []).map((t) => (
-                        <span key={t} className={'tag' + (t === 'number' ? ' tag-num' : '')}>
-                          {t}
-                        </span>
-                      ))}
-                    </span>
-                  </label>
-                )
+                      <input type="checkbox" checked={pickedSet.has(f.path)} onChange={() => toggleOne(f.path)} />
+                      <span
+                        className="stat-path mono"
+                        onClick={(e) => {
+                          // 在标签里点文字本来会勾选复选框，这里改成展开明细
+                          e.preventDefault()
+                          toggleDetail(f.path)
+                        }}
+                      >
+                        {rest}
+                      </span>
+                      <span className="stat-types">
+                        {(f.types ?? []).map((t) => (
+                          <span key={t} className={'tag' + (t === 'number' ? ' tag-num' : '')} title={t}>
+                            {t === 'number' ? 'N' : t === 'string' ? 'S' : t === 'bool' ? 'B' : t === 'object' ? 'O' : t === 'null' ? '∅' : t[0].toUpperCase()}
+                          </span>
+                        ))}
+                      </span>
+                    </label>
+                  )
+                }
                 const det = detail !== '' && g.fields.some((f) => f.path === detail) && <div className="stat-detail span-all">{detailOf(detail)}</div>
                 if (g.fields.length === 1)
                   return (
                     <Fragment key={g.name}>
-                      {cell(g.fields[0])}
+                      {cell(g.fields[0], false)}
                       {det}
                     </Fragment>
                   )
@@ -456,7 +463,7 @@ export function StatsPanel({ connId, node, want }: Props) {
                       <span className="ellipsis">{g.name === '$' ? '(载荷本身)' : g.name}</span>
                       <span className="muted small">{g.fields.length} 项</span>
                     </label>
-                    <div className="stat-group-fields">{g.fields.map(cell)}</div>
+                    <div className="stat-group-fields">{g.fields.map((f) => cell(f, true))}</div>
                     {det}
                   </div>
                 )
@@ -497,8 +504,8 @@ function FieldRow({ field, parsed, slot, colors, onChart }: RowProps) {
         </span>
         <span className="stat-types">
           {(field.types ?? []).map((t) => (
-            <span key={t} className="tag">
-              {t}
+            <span key={t} className={'tag' + (t === 'number' ? ' tag-num' : '')} title={t}>
+              {t === 'number' ? 'N' : t === 'string' ? 'S' : t === 'bool' ? 'B' : t === 'object' ? 'O' : t === 'null' ? '∅' : t[0].toUpperCase()}
             </span>
           ))}
         </span>

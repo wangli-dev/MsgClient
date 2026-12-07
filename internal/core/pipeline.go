@@ -29,7 +29,6 @@ type Pipeline struct {
 	store        *Store
 	filter       atomic.Pointer[compiledFilter]
 	ratesOn      atomic.Bool                // 是否计算各主题的频率；关着时每秒不去扫活跃的节点
-	latencyField atomic.Pointer[string]     // 从载荷的哪个字段取发送时间来算延迟；没有设置时不算
 	trans        atomic.Pointer[Translator] // 字段翻译规则；没有规则时不算，不解析载荷
 	recorder     atomic.Pointer[Recorder]   // 消息录制器，没在录制时为空
 
@@ -129,19 +128,14 @@ func (p *Pipeline) process(env *Envelope) {
 	// 流水号要先于主题树分配：树上的节点要记下名下最新一条消息的流水号，界面用它取内容和变化摘要
 	seq := p.store.NextSeq()
 	leaf := p.tree.Add(env.Addr, env.Retain, len(env.Payload), preview, env.Trans, env.RecvAt, seq)
-	// 没有配置发送时间的字段就不解析载荷，延迟这项不花任何代价
-	latency := int64(-1)
-	if field := p.latencyField.Load(); field != nil {
-		latency = LatencyMillis(env.Payload, *field, env.RecvAt)
-	}
-	p.store.Add(env, leaf, seq, preview, format, latency)
+	p.store.Add(env, leaf, seq, preview, format)
 	// 录制开着才把消息交给录制器。录制器有自己的协程和队列，这里只是把消息放进队列，不等写盘
 	if rec := p.recorder.Load(); rec != nil {
 		dir := RecordIn
 		if env.Out {
 			dir = RecordOut
 		}
-		rec.Offer(&RecordItem{Env: env, Seq: seq, Latency: latency, Dir: dir})
+		rec.Offer(&RecordItem{Env: env, Seq: seq, Dir: dir})
 	}
 }
 
@@ -197,15 +191,6 @@ func (p *Pipeline) SetRates(on bool) {
 // RatesOn 返回各主题的频率统计是否开着。
 func (p *Pipeline) RatesOn() bool {
 	return p.ratesOn.Load()
-}
-
-// SetLatencyField 设置从载荷的哪个字段取发送时间来算延迟，为空表示不算。
-func (p *Pipeline) SetLatencyField(field string) {
-	if field == "" {
-		p.latencyField.Store(nil)
-		return
-	}
-	p.latencyField.Store(&field)
 }
 
 // SetMappings 换上或撤掉字段翻译规则，立即生效，并且把已经在历史里的消息按新规则重新翻译一遍：

@@ -42,10 +42,9 @@ const recordHelp = "MsgClient 录制的消息。每行一条 JSON 记录：type 
 
 // RecordItem 是交给录制器的一条消息。
 type RecordItem struct {
-	Env     *Envelope // 消息本身
-	Seq     uint64    // 在历史里的流水号，本程序发出的消息没有流水号时为 0
-	Latency int64     // 从发送到到达经过的毫秒数，算不出来时为 -1
-	Dir     string    // 方向，RecordIn 或 RecordOut
+	Env *Envelope // 消息本身
+	Seq uint64    // 在历史里的流水号，本程序发出的消息没有流水号时为 0
+	Dir string    // 方向，RecordIn 或 RecordOut
 }
 
 // RecordMeta 是写在录制文件开头的说明，看文件的人（或者 AI）靠它知道这批消息从哪来、录了什么。
@@ -253,7 +252,6 @@ type recordMsgLine struct {
 	Size      int             `json:"size"`                // 载荷的原始字节数
 	Truncated bool            `json:"truncated,omitempty"` // 载荷太长，只写了前一段
 	Encoding  string          `json:"encoding"`            // utf8 或 base64
-	Latency   *int64          `json:"latency,omitempty"`   // 从发送到到达经过的毫秒数
 	Trans     string          `json:"trans,omitempty"`     // 按翻译规则得出的文字，例如“设备状态: 运行”；没有翻译规则时不出现
 	Payload   json.RawMessage `json:"payload"`             // 载荷是合法 JSON 时原样嵌入，否则是一个字符串
 }
@@ -356,10 +354,6 @@ func (r *Recorder) writeOne(w *bufio.Writer, it *RecordItem) (int, error) {
 		l := recordMsgLine{
 			Type: "msg", Dir: it.Dir, Time: at.Format(time.RFC3339Nano), Topic: it.Env.Addr, Seq: it.Seq,
 			QoS: it.Env.QoS, Retain: it.Env.Retain, Size: size, Truncated: truncated,
-		}
-		if it.Latency >= 0 {
-			lat := it.Latency
-			l.Latency = &lat
 		}
 		l.Trans = it.Env.Trans
 		switch {

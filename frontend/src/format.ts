@@ -113,16 +113,6 @@ export function diffLines(a: string, b: string): DiffLine[] {
   return out
 }
 
-/** 延迟的显示形式。毫秒数是 -1 表示算不出来，显示短横；比 -1 还小说明发送方的时钟比本机快，照实标出来。
- * short 为 true 时用列表里省地方的写法，例如 12ms、1.2s。 */
-export function fmtLatency(ms: number, short = false): string {
-  if (ms === -1) return short ? '–' : '无法计算'
-  if (ms < 0) return `${short ? '快' : '发送方时钟快 '}${fmtLatency(-ms, short)}`
-  if (ms < 1000) return short ? `${ms}ms` : `${ms} 毫秒`
-  if (ms < 60000) return short ? `${(ms / 1000).toFixed(1)}s` : `${(ms / 1000).toFixed(1)} 秒`
-  return short ? `${Math.round(ms / 1000)}s` : `${Math.floor(ms / 60000)} 分 ${Math.round((ms % 60000) / 1000)} 秒`
-}
-
 /** 数字转千分位。 */
 export function fmtNum(n: number): string {
   return n.toLocaleString('en-US')

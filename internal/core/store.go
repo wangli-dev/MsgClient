@@ -86,7 +86,6 @@ type Stored struct {
 	Format    string // 粗略判断的格式：json、xml、text、binary
 	Preview   string // 缩略内容
 	Trans     string // 按翻译规则得出的文字，例如“设备状态: 运行”；没有时为空
-	Latency   int64  // 从发送到到达经过的毫秒数，没有配置发送时间字段或算不出来时为 -1
 
 	refs int // 还被几个环形缓冲区引用，归零时从流水号索引里移除
 }
@@ -407,9 +406,9 @@ func (s *Store) NextSeq() uint64 {
 }
 
 // Add 把一条消息写入历史。leaf 是它在主题树里的末级节点，seq 是事先用 NextSeq 取好的流水号，
-// preview 和 format 是预先算好的缩略内容和格式，latency 是从发送到到达经过的毫秒数，算不出来时传 -1。
+// preview 和 format 是预先算好的缩略内容和格式。
 // 因字节预算不足没能进入主题历史的消息，仍可能出现在“最近消息”列表里。
-func (s *Store) Add(env *Envelope, leaf *Node, seq uint64, preview, format string, latency int64) {
+func (s *Store) Add(env *Envelope, leaf *Node, seq uint64, preview, format string) {
 	r := s.topics[leaf.ID]
 	if r == nil {
 		r = s.newRing(leaf)
@@ -424,7 +423,7 @@ func (s *Store) Add(env *Envelope, leaf *Node, seq uint64, preview, format strin
 	st := &Stored{
 		Seq: seq, Topic: env.Addr, Key: env.Key, RecvAt: env.RecvAt, QoS: env.QoS, Retain: env.Retain,
 		Size: len(env.Payload), Payload: payload, Truncated: truncated, Binary: env.Binary, Out: env.Out,
-		Preview: preview, Format: format, Trans: env.Trans, Latency: latency,
+		Preview: preview, Format: format, Trans: env.Trans,
 	}
 	s.push(r, st)
 	s.pushRecent(st)

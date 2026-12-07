@@ -179,7 +179,7 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
               </button>
             </div>
           </FormRow>
-          <Switch checked={draft.msgTopic} onChange={(on) => set({ msgTopic: on })} label="主题" hint="每一行标出这条消息属于哪个主题。选的是父主题、或者不显示内容时一定会标；选的是末级主题时只写最后一段，不受这个开关影响" />
+          <Switch checked={draft.msgTopic} onChange={(on) => set({ msgTopic: on })} label="主题" hint="选的是父主题时，控制每一行标不标这条消息属于哪个子主题；选的是末级主题时一直只写最后一段，不受这个开关影响；不显示内容时一定会标" />
           <Switch checked={draft.msgGap !== false} onChange={(on) => set({ msgGap: on })} label="消息间隔" hint="时间前面括号里和同一个主题上一条消息隔了多久，单位是秒、保留一位小数。这个主题的第一条消息没有上一条，不写" />
           <Switch checked={draft.msgContent} onChange={(on) => set({ msgContent: on })} label="消息内容" hint="每一行显示内容的前一段和它相对上一条的变化。关掉之后每行只有时间、标签和翻译" />
           <FormRow label="字号" hint="消息列表里文字的大小，11 到 16">

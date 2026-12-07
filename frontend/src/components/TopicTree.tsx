@@ -9,7 +9,7 @@ import { errMsg, svc } from '../api'
 import { fmtNum, fmtRate } from '../format'
 import { useStore } from '../store'
 import { levelColor, useTree } from '../tree'
-import { treeRowHeights } from '../density'
+import { isCompact, treeRowHeights } from '../density'
 import { branchFilter, leafOf, subPlaceholder, type MessageDigest, type NodeInfo, type Settings } from '../types'
 import { DigestLoading, DigestText, TopicPath } from './bits'
 import { Icon } from './Icon'
@@ -87,6 +87,7 @@ export const TopicTree = memo(function TopicTree({
   const palette = useStore((s) => s.palette)
   // 一行多高跟着布局密度走：紧凑时行矮一些
   const density = useStore((s) => s.density)
+  const compact = isCompact(density)
   const heights = useMemo(() => treeRowHeights(density), [density])
   const protocol = useStore((s) => s.connections.find((c) => c.id === connId)?.protocol ?? 'mqtt')
   const pins = useStore((s) => s.connections.find((c) => c.id === connId)?.pins ?? [])
@@ -569,9 +570,15 @@ export const TopicTree = memo(function TopicTree({
                     {searching || pinned ? <TopicPath topic={node.full} /> : node.name || '(空)'}
                   </span>
                   {node.retain && <span className="tag tag-retain">R</span>}
+                  {/* 紧凑模式：数量跟在名字后面，写成 MQTT Explorer 那样的括号说明，父主题带主题数，右边的整列都省出来给名字 */}
+                  {compact && counts && (
+                    <span className="tree-inline-count" title={known ? countTitle(node) : '这个主题还没有收到过消息'}>
+                      {node.leaves > 1 ? `(${fmtNum(node.leaves)} topic, ${fmtNum(node.total)} msg)` : `(${fmtNum(node.total)} msg)`}
+                    </span>
+                  )}
                   <span className="spacer" />
                   {rates && <span className="tree-rate">{node.rate >= 0.5 ? fmtRate(node.rate) : ''}</span>}
-                  {counts && (
+                  {!compact && counts && (
                     <span className="tree-count" title={known ? countTitle(node) : '这个主题还没有收到过消息'}>
                       {fmtNum(node.total)}
                     </span>
@@ -587,7 +594,7 @@ export const TopicTree = memo(function TopicTree({
                   >
                     <Icon name="star" size={13} />
                   </button>
-                  {/* 复制图标放到这一行的最后 */}
+                  {/* 复制图标放到这一行的最后。紧凑模式下收藏和复制都是 hover 才出现，平时整行只有名字和数量 */}
                   <CopyButton text={node.full} />
                 </div>
                 {last && (
