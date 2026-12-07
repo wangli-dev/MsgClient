@@ -60,9 +60,9 @@ function HitText({ text, q }: { text: string; q: string }) {
 }
 
 /** MessageList 显示一个主题的消息，可以暂停、按内容过滤。 */
-/** 和上一条消息隔了多久，写成 MQTT Explorer 那样的一个数（前面带负号，界面放在括号里），单位统一用秒，保留三位小数。 */
+/** 和上一条消息隔了多久，写成 MQTT Explorer 那样的一个数（前面带负号，界面放在括号里），单位统一用秒，保留一位小数。 */
 function gapText(ms: number): string {
-  return `${(ms / 1000).toFixed(3)} s`
+  return `${(ms / 1000).toFixed(1)} s`
 }
 
 export const MessageList = memo(function MessageList({ connId, node, selectedSeq, rates, onClose, onSelect, onReuse }: Props) {
@@ -437,7 +437,7 @@ export const MessageList = memo(function MessageList({ connId, node, selectedSeq
         <Popover inset icon="eye" title="显示方式：顺序、主题、内容、字号、内容行数" active={!desc || !showTopic || !showContent || !showGap || font !== 13 || msgLines !== 2} width={280}>
           <Switch checked={desc} onChange={(on) => void saveSettings({ msgDesc: on })} label="时间倒序" hint="最新的排在最上面；关掉就是最新的在最下面" />
           <Switch checked={showTopic} onChange={(on) => void saveSettings({ msgTopic: on })} label="主题" hint="选的是父主题时，每一行标出这条消息属于哪个子主题；选的是末级主题时只写最后一段，不受这个开关影响" />
-          <Switch checked={showGap} onChange={(on) => void saveSettings({ msgGap: on })} label="消息间隔" hint="时间前面括号里和同一个主题上一条消息隔了多久，单位是秒。这个主题的第一条消息没有上一条，不写" />
+          <Switch checked={showGap} onChange={(on) => void saveSettings({ msgGap: on })} label="消息间隔" hint="时间前面括号里和同一个主题上一条消息隔了多久，单位是秒、保留一位小数。这个主题的第一条消息没有上一条，不写" />
           <Switch checked={showContent} onChange={(on) => void saveSettings({ msgContent: on })} label="消息内容" hint="每一行显示内容的前一段和它的变化" />
           <div className="settings-row">
             <span className="settings-label">字号</span>
@@ -513,7 +513,7 @@ export const MessageList = memo(function MessageList({ connId, node, selectedSeq
                       不写；显不显示看设置里的“消息间隔”开关 */}
                   {showGap && gaps.has(m.seq) && (
                     <span className="msg-gap" title="和同一个主题上一条消息之间隔了多久">
-                      (-{gapText(gaps.get(m.seq)!)}
+                      (-{gapText(gaps.get(m.seq)!)})
                     </span>
                   )}
                   <span className="msg-time" title={new Date(m.recvAt).toLocaleString()}>

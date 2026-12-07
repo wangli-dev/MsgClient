@@ -1632,7 +1632,7 @@ button.topic-pop-item.is-active {
   font-variant-numeric: tabular-nums;
 }
 
-/* 延迟写在时间后面的括号里，和 MQTT Explorer 一样；超过 5 秒标成警告色 */
+/* 延迟写在详情工具栏的括号里（按连接里配置的 latencyField 字段算，没配就不显示） */
 .msg-lat {
   color: var(--fg-1);
   font-size: 11px;
@@ -1647,10 +1647,6 @@ button.topic-pop-item.is-active {
   font-size: 11px;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
-}
-
-.msg-lat.is-slow {
-  color: var(--warn);
 }
 
 /* 过滤时命中的文字标出来 */

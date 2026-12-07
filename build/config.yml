@@ -11,7 +11,7 @@ info:
   description: "以 MQTT 为核心的开源多协议桌面消息客户端" # The application description
   copyright: "Copyright © 2026 wangli-dev" # Copyright text
   comments: "" # Comments
-  version: "0.4.1" # The application version
+  version: "0.4.2" # The application version
   # cfBundleIconName: "appicon" # The macOS icon name in Assets.car icon bundles (optional)
   #                               # Should match the name of your .icon file without the extension
   #                               # If not set and Assets.car exists, defaults to "appicon"
