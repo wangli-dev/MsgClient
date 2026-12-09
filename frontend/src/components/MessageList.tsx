@@ -10,7 +10,7 @@ import { useStore } from '../store'
 import { MSG_FIELDS, type MessageInfo, type NodeInfo } from '../types'
 import { TopicPath } from './bits'
 import { Icon } from './Icon'
-import { ContextMenu, CopyButton, IconButton, Popover, Switch, type MenuItem } from './ui'
+import { Select, ContextMenu, CopyButton, IconButton, Popover, Switch, type MenuItem } from './ui'
 
 interface Props {
   connId: string
@@ -473,11 +473,11 @@ export const MessageList = memo(function MessageList({ connId, node, selectedSeq
           {filter && <IconButton icon="close" title="清除" onClick={() => setFilter('')} />}
         </div>
         {/* 方向和同类工具一样可以筛：全部、只看收到的、只看本机发出去的。收起来做成下拉，工具栏能省出地方 */}
-        <select className="input input-sm msg-dir" title="显示哪些消息：全部、只显示收到的、只显示本机发出的" value={dir} onChange={(e) => setDir(e.target.value as Direction)}>
+        <Select className="input input-sm msg-dir" align="right" title="显示哪些消息：全部、只显示收到的、只显示本机发出的" value={dir} onChange={(v) => setDir(v as Direction)}>
           <option value="all">全部</option>
           <option value="in">收到</option>
           <option value="out">发出</option>
-        </select>
+        </Select>
         {/* 顺序、字段、内容、字号、内容行数，都放在这一个弹出面板里，改了就记下来。
             字段就是“显示哪些”的开关，和以前的“主题”“消息间隔”两个开关是一回事（那是它们的旧写法，已经并进来了） */}
         <Popover
@@ -494,11 +494,11 @@ export const MessageList = memo(function MessageList({ connId, node, selectedSeq
           </div>
           <div className="settings-row">
             <span className="settings-label">内容行数</span>
-            <select className="input input-sm" value={msgLines} onChange={(e) => void saveSettings({ msgLines: Number(e.target.value) })}>
+            <Select className="input input-sm" value={msgLines} onChange={(v) => void saveSettings({ msgLines: Number(v) })}>
               {[1, 2, 3, 4, 0].map((n) => (
                 <option key={n} value={n}>{n === 0 ? '全部' : n + ' 行'}</option>
               ))}
-            </select>
+            </Select>
           </div>
           <div className="settings-sub-title">显示的字段</div>
           <div className="field-picks">
@@ -685,11 +685,11 @@ function ContentFields({ mode, pick, previews, onChange }: { mode: 'off' | 'pick
     <div className="content-fields">
       <div className="settings-sub-title">内容里的字段</div>
       <div className="settings-row">
-        <select className="input input-sm" value={mode} onChange={(e) => onChange(e.target.value as 'off' | 'pick' | 'hide', [...pick])}>
+        <Select className="input input-sm" value={mode} onChange={(v) => onChange(v as 'off' | 'pick' | 'hide', [...pick])}>
           <option value="off">不过滤</option>
           <option value="pick">只显示选中的</option>
           <option value="hide">排除选中的</option>
-        </select>
+        </Select>
         <span className="muted small nowrap">{mode === 'off' ? '内容是 JSON 时可以按字段筛' : pick.length > 0 ? `已选 ${pick.length} 个` : '在下面勾选字段'}</span>
         {pick.length > 0 && <IconButton icon="broom" title="清空选中的字段" onClick={() => onChange('off', [])} />}
       </div>

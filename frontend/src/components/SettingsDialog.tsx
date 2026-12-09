@@ -7,9 +7,20 @@ import { PALETTES } from '../palette'
 import { useStore } from '../store'
 import { MSG_FIELDS, HIGHLIGHT_NAMES, type DataDirs, type Settings } from '../types'
 import { HighlightRules } from './HighlightRules'
-import { Button, FormRow, SideModal, Switch } from './ui'
+import { Select, Button, FormRow, SideModal, Switch } from './ui'
 
 type Page = 'look' | 'tree' | 'messages' | 'detail' | 'store' | 'data'
+
+/** 界面字体的几个预设。“自定义…”不在保存的值里，它只是让输入框出现。 */
+const FONT_PRESETS = [
+  { value: 'default', label: '系统默认' },
+  { value: 'yahei', label: '微软雅黑' },
+  { value: 'simhei', label: '黑体' },
+  { value: 'kai', label: '楷体' },
+  { value: 'Segoe UI', label: 'Segoe UI' },
+  { value: 'Consolas', label: 'Consolas' },
+  { value: 'Cascadia Mono', label: 'Cascadia Mono' },
+]
 
 /** 数据目录里给用户看的几项：哪一项、叫什么、里面放的是什么 */
 const DATA_ROWS: { key: 'config' | 'recordings' | 'logs'; label: string; what: string }[] = [
@@ -123,36 +134,46 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
               ))}
             </div>
           </FormRow>
-          <FormRow label="界面字体" hint="整个界面正文的字体，选上就能先看到样子。要用自己的字体就在输入框里填字体名，回车确认">
+          <FormRow label="界面字体" hint="整个界面正文的字体，选上就能先看到样子。列表最后几项是系统里可能装着的其它字体；都不合适就在“自定义…”里填字体名">
             <div className="ui-font-row">
-              <div className="seg">
-                {([['default', '系统默认'], ['yahei', '微软雅黑'], ['simhei', '黑体'], ['kai', '楷体']] as const).map(([v, label]) => (
-                  <button key={v} type="button" className={'seg-item' + ((draft.uiFont || 'default') === v ? ' is-active' : '')} onClick={() => pick({ uiFont: v })}>
-                    {label}
-                  </button>
+              <Select value={FONT_PRESETS.some((p) => p.value === (draft.uiFont || 'default')) ? (draft.uiFont || 'default') : 'custom'} onChange={(v) => { if (v !== 'custom') { setCustomFont(''); pick({ uiFont: v }) } }}>
+                {FONT_PRESETS.map((p) => (
+                  <option key={p.value} value={p.value}>
+                    {p.label}
+                  </option>
                 ))}
-              </div>
-              <input
-                className="input input-sm ui-font-input"
-                placeholder="自定义字体名…"
-                spellCheck={false}
-                value={customFont}
-                onChange={(e) => setCustomFont(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' && customFont.trim() !== '') pick({ uiFont: customFont.trim() })
-                  if (e.key === 'Escape') setCustomFont('')
-                }}
-              />
+                {!FONT_PRESETS.some((p) => p.value === (draft.uiFont || 'default')) && <option value="custom">{draft.uiFont}（自定义）</option>}
+                <option value="custom">自定义…</option>
+              </Select>
+              {(draft.uiFont || 'default') === 'custom' || (customFont.trim() !== '' && !FONT_PRESETS.some((p) => p.value === (draft.uiFont || 'default'))) ? (
+                <input
+                  className="input input-sm ui-font-input"
+                  placeholder="字体名，例如 Consolas"
+                  spellCheck={false}
+                  autoFocus
+                  value={customFont}
+                  onChange={(e) => setCustomFont(e.target.value)}
+                  onBlur={() => { if (customFont.trim() !== '') pick({ uiFont: customFont.trim() }) }}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' && customFont.trim() !== '') pick({ uiFont: customFont.trim() })
+                    if (e.key === 'Escape') setCustomFont('')
+                  }}
+                />
+              ) : null}
             </div>
           </FormRow>
-          <FormRow label="界面字号" hint="整个界面文字的大小，13～20。样式表里所有文字都按它等比缩放；消息列表不再单独设字号">
-            <div className="seg">
-              {[13, 14, 15, 16, 17, 18, 20].map((n) => (
-                <button key={n} type="button" className={'seg-item' + ((draft.uiFontSize || 14) === n ? ' is-active' : '')} onClick={() => pick({ uiFontSize: n })}>
-                  {n}
-                </button>
-              ))}
-            </div>
+          <FormRow label="界面字号" hint="整个界面文字的大小，13～20，可以直接输入。样式表里所有文字都按它等比缩放；消息列表不再单独设字号">
+            <input
+              className="input input-sm ui-size-input"
+              type="number"
+              min={13}
+              max={20}
+              value={draft.uiFontSize || 14}
+              onChange={(e) => {
+                const n = Math.floor(Number(e.target.value) || 0)
+                if (n >= 13 && n <= 20) pick({ uiFontSize: n })
+              }}
+            />
           </FormRow>
           <FormRow label="配色主题" hint="只换强调色和主题树里各个层级的颜色，底色、正文的颜色、内容的语法色都不变">
             <div className="palette-picker">
@@ -185,13 +206,13 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
             </div>
           </FormRow>
           <FormRow label="界面刷新间隔" hint="多久从桌面端取一次新消息。消息特别多的时候调大一些，界面占用更低">
-            <select className="input" value={draft.uiRefreshMs} onChange={(e) => set({ uiRefreshMs: Number(e.target.value) })}>
+            <Select className="input" value={draft.uiRefreshMs} onChange={(v) => set({ uiRefreshMs: Number(v) })}>
               {[150, 250, 500, 1000, 2000].map((ms) => (
                 <option key={ms} value={ms}>
                   {ms} 毫秒
                 </option>
               ))}
-            </select>
+            </Select>
           </FormRow>
         </div>
       )}
@@ -250,11 +271,11 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
           <Switch checked={draft.msgContent} onChange={(on) => set({ msgContent: on })} label="消息内容" hint="每一行显示内容的前一段。关掉之后每行只有时间、标签和翻译" />
           <div className="muted small">消息列表的文字大小跟着“外观”页里的界面字号走。</div>
           <FormRow label="内容行数" hint="每一行下面最多显示几行内容；选“全部”时把预览里的内容都列出来">
-            <select className="input" value={draft.msgLines} onChange={(e) => set({ msgLines: Number(e.target.value) })}>
+            <Select className="input" value={draft.msgLines} onChange={(v) => set({ msgLines: Number(v) })}>
               {[1, 2, 3, 4, 0].map((n) => (
                 <option key={n} value={n}>{n === 0 ? '全部' : n + ' 行'}</option>
               ))}
-            </select>
+            </Select>
           </FormRow>
         </div>
       )}
@@ -264,13 +285,13 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
           <div className="settings-intro">详情里的格式化视图怎么显示。详情右上角的“显示”里有同样的几项，在那里改是立刻生效的。</div>
           <FormRow label="默认展开" hint="前几层按层展开、格式化，更深的层收成一行能换行的文字。看的时候能随时全部展开">
             <div className="depth-step">
-              <select className="input input-sm" value={draft.detailDepth} onChange={(e) => set({ detailDepth: Number(e.target.value) })}>
+              <Select className="input input-sm" value={draft.detailDepth} onChange={(v) => set({ detailDepth: Number(v) })}>
                 {Array.from({ length: 13 }, (_, n) => (
                   <option key={n} value={n}>
                     {n} 层
                   </option>
                 ))}
-              </select>
+              </Select>
             </div>
           </FormRow>
           <Switch checked={!draft.detailLinesOff} onChange={(on) => set({ detailLinesOff: !on })} label="行号" hint="每一行前面标上它是第几行" />

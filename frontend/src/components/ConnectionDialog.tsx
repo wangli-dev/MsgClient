@@ -8,7 +8,7 @@ import {
 } from '../types'
 import { Icon } from './Icon'
 import { ModbusForm, RabbitForm, RedisForm, RocketForm, SerialForm } from './ProtocolForms'
-import { Button, Field, IconButton, KvEditor, Modal, SegTabs, StateBadge } from './ui'
+import { Select, Button, Field, IconButton, KvEditor, Modal, SegTabs, StateBadge } from './ui'
 
 type Tab = 'basic' | 'subs' | 'store' | 'advanced'
 
@@ -343,7 +343,7 @@ export function ConnectionDialog({ conn, onClose }: { conn: Connection; onClose:
                 <input className="input" autoFocus value={draft.name} placeholder="例如：测试环境" onChange={(e) => set({ name: e.target.value })} />
               </Field>
               <Field label="类型">
-                <select className="input" value={draft.protocol} onChange={(e) => set({ protocol: e.target.value })}>
+                <Select className="input" value={draft.protocol} onChange={(v) => set({ protocol: v })}>
                   <option value="mqtt">MQTT</option>
                   <option value="ws">通用 WebSocket</option>
                   <option value="kafka">Kafka</option>
@@ -352,7 +352,7 @@ export function ConnectionDialog({ conn, onClose }: { conn: Connection; onClose:
                   <option value="rocketmq">RocketMQ</option>
                   <option value="serial">串口</option>
                   <option value="modbus">Modbus</option>
-                </select>
+                </Select>
               </Field>
             </div>
             <div className="icon-row">
@@ -367,13 +367,13 @@ export function ConnectionDialog({ conn, onClose }: { conn: Connection; onClose:
               <span className="field-label">颜色</span>
               <span className="color-select">
                 <i className="color-dot" style={{ background: draft.color }} />
-                <select className="input input-sm" value={draft.color} onChange={(e) => set({ color: e.target.value })}>
+                <Select className="input input-sm" value={draft.color} onChange={(v) => set({ color: v })}>
                   {COLORS.map((c) => (
                     <option key={c.value} value={c.value}>
                       {c.name}
                     </option>
                   ))}
-                </select>
+                </Select>
               </span>
             </div>
 
@@ -400,17 +400,17 @@ export function ConnectionDialog({ conn, onClose }: { conn: Connection; onClose:
                 </Field>
                 <div className="grid-2">
                   <Field label="认证方式">
-                    <select className="input" value={draft.kafka.mechanism || 'PLAIN'} onChange={(e) => setKafka({ mechanism: e.target.value })}>
+                    <Select className="input" value={draft.kafka.mechanism || 'PLAIN'} onChange={(v) => setKafka({ mechanism: v })}>
                       <option value="PLAIN">PLAIN</option>
                       <option value="SCRAM-SHA-256">SCRAM-SHA-256</option>
                       <option value="SCRAM-SHA-512">SCRAM-SHA-512</option>
-                    </select>
+                    </Select>
                   </Field>
                   <Field label="起始位置" hint="消费组还没有提交过位点时从哪里开始">
-                    <select className="input" value={draft.kafka.start || 'end'} onChange={(e) => setKafka({ start: e.target.value })}>
+                    <Select className="input" value={draft.kafka.start || 'end'} onChange={(v) => setKafka({ start: v })}>
                       <option value="end">最新：只看以后的消息</option>
                       <option value="start">最早：把已有的消息也收进来</option>
-                    </select>
+                    </Select>
                   </Field>
                 </div>
                 {authFields(draft.kafka.username, (v) => setKafka({ username: v }))}
@@ -501,10 +501,10 @@ export function ConnectionDialog({ conn, onClose }: { conn: Connection; onClose:
                 </Field>
                 <div className="grid-3">
                   <Field label="MQTT 版本" hint="不知道就选 3.1.1：它是用得最多的版本，几乎每台服务器都支持；5.0 是新版，多了一些功能（会话过期、原因码等），只有确定服务器支持才选它">
-                    <select className="input" value={draft.mqtt.version} onChange={(e) => setMqtt({ version: e.target.value })}>
+                    <Select className="input" value={draft.mqtt.version} onChange={(v) => setMqtt({ version: v })}>
                       <option value="3.1.1">3.1.1</option>
                       <option value="5">5.0</option>
-                    </select>
+                    </Select>
                   </Field>
                   <Field label="客户端标识" hint={`服务器用来认这台设备的名字，同一标识重复连接会互踢。留空自动生成；连上后在“客户端”页能看到实际用的标识${actualClientId ? `，现在是 ${actualClientId}` : ''}`}>
                     <input className="input" value={draft.mqtt.clientId} placeholder="留空自动生成" onChange={(e) => setMqtt({ clientId: e.target.value.trim() })} />
@@ -533,7 +533,7 @@ export function ConnectionDialog({ conn, onClose }: { conn: Connection; onClose:
 
             <div className="grid-2">
               <Field label="分组" hint="连接列表按自定义分组显示时用">
-                <select className="input" value={draft.group ?? ''} onChange={(e) => set({ group: e.target.value })}>
+                <Select className="input" value={draft.group ?? ''} onChange={(v) => set({ group: v })}>
                   <option value="">不分组</option>
                   {groups.map((g) => (
                     <option key={g} value={g}>
@@ -542,7 +542,7 @@ export function ConnectionDialog({ conn, onClose }: { conn: Connection; onClose:
                   ))}
                   {/* 这个连接所在的分组已经被删掉了，选项里也要有它，否则下拉框显示不出来 */}
                   {draft.group && !groups.includes(draft.group) && <option value={draft.group}>{draft.group}</option>}
-                </select>
+                </Select>
               </Field>
             </div>
             <div className="muted small dialog-note">分组可以在连接列表里用拖动或者右键来调整。</div>

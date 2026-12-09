@@ -8,7 +8,7 @@ import { fmtNum } from '../format'
 import { useStore } from '../store'
 import type { BrokerAPI, BrokerAPITest, BrokerTopic } from '../types'
 import { Icon } from './Icon'
-import { Button, CopyButton, IconButton, Modal, askConfirm } from './ui'
+import { Select, Button, CopyButton, IconButton, Modal, askConfirm } from './ui'
 
 interface Props {
   connId: string
@@ -203,11 +203,11 @@ export function BrokerTopicsDialog({ connId, onClose }: Props) {
                     setTest(null)
                   }}
                 />
-                <select className="input input-sm" title="EMQX 的大版本" value={api.version} onChange={(e) => { setApi({ ...api, version: e.target.value }); setTest(null) }}>
+                <Select className="input input-sm" title="EMQX 的大版本" value={api.version} onChange={(v) => { setApi({ ...api, version: v }); setTest(null) }}>
                   <option value="">自动识别版本</option>
                   <option value="4">EMQX 4</option>
                   <option value="5">EMQX 5</option>
-                </select>
+                </Select>
               </div>
               <div className="topics-api-row">
                 <input

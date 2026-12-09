@@ -1675,6 +1675,15 @@ button.topic-pop-item.is-active {
   width: auto;
 }
 
+/* 工具行里的下拉现在是自己画的：外面的 .select 容器也不收缩、不换行，列表靠右展开（工具行贴近面板右缘） */
+.msg-tools .select {
+  flex: none;
+}
+
+.msg-tools .select.is-right {
+  margin-right: 2px;
+}
+
 .tag-out {
   background: var(--accent-soft);
   color: var(--accent);
@@ -3615,12 +3624,11 @@ button.topic-pop-item.is-active {
 }
 
 /* 添加订阅的输入框 */
-.tree-sub-add {
-  flex: none;
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  margin: -2px 10px 6px;
+/* 顶部信息行里的快速订阅输入框：占住剩余的宽度，窄面板时也不小于 120 像素 */
+.sub-quick {
+  flex: 1 1 140px;
+  min-width: 120px;
+  height: 26px;
 }
 
 /* 主题行里紧跟在消息后面的翻译 */

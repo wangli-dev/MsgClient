@@ -1,5 +1,5 @@
 // 几个通用的小控件。
-import { useEffect, useLayoutEffect, useRef, useState, type ButtonHTMLAttributes, type CSSProperties, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react'
+import { Children, isValidElement, useEffect, useLayoutEffect, useRef, useState, type ButtonHTMLAttributes, type CSSProperties, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react'
 import { svc } from '../api'
 import { Icon } from './Icon'
 
@@ -183,6 +183,170 @@ export function ContextMenu({ x, y, items, onClose }: { x: number; y: number; it
 }
 
 /** Modal 是居中的对话框，title 是标题，onClose 在点击遮罩、关闭按钮或者按 Esc 时调用。 */
+/** useDraggable 让一个弹框可以用鼠标按住标题栏拖着走。
+ *  返回给标题栏用的 onMouseDown 和给弹框用的 style（平移量）。弹框关掉重新打开时回到原位。
+ *  按住标题栏上的按钮（关闭、下拉框）不拖。 */
+export function useDraggable() {
+  const [offset, setOffset] = useState({ x: 0, y: 0 })
+  const start = useRef<{ mx: number; my: number; ox: number; oy: number } | null>(null)
+
+  useEffect(() => {
+    const move = (e: MouseEvent) => {
+      const s = start.current
+      if (!s) return
+      if (Math.abs(e.clientX - s.mx) + Math.abs(e.clientY - s.my) > 3) dragged.current = true
+      setOffset({ x: s.ox + e.clientX - s.mx, y: s.oy + e.clientY - s.my })
+    }
+    const up = () => {
+      start.current = null
+      // 等这次 mouseup 引起的 click 事件过去再把标记清掉
+      window.setTimeout(() => {
+        dragged.current = false
+      }, 0)
+    }
+    document.addEventListener('mousemove', move)
+    document.addEventListener('mouseup', up)
+    return () => {
+      document.removeEventListener('mousemove', move)
+      document.removeEventListener('mouseup', up)
+    }
+  }, [])
+
+  // 这次打开以后有没有拖动过（哪怕只挪了几个像素）。拖动时鼠标会移到遮罩上，遮罩不能把它当成“点了外面”
+  const dragged = useRef(false)
+
+  const onMouseDown = (e: ReactMouseEvent<HTMLElement>) => {
+    // 点在按钮、输入框、下拉框上时不拖
+    if ((e.target as HTMLElement).closest('button, input, select, textarea, [data-no-drag]')) return
+    e.preventDefault()
+    start.current = { mx: e.clientX, my: e.clientY, ox: offset.x, oy: offset.y }
+    // 鼠标按下时先不算拖动，真的移动了才算
+    dragged.current = false
+  }
+  return {
+    onMouseDown,
+    style: { transform: `translate(${offset.x}px, ${offset.y}px)` },
+    /** 刚刚是不是在拖动弹框。拖动结束后的那一下点击不应该关闭弹框。 */
+    wasDragging: () => dragged.current,
+    resetDragging: () => {
+      dragged.current = false
+    },
+  }
+}
+
+/** SelectOption 是 Select 里的一个选项。 */
+export interface SelectOption {
+  value: string | number
+  label: ReactNode
+  disabled?: boolean
+}
+
+/** Select 是自己画的下拉框，用法和 HTML 的 select 一样（value、onChange、里面放 option），
+ *  但展开的列表是自己画的：原生 select 展开的列表由操作系统画，深色主题下是一块白底（用户 2026-12-09 的截图）。
+ *  列表跟着主题走，样式和别的弹出面板一致；支持键盘上下选择、回车确认、Esc 关闭。 */
+export function Select({
+  value,
+  onChange,
+  children,
+  className = 'input',
+  title,
+  disabled = false,
+  style,
+  align = 'left',
+}: {
+  value: string | number
+  /** 选了另一项时调用，参数是选项的 value（字符串）。 */
+  onChange: (value: string) => void
+  children: ReactNode
+  className?: string
+  title?: string
+  disabled?: boolean
+  style?: CSSProperties
+  /** 列表靠哪一边展开。下拉框贴近面板或窗口右缘时用 right，免得列表伸出去了。 */
+  align?: 'left' | 'right'
+}) {
+  // 把 children 里的 <option> 读成一个数组
+  const options: SelectOption[] = []
+  Children.forEach(children, (child) => {
+    if (!isValidElement(child)) return
+    const props = child.props as { value?: string | number; children?: ReactNode; disabled?: boolean }
+    options.push({ value: props.value ?? '', label: props.children ?? '', disabled: !!props.disabled })
+  })
+  const current = options.find((o) => String(o.value) === String(value))
+  const [open, setOpen] = useState(false)
+  const [active, setActive] = useState(() => Math.max(0, options.findIndex((o) => String(o.value) === String(value))))
+  const rootRef = useRef<HTMLDivElement>(null)
+  const listRef = useRef<HTMLDivElement>(null)
+  useDismiss(rootRef, open, () => setOpen(false))
+
+  useEffect(() => {
+    setActive(Math.max(0, options.findIndex((o) => String(o.value) === String(value))))
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [value, open])
+
+  // 列表展开时让当前项滚到看得见的地方
+  useLayoutEffect(() => {
+    if (!open || !listRef.current) return
+    listRef.current.children[active]?.scrollIntoView({ block: 'nearest' })
+  }, [open, active])
+
+  const pick = (o: SelectOption) => {
+    if (o.disabled) return
+    onChange(String(o.value))
+    setOpen(false)
+  }
+
+  return (
+    <div ref={rootRef} className={'select' + (open ? ' is-open' : '') + (disabled ? ' is-disabled' : '') + (align === 'right' ? ' is-right' : '')} style={style}>
+      <button
+        type="button"
+        data-no-drag=""
+        className={className + ' select-btn'}
+        title={title}
+        disabled={disabled}
+        aria-haspopup="listbox"
+        aria-expanded={open}
+        onClick={() => setOpen((o) => !o)}
+        onKeyDown={(e) => {
+          if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+            e.preventDefault()
+            if (!open) setOpen(true)
+            else setActive((a) => (a + (e.key === 'ArrowDown' ? 1 : -1) + options.length) % options.length)
+          }
+          if (e.key === 'Enter' && open) {
+            e.preventDefault()
+            pick(options[active])
+          }
+          if (e.key === 'Escape') setOpen(false)
+        }}
+      >
+        <span className="select-value ellipsis">{current?.label}</span>
+        <Icon name="chevronDown" size={12} />
+      </button>
+      {open && (
+        <div ref={listRef} className="select-list" role="listbox">
+          {options.map((o, i) => (
+            <button
+              key={i}
+              type="button"
+              data-no-drag=""
+              role="option"
+              aria-selected={i === active}
+              disabled={o.disabled}
+              className={'select-opt' + (i === active ? ' is-active' : '') + (String(o.value) === String(value) ? ' is-selected' : '')}
+              onMouseEnter={() => setActive(i)}
+              onClick={() => pick(o)}
+            >
+              <span className="ellipsis">{o.label}</span>
+              {String(o.value) === String(value) && <Icon name="check" size={12} />}
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  )
+}
+
 export function Modal({ title, onClose, children, width = 640 }: { title: string; onClose: () => void; children: ReactNode; width?: number }) {
   // 按 Esc 关闭，和常见的对话框一样。下拉框展开着的时候 Esc 是给下拉框用的
   useEffect(() => {
@@ -192,16 +356,18 @@ export function Modal({ title, onClose, children, width = 640 }: { title: string
     document.addEventListener('keydown', key)
     return () => document.removeEventListener('keydown', key)
   }, [onClose])
+  // 按住标题栏可以拖着整个弹框走
+  const drag = useDraggable()
 
   return (
     <div
       className="modal-mask"
       onMouseDown={(e) => {
-        if (e.target === e.currentTarget) onClose()
+        if (e.target === e.currentTarget && !drag.wasDragging()) onClose()
       }}
     >
-      <div className="modal" style={{ width }}>
-        <div className="modal-head">
+      <div className="modal" style={{ width, ...drag.style }}>
+        <div className="modal-head" onMouseDown={drag.onMouseDown} style={{ cursor: 'move' }}>
           <span>{title}</span>
           <IconButton icon="close" title="关闭" onClick={onClose} />
         </div>
@@ -689,15 +855,16 @@ export function ConfirmHost() {
   const cur = queue[0]
   if (!cur) return null
   const close = () => finish(false)
+  const drag = useDraggable()
   return (
     <div
       className="modal-mask"
       onMouseDown={(e) => {
-        if (e.target === e.currentTarget) close()
+        if (e.target === e.currentTarget && !drag.wasDragging()) close()
       }}
     >
-      <div className="modal confirm" style={{ width: 460 }}>
-        <div className="confirm-main">
+      <div className="modal confirm" style={{ width: 460, ...drag.style }}>
+        <div className="confirm-main" onMouseDown={drag.onMouseDown} style={{ cursor: 'move' }}>
           <span className={'confirm-icon' + (cur.o.danger ? ' is-danger' : '')}>
             <Icon name={cur.o.danger ? 'warn' : 'help'} size={20} />
           </span>
@@ -745,16 +912,17 @@ export function SideModal<T extends string>({
     document.addEventListener('keydown', key)
     return () => document.removeEventListener('keydown', key)
   }, [onClose])
+  const drag = useDraggable()
 
   return (
     <div
       className="modal-mask"
       onMouseDown={(e) => {
-        if (e.target === e.currentTarget) onClose()
+        if (e.target === e.currentTarget && !drag.wasDragging()) onClose()
       }}
     >
-      <div className="modal side-modal" style={{ width }}>
-        <div className="modal-head">
+      <div className="modal side-modal" style={{ width, ...drag.style }}>
+        <div className="modal-head" onMouseDown={drag.onMouseDown} style={{ cursor: 'move' }}>
           <span>{title}</span>
           <IconButton icon="close" title="关闭" onClick={onClose} />
         </div>

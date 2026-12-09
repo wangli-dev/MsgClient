@@ -2,7 +2,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { errMsg, svc } from '../api'
 import { linesToText, textToLines, withSerialDefaults, type BrokerTopic, type Connection, type ModbusPoint, type SerialConfig, type TLSConfig } from '../types'
-import { Button, Field, IconButton } from './ui'
+import { Select, Button, Field, IconButton } from './ui'
 
 type Setter<T> = (patch: Partial<T>) => void
 
@@ -49,13 +49,13 @@ function TlsFields({ secure, onSecure, tls, onTls, label }: { secure: boolean; o
 function SepField({ value, onChange }: { value: string; onChange: (v: string) => void }) {
   return (
     <Field label="层级分隔符" hint="名字里的这个符号在主题树里按层级显示">
-      <select className="input" value={value} onChange={(e) => onChange(e.target.value)}>
+      <Select className="input" value={value} onChange={(v) => onChange(v)}>
         {([[':', '冒号 :'], ['.', '点 .'], ['-', '横线 -'], ['_', '下划线 _'], ['/', '斜杠 /（不转换）']] as [string, string][]).map(([v, label]) => (
           <option key={v} value={v}>
             {label}
           </option>
         ))}
-      </select>
+      </Select>
     </Field>
   )
 }
@@ -87,10 +87,10 @@ export function RedisForm({ value, onChange, auth }: { value: Connection['redis'
         </Field>
         {stream && (
           <Field label="起始位置" hint="从订阅那一刻算起">
-            <select className="input" value={value.start || 'end'} onChange={(e) => onChange({ start: e.target.value })}>
+            <Select className="input" value={value.start || 'end'} onChange={(v) => onChange({ start: v })}>
               <option value="end">最新：只看之后写入的</option>
               <option value="start">最早：把已有的记录也读进来</option>
-            </select>
+            </Select>
           </Field>
         )}
       </div>
@@ -185,10 +185,10 @@ export function RocketForm({ value, onChange, auth, conn, password }: { value: C
           <input className="input mono" value={value.group ?? ''} placeholder="留空自动生成" onChange={(e) => sync({ group: e.target.value.trim() })} />
         </Field>
         <Field label="起始位置" hint="消费组还没有位点时从哪里开始">
-          <select className="input" value={value.start || 'end'} onChange={(e) => sync({ start: e.target.value })}>
+          <Select className="input" value={value.start || 'end'} onChange={(v) => sync({ start: v })}>
             <option value="end">最新：只看建连之后到达的</option>
             <option value="start">最早：把已有的消息也收进来</option>
-          </select>
+          </Select>
         </Field>
       </div>
       {auth(value.accessKey ?? '', (v) => sync({ accessKey: v }), ['AccessKey', 'SecretKey'])}
@@ -328,37 +328,37 @@ function SerialParamsFields({ value, onChange }: { value: SerialConfig; onChange
   return (
     <div className="grid-4">
       <Field label="波特率">
-        <select className="input" value={baud} onChange={(e) => onChange({ baud: Number(e.target.value) })}>
+        <Select className="input" value={baud} onChange={(v) => onChange({ baud: Number(v) })}>
           {options.map((b) => (
             <option key={b} value={b}>
               {b}
             </option>
           ))}
-        </select>
+        </Select>
       </Field>
       <Field label="数据位">
-        <select className="input" value={value.dataBits || 8} onChange={(e) => onChange({ dataBits: Number(e.target.value) })}>
+        <Select className="input" value={value.dataBits || 8} onChange={(v) => onChange({ dataBits: Number(v) })}>
           {[5, 6, 7, 8].map((n) => (
             <option key={n} value={n}>
               {n}
             </option>
           ))}
-        </select>
+        </Select>
       </Field>
       <Field label="校验位">
-        <select className="input" value={(value.parity || 'N').toUpperCase()} onChange={(e) => onChange({ parity: e.target.value })}>
+        <Select className="input" value={(value.parity || 'N').toUpperCase()} onChange={(v) => onChange({ parity: v })}>
           {PARITIES.map(([v, label]) => (
             <option key={v} value={v}>
               {label}
             </option>
           ))}
-        </select>
+        </Select>
       </Field>
       <Field label="停止位">
-        <select className="input" value={value.stopBits || 1} onChange={(e) => onChange({ stopBits: Number(e.target.value) })}>
+        <Select className="input" value={value.stopBits || 1} onChange={(v) => onChange({ stopBits: Number(v) })}>
           <option value={1}>1</option>
           <option value={2}>2</option>
-        </select>
+        </Select>
       </Field>
     </div>
   )
@@ -492,13 +492,13 @@ export function ModbusForm({ value, onChange }: { value: Connection['modbus']; o
                       <input className="input mono" type="number" min={0} max={247} value={p.unit ?? 0} onChange={(e) => setPoint(i, { unit: toInt(e.target.value) })} />
                     </td>
                     <td>
-                      <select
+                      <Select
                         className="input"
                         value={p.table || 'holding'}
-                        onChange={(e) => {
+                        onChange={(v) => {
                           // 线圈和离散输入只有开、关两种值，没有类型可选；换回寄存器时给一个默认类型
-                          const toBits = e.target.value === 'coil' || e.target.value === 'discrete'
-                          setPoint(i, { table: e.target.value, type: toBits ? '' : 'u16' })
+                          const toBits = v === 'coil' || v === 'discrete'
+                          setPoint(i, { table: v, type: toBits ? '' : 'u16' })
                         }}
                       >
                         {MODBUS_TABLES.map(([v, label]) => (
@@ -506,7 +506,7 @@ export function ModbusForm({ value, onChange }: { value: Connection['modbus']; o
                             {label}
                           </option>
                         ))}
-                      </select>
+                      </Select>
                     </td>
                     <td>
                       <input className="input mono" type="number" min={0} max={65535} value={p.address ?? 0} onChange={(e) => setPoint(i, { address: toInt(e.target.value) })} />
@@ -516,13 +516,13 @@ export function ModbusForm({ value, onChange }: { value: Connection['modbus']; o
                         // 表格单元格里放一个只读的输入框，和旁边的下拉框一样高，行不至于忽高忽低
                         <input className="input" value="开关量" readOnly title="线圈和离散输入只有开、关两种值" />
                         ) : (
-                        <select className="input" value={p.type || 'u16'} onChange={(e) => setPoint(i, { type: e.target.value })}>
+                        <Select className="input" value={p.type || 'u16'} onChange={(v) => setPoint(i, { type: v })}>
                           {REG_TYPES.map(([v, label]) => (
                             <option key={v} value={v}>
                               {label}
                             </option>
                           ))}
-                        </select>
+                        </Select>
                       )}
                     </td>
                     <td>

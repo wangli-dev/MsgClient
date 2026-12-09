@@ -1,5 +1,11 @@
 /* 界面样式。颜色都走变量：深浅两套底色（下面两组），每组上面再套一个配色主题（再往下的 data-palette）。 */
 
+:root {
+  /* 界面字体和字号（设置 → 外观）。store 会把用户选的写到根元素的内联样式上，这里的默认值是没有设置时的样子 */
+  --font-scale: 1;
+  --ui-font: '';
+}
+
 :root,
 :root[data-theme='dark'] {
   --bg: #14171c;
@@ -561,6 +567,95 @@ summary.btn {
 /* 下拉框：去掉系统自带的样子，换成和输入框一致的边框，右边画一个小箭头 */
 /* 下拉框展开的列表是操作系统画的：color-scheme 决定它是深是浅，option 的颜色也写一份，
    免得深色主题里弹出来一整块白（用户截图里的样子） */
+/* ---------- 自己画的下拉框 ----------
+   原生 select 展开的列表由操作系统画，深色主题下是一块白底（用户 2026-12-09 的截图）。这个组件的列表自己画，
+   跟着主题走。按钮部分沿用 .input 的样子，多一个下拉箭头；列表是绝对定位的弹出面板 */
+.select {
+  position: relative;
+  display: inline-flex;
+  min-width: 0;
+}
+
+.select .select-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  width: 100%;
+  text-align: left;
+}
+
+.select .select-btn > svg {
+  flex: none;
+  color: var(--fg-2);
+}
+
+.select.is-open .select-btn {
+  border-color: var(--accent);
+}
+
+.select-list {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  z-index: 70;
+  min-width: 100%;
+  max-width: 340px;
+  max-height: 260px;
+  overflow: auto;
+  padding: 4px;
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  box-shadow: var(--shadow);
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.select-opt {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 28px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--fg);
+  font: inherit;
+  cursor: pointer;
+  text-align: left;
+}
+
+.select-opt.is-active {
+  background: var(--bg-3);
+}
+
+.select-opt.is-selected {
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.select-opt:disabled {
+  color: var(--fg-2);
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.select.is-disabled {
+  opacity: 0.55;
+  pointer-events: none;
+}
+
+/* 靠右的下拉（抽屉里、弹框右缘）列表往左对齐，免得伸出窗口 */
+.select.is-right .select-list {
+  left: auto;
+  right: 0;
+}
+
 select.input option {
   background: var(--card);
   color: var(--fg);
@@ -1674,14 +1769,22 @@ select.input:focus {
   border-radius: 8px;
   font-weight: 500;
   white-space: nowrap;
-  /* 一直带着强调色的淡底和描边：这是顶栏上最重要的按钮，要让用户一眼看到（用户 2026-12-09 要求“高亮一点”） */
-  background: var(--accent-soft);
-  color: var(--accent);
-  border: 1px solid rgb(var(--accent-rgb) / 0.35);
+  /* 强调色的实底：这是顶栏上最重要的按钮，要让用户一眼看到（用户 2026-12-09 要求“高亮一点”，先给淡底后要求再加背景色）。
+     字用 --accent-fg（深色主题下强调色亮、字用深色；浅色主题下字用白色），和别的实底按钮一致 */
+  background: var(--accent);
+  color: var(--accent-fg);
+  border: 1px solid var(--accent);
 }
 
 .conn-pop-btn:hover {
-  background: rgb(var(--accent-rgb) / 0.28);
+  filter: brightness(1.12);
+}
+
+/* 面板展开着的时候按钮带 is-active（原意是“淡底加强调色边框”），实底不能被它盖掉 */
+.btn.conn-pop-btn.is-active {
+  background: var(--accent);
+  color: var(--accent-fg);
+  border-color: var(--accent);
 }
 
 .conn-pop-btn .conn-pop-label {

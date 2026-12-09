@@ -6,7 +6,7 @@ import { fmtAgo, fmtDateTime, fmtElapsed, fmtNum } from '../format'
 import { useStore } from '../store'
 import type { BrokerAPI, BrokerAPITest, ClientInfo, ClientList } from '../types'
 import { Icon } from './Icon'
-import { Button, Field, IconButton, Modal } from './ui'
+import { Select, Button, Field, IconButton, Modal } from './ui'
 
 interface Props {
   connId: string
@@ -256,18 +256,18 @@ export function ClientsPanel({ connId }: Props) {
           </Field>
           <div className="grid-2">
             <Field label="EMQX 版本">
-              <select
+              <Select
                 className="input"
                 value={settings.version ?? ''}
-                onChange={(e) => {
-                  setSettings({ ...settings, version: e.target.value })
+                onChange={(v) => {
+                  setSettings({ ...settings, version: v })
                   setTest(null)
                 }}
               >
                 <option value="">自动识别</option>
                 <option value="5">5.x</option>
                 <option value="4">4.x</option>
-              </select>
+              </Select>
             </Field>
             <Field label="账号" hint="API 密钥">
               <input

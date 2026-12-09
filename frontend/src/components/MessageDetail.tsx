@@ -11,7 +11,7 @@ import type { Highlight, MessageDetail, MessageInfo, NodeInfo } from '../types'
 import { TopicPath } from './bits'
 import { Icon } from './Icon'
 import { HighlightRules } from './HighlightRules'
-import { ContextMenu, CopyButton, IconButton, Popover, SegTabs, Switch, useDismiss, type MenuItem } from './ui'
+import { Select, ContextMenu, CopyButton, IconButton, Popover, SegTabs, Switch, useDismiss, type MenuItem } from './ui'
 
 type View = 'pretty' | 'text' | 'hex' | 'b64' | 'diff'
 type Encoding = 'utf-8' | 'gb18030'
@@ -480,10 +480,10 @@ export function MessageDetail({ connId, node, latest, pinnedSeq, paused, onToggl
           <span className="spacer" />
           <IconButton icon="arrowLeftSm" title="上一条消息" onClick={() => void stepMessage(-1)} />
           <IconButton icon="arrowRightSm" title="下一条消息" onClick={() => void stepMessage(1)} />
-          <select className="input input-sm" title="文本编码" value={encoding} onChange={(e) => setEncoding(e.target.value as Encoding)}>
+          <Select className="input input-sm" title="文本编码" value={encoding} onChange={(v) => setEncoding(v as Encoding)}>
             <option value="utf-8">UTF-8</option>
             <option value="gb18030">GB18030</option>
-          </select>
+          </Select>
           {/* 复制内容：直接放剪贴板 */}
           <IconButton icon="copy" title="复制这条消息的内容" onClick={() => void svc.ClipboardSetText(text)} />
           <IconButton icon="send" title="用作发送内容：把这条消息的主题和内容填进发布抽屉" onClick={() => onReuse(info.topic, text, info.format === 'json' ? 'json' : 'text')} />
