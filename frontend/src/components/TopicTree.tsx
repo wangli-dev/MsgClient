@@ -1,5 +1,5 @@
 // 主题树：按层级显示主题。默认一行只有一个主题；打开了“最新消息”之后，每一行分两行：上面是主题名和消息数，
-// 下面是名下最新的一条消息（和它的翻译、相对上一条的变化）。
+// 下面是名下最新的一条消息（和它的翻译）。
 // 不铺斑马纹；选中的行是蓝色，来了新消息的行闪一下青绿色，两种颜色分得开，连续来消息的行不会一直闪。
 // 这条连接的订阅也在这个抽屉里管理，平时收着只留一行“已订阅 N”，点开才一个个排下来：点一下只在树上显示那个订阅范围里的主题，
 // 右边的小叉退订；添加订阅、服务器主题一直露在外面。收藏的主题排在最上面。
@@ -10,8 +10,8 @@ import { fmtNum, fmtRate } from '../format'
 import { useStore } from '../store'
 import { levelColor, useTree } from '../tree'
 import { isCompact, treeRowHeights } from '../density'
-import { branchFilter, leafOf, subPlaceholder, type MessageDigest, type NodeInfo, type Settings } from '../types'
-import { DigestLoading, DigestText, TopicPath } from './bits'
+import { branchFilter, leafOf, subPlaceholder, type NodeInfo, type Settings } from '../types'
+import { TopicPath } from './bits'
 import { Icon } from './Icon'
 import { Button, ContextMenu, CopyButton, IconButton, Popover, Switch, type MenuItem } from './ui'
 
@@ -105,17 +105,13 @@ export const TopicTree = memo(function TopicTree({
   // 添加订阅的输入框是不是打开了，里面填着什么
   const [adding, setAdding] = useState(false)
   const [newSub, setNewSub] = useState('')
-  const [digests, setDigests] = useState<Map<number, MessageDigest>>(() => new Map())
   const parentRef = useRef<HTMLDivElement>(null)
   // 正在取子节点的节点
   const loading = useRef(new Set<number>())
   // 正在“全部展开”，这时不重复发起
   const expanding = useRef(false)
-  const digestPending = useRef(new Set<number>())
   // 取过变化摘要的消息。取过却没有结果（内容已经被淘汰）的就不再取、也不放占位
-  const digestTried = useRef(new Set<number>())
   // 正在取变化摘要的那一批流水号，上一批没回来之前不发新的
-  const digestBusy = useRef(false)
   const searching = query.trim() !== ''
   const rowH = last ? heights.two : heights.one
 
@@ -208,58 +204,13 @@ export const TopicTree = memo(function TopicTree({
     estimateSize: (i) => (rows[i]?.kind === 'head' ? heights.head : rowH),
     overscan: 8,
   })
-  // 行是按位置摆的，布局密度换了（紧凑、宽松）要让列表按新的高度重新摆一遍
+  // 行是按位置摆的，布局密度换了（紧凑、宽松）或者“最新消息”开关切换了（单行高变两行高），
+// 要让列表按新的高度重新摆一遍，不然行和行会叠在一起
   useEffect(() => {
     virtualizer.measure()
-  }, [virtualizer, heights])
+  }, [virtualizer, heights, rowH])
   const items = virtualizer.getVirtualItems()
-  const visible = items.map((v) => rows[v.index]).filter((r): r is Extract<Row, { kind: 'node' }> => r.kind === 'node')
 
-  // 给看得见的那几行取变化摘要。摘要要解析内容，所以只算显示出来的，滚动到哪儿算到哪儿
-  const digestKey = last ? visible.map((r) => r.node.lastSeq).join(',') : ''
-  useEffect(() => {
-    if (!last || digestBusy.current) return
-    const need = [...new Set(visible.map((r) => r.node.lastSeq))].filter((seq) => seq > 0 && !digests.has(seq) && !digestPending.current.has(seq) && !digestTried.current.has(seq))
-    if (need.length === 0) return
-    for (const seq of need) {
-      digestPending.current.add(seq)
-      digestTried.current.add(seq)
-    }
-    digestBusy.current = true
-    // 滚动过程中稍等一下再取，滚过去了的行就不用算了
-    let started = false
-    const t = window.setTimeout(() => {
-      started = true
-      svc.MessageDigests(connId, need)
-        .then((got) => {
-          if (!got) return
-          setDigests((old) => {
-            const next = new Map(old)
-            for (const k in got) next.set(Number(k), got[k] as MessageDigest)
-            // 攒多了就清一次，看得见的行会重新取
-            if (next.size > 4000) {
-              digestTried.current.clear()
-              return new Map()
-            }
-            return next
-          })
-        })
-        .catch(() => undefined)
-        .finally(() => {
-          digestBusy.current = false
-          for (const seq of need) digestPending.current.delete(seq)
-        })
-    }, 40)
-    return () => {
-      window.clearTimeout(t)
-      if (!started) {
-        // 还没发出去就被新一轮的刷新打断了：把“正忙着”的标记也撤掉，不然之后再也不取了
-        for (const seq of need) digestPending.current.delete(seq)
-        digestBusy.current = false
-      }
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [connId, digestKey])
 
   // 搜索是在整棵树里搜的，搜到的主题上面几级可能都收着、树里还没有它：先把它记下来，右边的内容才找得到它
   const pickedFromSearch = useRef<NodeInfo | null>(null)
@@ -295,8 +246,6 @@ export const TopicTree = memo(function TopicTree({
   }, [searching, connId, model])
 
   useEffect(() => {
-    setDigests(new Map())
-    digestTried.current.clear()
   }, [clearSeq])
 
   /** 展开或者收起订阅列表，并记下这次的选择。 */
@@ -482,7 +431,7 @@ export const TopicTree = memo(function TopicTree({
         >
           <Switch checked={counts} onChange={(on) => saveSetting({ treeCounts: on })} label="消息数" hint="每个主题收到了多少条" />
           <Switch checked={rates} onChange={(on) => void toggleRates(on)} label="频率" hint="最近的速率。主题多、消息密时很占处理器，看完记得关" />
-          <Switch checked={last} onChange={(on) => saveSetting({ treeLast: on })} label="最新消息" hint="每一行下面显示名下最新的一条和它的变化" />
+          <Switch checked={last} onChange={(on) => saveSetting({ treeLast: on })} label="最新消息" hint="每一行下面显示名下最新的一条消息" />
           <Switch checked={!hideSys} onChange={(on) => saveSetting({ hideSysTopics: !on })} label="系统主题" hint="$ 开头的主题，是 Broker 自己的状态消息" />
         </Popover>
         {/* 一键全部收起、全部展开：有展开着的就全部收起（只留最上面一层），全都收着就把整棵树展开。面板窄时只留图标。
@@ -493,7 +442,7 @@ export const TopicTree = memo(function TopicTree({
           title={model.expanded.size <= 1 ? '全部展开：把所有主题的下级都展开' : '全部收起：只留最上面一层'}
           onClick={model.expanded.size <= 1 ? () => void expandBranch(0, '整棵树') : collapseAll}
         >
-          {model.expanded.size <= 1 ? '全部展开' : '全部收起'}
+          {model.expanded.size <= 1 ? '展开' : '折叠'}
         </Button>
       </div>
       <div className="tree-filter">
@@ -529,7 +478,6 @@ export const TopicTree = memo(function TopicTree({
             const open = model.expanded.has(node.id)
             const isSel = model.selected === node.id && node.id !== 0
             const color = levelColor(searching ? node.full.split('/').length - 1 : depth, theme, palette)
-            const d = last && node.lastSeq > 0 ? digests.get(node.lastSeq) : undefined
             const known = node.id !== 0
             // 第二行和上一行的主题名对齐：缩进、展开箭头、圆点各占的地方都算进去
             const subPad = 12 + depth * 14 + 20 + (node.own > 0 ? 11 : 0)
@@ -609,7 +557,6 @@ export const TopicTree = memo(function TopicTree({
                         {/* 翻译紧跟在消息后面：配了字段翻译的，这里直接看到“设备状态: 运行” */}
                         {node.trans && <span className="tree-trans">{node.trans}</span>}
                         {/* 变化也跟在后面，是同一行的一部分。还没取回来时先放个占位，免得新消息一来这一截先空一下 */}
-                        {d ? <DigestText d={d} /> : !digestTried.current.has(node.lastSeq) && <DigestLoading />}
                       </>
                     ) : (
                       <span className="tree-preview is-empty">{known ? '还没有消息' : '还没有收到过这个主题的消息'}</span>
@@ -673,41 +620,41 @@ export const TopicTree = memo(function TopicTree({
         </div>
       )}
 
-      {/* 当前选中的主题写全，不只有最后一段：树上的名字只显示本级，看不出它在上面的哪一层 */}
-      {selected && !searching && (
-        <div className="tree-current" title={`双击复制\n${selected.full}`}>
-          <span className="tree-current-dot" style={{ background: levelColor(selected.full.split('/').length - 1, theme, palette) }} />
-          <TopicPath topic={selected.full} className="ellipsis" />
-          <span className="spacer" />
-          <CopyButton text={selected.full} />
-          <IconButton icon="star" active={pins.includes(selected.full)} title={pins.includes(selected.full) ? '取消收藏' : '收藏主题'} onClick={() => togglePin(selected.full)} />
-          <IconButton icon="close" title="取消选中" onClick={onDeselect} />
-        </div>
-      )}
-
-      {(canSub || canList) && (
-        <div className="tree-subs-bar">
-          {canSub && (
-            <button type="button" className={'sub-toggle' + (subsOpen ? ' is-open' : '')} title={subsOpen ? '收起订阅列表' : '展开订阅列表'} onClick={toggleSubs}>
-              <Icon name={subsOpen ? 'chevronDown' : 'chevronRight'} size={12} />
-              已订阅 {subs.length}
-            </button>
-          )}
-          <span className="spacer" />
-          {canSub && (
-            <button type="button" className={'sub-chip sub-chip-add' + (adding ? ' is-on' : '')} title="添加一个订阅" onClick={() => setAdding((a) => !a)}>
-              <Icon name="plus" size={12} />
-              订阅
-            </button>
-          )}
-          {canList && (
-            <button type="button" className="sub-chip sub-chip-add" title="列出服务器上的全部主题，挑着订阅" onClick={onOpenTopics}>
-              <Icon name="list" size={12} />
-              服务器主题
-            </button>
-          )}
-        </div>
-      )}
+      {/* 底部一行把该有的信息都放进来：左边当前选中的主题（没有选中时是一句提示），右边已订阅、订阅、服务器主题 */}
+      <div className="tree-subs-bar">
+        {selected && !searching ? (
+          <div className="tree-current" title={`双击复制
+${selected.full}`}>
+            <span className="tree-current-dot" style={{ background: levelColor(selected.full.split('/').length - 1, theme, palette) }} />
+            <TopicPath topic={selected.full} className="ellipsis" />
+            <span className="spacer" />
+            <CopyButton text={selected.full} />
+            <IconButton icon="star" active={pins.includes(selected.full)} title={pins.includes(selected.full) ? '取消收藏' : '收藏主题'} onClick={() => togglePin(selected.full)} />
+            <IconButton icon="close" title="取消选中" onClick={onDeselect} />
+          </div>
+        ) : (
+          <span className="muted small ellipsis">{searching ? `搜索：${query.trim()}` : '没有选中的主题'}</span>
+        )}
+        <span className="spacer" />
+        {canSub && (
+          <button type="button" className={'sub-toggle' + (subsOpen ? ' is-open' : '')} title={subsOpen ? '收起订阅列表' : '展开订阅列表'} onClick={toggleSubs}>
+            <Icon name={subsOpen ? 'chevronDown' : 'chevronRight'} size={12} />
+            已订阅 {subs.length}
+          </button>
+        )}
+        {canSub && (
+          <button type="button" className={'sub-chip sub-chip-add' + (adding ? ' is-on' : '')} title="添加一个订阅" onClick={() => setAdding((a) => !a)}>
+            <Icon name="plus" size={12} />
+            订阅
+          </button>
+        )}
+        {canList && (
+          <button type="button" className="sub-chip sub-chip-add" title="列出服务器上的全部主题，挑着订阅" onClick={onOpenTopics}>
+            <Icon name="list" size={12} />
+            服务器主题
+          </button>
+        )}
+      </div>
 
       {menu && <ContextMenu x={menu.x} y={menu.y} items={nodeMenu(menu.node, pins.includes(menu.node.full))} onClose={() => setMenu(null)} />}
     </div>

@@ -12,7 +12,7 @@ const (
 	transMaxValues   = 200  // 列一个字段的取值时最多列多少种，超出的部分不列
 	transValueRunes  = 64   // 一个取值最多保留多少个字符
 	transTextPayload = 96   // 载荷不是 JSON 时，整个载荷的翻译最多看开头多少个字符
-	transItemGap     = "  " // 翻译出来的各项之间空两格，和变化摘要一样
+	transItemGap     = "  " // 翻译出来的各项之间空两格
 	transValueGap    = "、"  // 同一个字段在数组里有多个取值时，用顿号连起来
 )
 

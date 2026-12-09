@@ -1,14 +1,14 @@
 // 消息抽屉：显示选中主题（含它所有下级）的历史消息，新消息到达时自动接在最新的一头。
-// 默认是收着的，要看的时候再抽出来。每一行显示时间、这条消息的内容、它的翻译和它相对上一条的变化，鼠标停上去浮出完整内容。
+// 默认是收着的，要看的时候再抽出来。每一行显示时间、这条消息的内容和它的翻译，鼠标停上去浮出完整内容。
 // 默认最新的排在最上面（时间倒序），这几样显示方式都能改，改了记下来：顺序、显示不显示主题、显示不显示内容、字号、内容的长度、要不要悬浮预览。
-import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { useVirtualizer } from '@tanstack/react-virtual'
 import { loadPayload, svc } from '../api'
-import { msgBodyLineHeight, msgHeadHeight } from '../density'
+import { UI_BASE_FONT, msgBodyLineHeight, msgHeadHeight } from '../density'
 import { decodeText, fmtNum, fmtRate, fmtTime } from '../format'
 import { useStore } from '../store'
-import { type MessageDigest, type MessageInfo, type NodeInfo } from '../types'
-import { DigestLoading, DigestText, TopicPath } from './bits'
+import { MSG_FIELDS, type MessageInfo, type NodeInfo } from '../types'
+import { TopicPath } from './bits'
 import { Icon } from './Icon'
 import { ContextMenu, CopyButton, IconButton, Popover, Switch, type MenuItem } from './ui'
 
@@ -25,13 +25,15 @@ interface Props {
   onSelect: (seq: number) => void
   /** 用户要把一条消息的主题和内容填进发布表单。 */
   onReuse: (topic: string, text: string, format: string) => void
+  /** 清空当前选中主题（含下级）的消息，和主题树右键菜单里的“清空这个分支的消息”是同一件事。 */
+  onClear: () => void
 }
 
 /** 列表里最多留多少条，超过后最早的被挤出去。 */
 const MAX_ITEMS = 5000
 /** 字号能选的范围。 */
-const FONT_MIN = 11
-const FONT_MAX = 16
+/** 空列表的一个固定引用：设置里没有这一项时用它，免得每次渲染都造一个新的。 */
+const EMPTY: string[] = []
 
 /** 消息按方向筛选：全部、只看收到的、只看本机发出去的。 */
 type Direction = 'all' | 'in' | 'out'
@@ -79,23 +81,40 @@ function topicDiffText(topic: string, selected: string): string {
   return rest === '' ? '(本级)' : `~/${rest}`
 }
 
-export const MessageList = memo(function MessageList({ connId, node, selectedSeq, rates, onClose, onSelect, onReuse }: Props) {
+export const MessageList = memo(function MessageList({ connId, node, selectedSeq, rates, onClose, onSelect, onReuse, onClear }: Props) {
   const refreshMs = useStore((s) => s.settings?.uiRefreshMs ?? 250)
   const desc = useStore((s) => s.settings?.msgDesc ?? true)
   const showContent = useStore((s) => s.settings?.msgContent ?? true)
-  // 括号里的间隔显不显示（设置里的“消息间隔”开关）
-  const showGap = useStore((s) => s.settings?.msgGap ?? true)
-  // 每一行要不要标出主题。选的是父主题、或者不显示内容时，主题是非标不可的，不看这个开关
-  const showTopic = useStore((s) => s.settings?.msgTopic ?? true)
-  const font = useStore((s) => s.settings?.msgFont ?? 13)
   const density = useStore((s) => s.density)
+  // 全局字号的缩放比：界面字号 / 基准字号。行高和虚拟列表的量高都用它
+  const fontScale = useStore((s) => (s.settings?.uiFontSize ?? 14) / UI_BASE_FONT)
   // 每一行下面显示几行内容，0 表示全部（最多预览里的 240 个字符）
   const msgLines = useStore((s) => s.settings?.msgLines ?? 2)
   const saveSettings = useStore((s) => s.saveSettings)
   const clearSeq = useStore((s) => s.clears[connId] ?? 0)
   const toast = useStore((s) => s.toast)
+  // 界面上的字段哪些不显示（用户在“显示方式”里挑的），内容里的字段按 pick/hide 过滤
+  // 注意：选择器里不能写 `?? []`。store 里这一项为空时每次都返回一个新数组，zustand 分不出变化，
+  // 组件就会一遍遍地重渲染（在渲染里触发更新，React 直接报错 #185 把界面换成错误页）。先取设置对象，再从它上面读
+  const settings = useStore((s) => s.settings)
+  const hidden: readonly string[] = settings?.msgFields ?? EMPTY
+  const pickMode = settings?.msgPickMode ?? 'off'
+  const pickList: readonly string[] = settings?.msgPick ?? EMPTY
+  const noTime = hidden.includes('time')
+  const noGap = hidden.includes('gap')
+  const noTags = hidden.includes('tags')
+  const noTrans = hidden.includes('trans')
+  const noTopic = hidden.includes('topic')
+  // 主题、间隔原来各有一个开关（设置项 msgTopic、msgGap），现在并进了“显示的字段”清单：勾上就显示。
+  // 桌面端读配置时会把旧开关的状态并进清单，这里只看清单
+  const showGap = !noGap
+  // 内容字段的过滤：mode 是 pick 时内容里只留下选中的字段，hide 时把选中的去掉。在界面上对载荷的文本做
+  const fieldMode = pickMode === 'off' || pickList.length === 0 ? 'off' : (pickMode as 'pick' | 'hide')
+  const pickModeTyped = pickMode === 'pick' || pickMode === 'hide' ? pickMode : 'off'
   // 按到达的先后排着（旧的在前），显示时再按顺序设置决定要不要倒过来
   const [items, setItems] = useState<MessageInfo[]>([])
+  // 给“显示方式”里挑字段用的：最新 200 条消息的预览。按消息的流水号记下来，消息没变就不重新造数组
+  const fieldPreviews = useMemo(() => items.slice(-200).map((m) => m.preview), [items.length, items[items.length - 1]?.seq])
   const [paused, setPaused] = useState(false)
   const [filter, setFilter] = useState('')
   const [dir, setDir] = useState<Direction>('all')
@@ -103,7 +122,6 @@ export const MessageList = memo(function MessageList({ connId, node, selectedSeq
   // 用户是不是停在“最新”的那一头：时间倒序时是最上面，正序时是最下面。停在那儿时新消息来了跟着走，否则只提示有几条新消息
   const [atEdge, setAtEdge] = useState(true)
   const [unseen, setUnseen] = useState(0)
-  const [digests, setDigests] = useState<Map<number, MessageDigest>>(() => new Map())
   // 在完整内容里命中的消息：流水号 → 命中处附近的一段文字。列表里的缩略内容只有前 240 个字符，后面的字段要靠桌面端在完整载荷里找
   const [fieldHits, setFieldHits] = useState<Map<number, string>>(() => new Map())
   // “全部”行数时要显示完整内容：取回来的原文按流水号存着
@@ -112,10 +130,6 @@ export const MessageList = memo(function MessageList({ connId, node, selectedSeq
   const lastSeq = useRef(0)
   const stick = useRef(true)
   const parentRef = useRef<HTMLDivElement>(null)
-  // 正在取变化摘要的消息
-  const digestPending = useRef(new Set<number>())
-  // 取过变化摘要的消息。取过却没有结果（内容已经被淘汰）的就不再取、也不放占位
-  const digestTried = useRef(new Set<number>())
   // 换了主题、换了顺序就加一，之前发出的请求回来后对不上号就丢掉
   const gen = useRef(0)
   // 完整内容查找的代号：字敲得快时，先发出去的请求回来后对不上号就丢掉
@@ -125,8 +139,8 @@ export const MessageList = memo(function MessageList({ connId, node, selectedSeq
   const prevCount = useRef(0)
 
   // 行高跟着字号走：上面一行是时间、标签和主题，下面最多两行内容
-  const HEAD_H = msgHeadHeight(font, density)
-  const BODY_LH = msgBodyLineHeight(font, density)
+  const HEAD_H = msgHeadHeight(fontScale, density)
+  const BODY_LH = msgBodyLineHeight(fontScale, density)
   const allContent = showContent && msgLines === 0
   const ROW = showContent ? HEAD_H + BODY_LH * (msgLines || 6) + 8 : HEAD_H + 8
 
@@ -148,9 +162,6 @@ export const MessageList = memo(function MessageList({ connId, node, selectedSeq
   useEffect(() => {
     const id = node?.id ?? 0
     gen.current += 1
-    digestPending.current.clear()
-    digestTried.current.clear()
-    setDigests(new Map())
     setItems([])
     prevCount.current = 0
     setDropped(0)
@@ -233,6 +244,65 @@ export const MessageList = memo(function MessageList({ connId, node, selectedSeq
     return () => window.clearTimeout(t)
   }, [connId, filter, items])
 
+  /** 按内容字段的过滤设置处理一段预览文本：mode 是 pick 时只留下选中的字段，hide 时去掉选中的字段。
+   *  内容看着是 JSON 才动手（和发送框的着色判断同一套思路），不是 JSON 原样返回。 */
+  const filterPreview = useCallback(
+    (preview: string): string => {
+      if (fieldMode === 'off') return preview
+      const trimmed = preview.trim()
+      if (trimmed[0] !== '{' && trimmed[0] !== '[') return preview
+      let root: unknown
+      try {
+        root = JSON.parse(trimmed)
+      } catch {
+        return preview
+      }
+      if (root === null || typeof root !== 'object') return preview
+      const wanted = (path: string) => pickList.includes(path)
+      // 它上面的某一层有没有被选中
+      const parentHit = (path: string) => {
+        const parts = path.split('.')
+        for (let i = 1; i < parts.length; i++) if (wanted(parts.slice(0, i).join('.'))) return true
+        return false
+      }
+      const walk = (v: unknown, prefix: string, insideKept: boolean): unknown => {
+        if (v === null || typeof v !== 'object') return v
+        const isArray = Array.isArray(v)
+        const out: Record<string, unknown> | unknown[] = isArray ? [] : {}
+        for (const [k, val] of Object.entries(v as Record<string, unknown>)) {
+          const path = isArray ? `${prefix}[]` : prefix === '' ? k : `${prefix}.${k}`
+          // 这个键自己被选中了：pick 时整块原样保留（选中了 BatteryInfo 就连它里面的全部一起显示），hide 时整块去掉
+          if (wanted(path)) {
+            if (fieldMode === 'pick') (out as Record<string, unknown>)[k] = val
+            continue
+          }
+          // 上面的某一层被选中了：pick 时这一块本来就留着，hide 时整块去掉
+          if (insideKept || parentHit(path)) {
+            if (fieldMode === 'pick') (out as Record<string, unknown>)[k] = val
+            continue
+          }
+          // 到这里它自己和上面都没被选中：hide 时留着（它不在排除名单里，里面的还要接着筛）；
+          // pick 时它不在名单里，本身不留，只有它是对象或数组时才往里找被选中的
+          if (fieldMode === 'hide') {
+            ;(out as Record<string, unknown>)[k] = walk(val, path, false)
+            continue
+          }
+          if (val === null || typeof val !== 'object') continue
+          const inner = walk(val, path, false) as Record<string, unknown> | unknown[]
+          // 里面的东西全被挑走了，这个空壳也不留
+          if (Object.keys(inner).length === 0) continue
+          ;(out as Record<string, unknown>)[k] = inner
+        }
+        return out
+      }
+      const filtered = walk(root, '', false)
+      const text = JSON.stringify(filtered)
+      // 过滤之后什么都没剩（整个内容都被排除掉了）：显示一段占位，免得这一行空着
+      return text === '{}' || text === '[]' ? '(字段已按显示设置隐藏)' : text
+    },
+    [fieldMode, pickList],
+  )
+
   const matched = items.filter(
     (m) => (dir === 'all' || m.out === (dir === 'out')) && (q === '' || m.preview.toLowerCase().includes(q) || m.topic.toLowerCase().includes(q) || (m.trans ?? '').toLowerCase().includes(q) || fieldHits.has(m.seq)),
   )
@@ -304,45 +374,6 @@ export const MessageList = memo(function MessageList({ connId, node, selectedSeq
   }, [items.length, shown.length])
 
 
-  // 给看得见的那几行取变化摘要。摘要要解析内容，所以只算显示出来的，滚动到哪儿算到哪儿；不显示内容时不算
-  const digestKey = showContent ? virtualItems.map((v) => shown[v.index]?.seq).join(',') : ''
-  useEffect(() => {
-    if (virtualItems.length === 0) return
-    const need = virtualItems.map((v) => shown[v.index].seq).filter((seq) => !digests.has(seq) && !digestPending.current.has(seq) && !digestTried.current.has(seq))
-    if (need.length === 0) return
-    const g = gen.current
-    for (const seq of need) digestTried.current.add(seq)
-    for (const seq of need) digestPending.current.add(seq)
-    let started = false
-    // 滚动过程中稍等一下再取，滚过去了的行就不用算了
-    const t = window.setTimeout(() => {
-      started = true
-      svc.MessageDigests(connId, need)
-        .then((got) => {
-          if (!got || g !== gen.current) return
-          setDigests((old) => {
-            const next = new Map(old)
-            for (const k in got) next.set(Number(k), got[k] as MessageDigest)
-            // 攒多了就清一次，看得见的行会重新取
-            if (next.size > MAX_ITEMS + 2000) {
-              digestTried.current.clear()
-              return new Map()
-            }
-            return next
-          })
-        })
-        .catch(() => undefined)
-        .finally(() => {
-          if (g === gen.current) for (const seq of need) digestPending.current.delete(seq)
-        })
-    }, 40)
-    return () => {
-      window.clearTimeout(t)
-      if (!started) for (const seq of need) digestPending.current.delete(seq)
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [connId, digestKey])
-
   /** 取一条消息的内容文本。 */
   const payloadText = async (m: MessageInfo): Promise<string> => decodeText(await loadPayload(connId, m.seq), 'utf-8')
 
@@ -385,8 +416,6 @@ export const MessageList = memo(function MessageList({ connId, node, selectedSeq
     virtualizer.scrollToIndex(next, { align: 'auto' })
   }
 
-  // 选中的是父主题时，下面各个子主题的消息混在一起，每行标出它是哪个子主题的
-  const merged = !!node && node.children > 0
   // 每条消息和同一个主题上一条之间隔了多久。和 MQTT Explorer 的算法一样：只用客户端自己记下的接收时间相减，不看消息的内容。
   const gaps = useMemo(() => {
     const out = new Map<number, number>()
@@ -420,6 +449,8 @@ export const MessageList = memo(function MessageList({ connId, node, selectedSeq
         {node && <CopyButton text={node.full} />}
         {/* 暂停放最上面一排：翻历史消息时手不用挪到下面一排去找它 */}
         <IconButton icon={paused ? 'play' : 'pause'} active={paused} title={paused ? '继续接收新消息' : '暂停刷新，方便往上翻看'} onClick={() => setPaused((p) => !p)} />
+        {/* 清空紧跟在暂停后面：清的是当前主题（含下级）的消息，和主题树右键菜单里的那一项一样 */}
+        <IconButton icon="broom" title="清空这个主题的消息" disabled={!node || node.total === 0} onClick={onClear} />
         <span className="spacer" />
         <span className="msg-count" title={dropped > 0 ? `为了保证流畅，列表只保留最近的 ${fmtNum(MAX_ITEMS)} 条，较早的 ${fmtNum(dropped)} 条没有列出来` : undefined}>
           {q || dir !== 'all' ? `${fmtNum(shown.length)} / ${fmtNum(items.length)}` : fmtNum(items.length)}
@@ -447,19 +478,19 @@ export const MessageList = memo(function MessageList({ connId, node, selectedSeq
           <option value="in">收到</option>
           <option value="out">发出</option>
         </select>
-        {/* 顺序、主题、内容、字号、内容行数都放在这一个弹出面板里，改了就记下来 */}
-        <Popover inset icon="eye" title="显示方式：顺序、主题、内容、字号、内容行数" active={!desc || !showTopic || !showContent || !showGap || font !== 13 || msgLines !== 2} width={280}>
+        {/* 顺序、字段、内容、字号、内容行数，都放在这一个弹出面板里，改了就记下来。
+            字段就是“显示哪些”的开关，和以前的“主题”“消息间隔”两个开关是一回事（那是它们的旧写法，已经并进来了） */}
+        <Popover
+          inset
+          icon="eye"
+          title="显示方式：顺序、字段、内容、字号、内容行数"
+          active={!desc || !showContent || msgLines !== 2 || hidden.length > 0 || fieldMode !== 'off'}
+          width={300}
+        >
           <Switch checked={desc} onChange={(on) => void saveSettings({ msgDesc: on })} label="时间倒序" hint="最新的排在最上面；关掉就是最新的在最下面" />
-          <Switch checked={showTopic} onChange={(on) => void saveSettings({ msgTopic: on })} label="主题" hint="选的是父主题时，控制每一行标不标这条消息属于哪个子主题；选的是末级主题时一直只写最后一段，不受这个开关影响" />
-          <Switch checked={showGap} onChange={(on) => void saveSettings({ msgGap: on })} label="消息间隔" hint="时间前面括号里和同一个主题上一条消息隔了多久，单位是秒、保留一位小数。这个主题的第一条消息没有上一条，不写" />
-          <Switch checked={showContent} onChange={(on) => void saveSettings({ msgContent: on })} label="消息内容" hint="每一行显示内容的前一段和它的变化" />
+          <Switch checked={showContent} onChange={(on) => void saveSettings({ msgContent: on })} label="消息内容" hint="每一行显示内容的前一段" />
           <div className="settings-row">
-            <span className="settings-label">字号</span>
-            <span className="settings-step">
-              <IconButton icon="minus" title="小一号" disabled={font <= FONT_MIN} onClick={() => void saveSettings({ msgFont: font - 1 })} />
-              <b>{font}</b>
-              <IconButton icon="plus" title="大一号" disabled={font >= FONT_MAX} onClick={() => void saveSettings({ msgFont: font + 1 })} />
-            </span>
+            <span className="muted small nowrap">文字大小在 设置 → 外观 → 界面字号 里改</span>
           </div>
           <div className="settings-row">
             <span className="settings-label">内容行数</span>
@@ -469,12 +500,37 @@ export const MessageList = memo(function MessageList({ connId, node, selectedSeq
               ))}
             </select>
           </div>
+          <div className="settings-sub-title">显示的字段</div>
+          <div className="field-picks">
+            {MSG_FIELDS.map((f) => {
+              const shownField = !hidden.includes(f.id)
+              return (
+                <label key={f.id} className="field-pick" title={f.hint}>
+                  <input
+                    type="checkbox"
+                    checked={shownField}
+                    onChange={(e) => {
+                      // 主题、间隔两个勾和旧设置是同一件事：勾选状态写进 msgFields；旧的两个开关跟着勾选状态走
+                      if (f.id === 'topic') void saveSettings({ msgFields: e.target.checked ? hidden.filter((x) => x !== 'topic') : [...hidden, 'topic'], msgTopic: e.target.checked })
+                      else if (f.id === 'gap') void saveSettings({ msgFields: e.target.checked ? hidden.filter((x) => x !== 'gap') : [...hidden, 'gap'], msgGap: e.target.checked })
+                      else {
+                        const next = e.target.checked ? hidden.filter((x) => x !== f.id) : [...hidden, f.id]
+                        // 全部隐藏的话列表就什么都看不到了，至少留着时间
+                        void saveSettings({ msgFields: next.length === MSG_FIELDS.length ? MSG_FIELDS.map((x) => x.id).filter((x) => x !== 'time') : next })
+                      }
+                    }}
+                  />
+                  {f.label}
+                </label>
+              )
+            })}
+          </div>
+          <ContentFields mode={pickModeTyped} pick={pickList} previews={fieldPreviews} onChange={(mode, list) => void saveSettings({ msgPickMode: mode, msgPick: list })} />
         </Popover>
       </div>
 
       <div
         className="msg-body"
-        style={{ fontSize: font }}
         ref={parentRef}
         tabIndex={0}
         onKeyDown={onKey}
@@ -491,15 +547,14 @@ export const MessageList = memo(function MessageList({ connId, node, selectedSeq
         <div style={{ height: virtualizer.getTotalSize(), position: 'relative' }}>
           {virtualItems.map((row) => {
             const m = shown[row.index]
-            const d = showContent ? digests.get(m.seq) : undefined
             // 完整内容里命中时用桌面端给的那一段，命中处才看得见；否则显示缩略内容
-            const body = showContent ? (allContent ? fullTexts.get(m.seq) ?? m.preview ?? '(空)' : fieldHits.get(m.seq) || snippet(m.preview || '(空)')) : ''
+            const body = showContent ? (allContent ? filterPreview(fullTexts.get(m.seq) ?? m.preview ?? '(空)') : fieldHits.get(m.seq) || snippet(filterPreview(m.preview || '(空)'))) : ''
             // 主题这一格：和选中的主题比一比。一样（选的是末级主题）只写最后一段；
             // 不一样（选的是父主题）把公共的前缀折成 ~/，只写多出来的那一段，例如选中 thing/product、消息
-            // thing/product/1581/osd 时写 ~/1581/osd。末级主题的简化一直显示（标题里已经有完整的主题），
-            // 不受这个开关影响；开关管的是选父主题时标不标子主题。不显示内容时一定要标，不然一行只剩时间
+            // thing/product/1581/osd 时写 ~/1581/osd
             const topicText = topicDiffText(m.topic, node?.full ?? '')
-            const needTopic = !showContent || !merged || showTopic
+            // 主题那格显不显示：“显示的字段”里取消了主题就不标（标题里仍有完整主题）。不显示内容时一定要标，不然一行只剩时间
+            const needTopic = !showContent || !noTopic
             return (
               <div
                 key={m.seq}
@@ -521,20 +576,22 @@ export const MessageList = memo(function MessageList({ connId, node, selectedSeq
                       <HitText text={topicText} q={q} />
                     </span>
                   )}
-                  {m.qos > 0 && <span className="tag">q{m.qos}</span>}
-                  {m.retain && <span className="tag tag-retain">R</span>}
-                  {m.out && <span className="tag tag-out">发出</span>}
+                  {!noTags && m.qos > 0 && <span className="tag">q{m.qos}</span>}
+                  {!noTags && m.retain && <span className="tag tag-retain">R</span>}
+                  {!noTags && m.out && <span className="tag tag-out">发出</span>}
                   <span className="spacer" />
                   {/* 和同一个主题上一条消息之间隔了多久，写在时间前面的括号里（见 gapText）。这个主题的第一条消息没有上一条，
-                      不写；显不显示看设置里的“消息间隔”开关 */}
+                      不写；显不显示看设置里的“消息间隔”开关，或者在“显示方式”里把“间隔”这一字段藏掉 */}
                   {showGap && gaps.has(m.seq) && (
                     <span className="msg-gap" title="和同一个主题上一条消息之间隔了多久">
                       (-{gapText(gaps.get(m.seq)!)})
                     </span>
                   )}
-                  <span className="msg-time" title={new Date(m.recvAt).toLocaleString()}>
-                    {fmtTime(m.recvAt, true)}
-                  </span>
+                  {!noTime && (
+                    <span className="msg-time" title={new Date(m.recvAt).toLocaleString()}>
+                      {fmtTime(m.recvAt, true)}
+                    </span>
+                  )}
                   <CopyButton text={m.topic} />
                   <IconButton
                     icon="copyText"
@@ -548,18 +605,18 @@ export const MessageList = memo(function MessageList({ connId, node, selectedSeq
                     }}
                   />
                 </div>
-                {/* 第二块：内容，最多显示设置的行数（选“全部”时不限，按完整内容换行），后面跟着翻译和变化摘要；过滤时只显示命中处附近的一段 */}
+                {/* 第二块：内容，最多显示设置的行数（选“全部”时不限，按完整内容换行），后面跟着翻译；过滤时只显示命中处附近的一段。
+                    内容字段按“显示方式”里的设置过滤（只显示选中的，或者去掉选中的）；翻译也是可以单独藏掉的字段 */}
                 {showContent && (
                   <div className={'msg-main' + (allContent ? ' is-all' : '')} style={allContent ? undefined : { WebkitLineClamp: msgLines }}>
                     <span className="msg-text">
                       <HitText text={body} q={q} />
                     </span>
-                    {m.trans && (
+                    {!noTrans && m.trans && (
                       <span className="msg-trans" title={m.trans}>
                         <HitText text={m.trans} q={q} />
                       </span>
                     )}
-                    {d ? <DigestText d={d} /> : !digestTried.current.has(m.seq) && <DigestLoading />}
                   </div>
                 )}
               </div>
@@ -579,3 +636,89 @@ export const MessageList = memo(function MessageList({ connId, node, selectedSeq
     </div>
   )
 })
+
+/** ContentFields 是“显示方式”里管内容字段的那个块：内容是 JSON 时，可以只显示选中的字段，或者把选中的去掉。
+ *  字段从当前列表里的消息的预览自动收集（保留出现的先后），也允许手敲（回车加一个）。 */
+function ContentFields({ mode, pick, previews, onChange }: { mode: 'off' | 'pick' | 'hide'; pick: readonly string[]; previews: string[]; onChange: (mode: 'off' | 'pick' | 'hide', list: string[]) => void }) {
+  // 从预览里收集字段：最新的 200 条里出现过的路径，按出现的先后
+  const known = useMemo(() => {
+    const seen: string[] = []
+    const has = new Set<string>()
+    const add = (p: string) => {
+      if (!has.has(p)) {
+        has.add(p)
+        seen.push(p)
+      }
+    }
+    for (const raw of previews) {
+      const t = raw.trim()
+      if (t[0] !== '{') continue
+      let root: unknown
+      try {
+        root = JSON.parse(t)
+      } catch {
+        continue
+      }
+      const walk = (v: unknown, prefix: string, depth: number) => {
+        if (depth > 4) return
+        if (v === null || typeof v !== 'object') return
+        const isArray = Array.isArray(v)
+        for (const [k, val] of Object.entries(v as Record<string, unknown>)) {
+          const path = isArray ? `${prefix}[]` : prefix === '' ? k : `${prefix}.${k}`
+          add(path)
+          walk(val, path, depth + 1)
+        }
+      }
+      walk(root, '', 0)
+      if (seen.length >= 120) break
+    }
+    return seen
+  }, [previews])
+
+  const [typing, setTyping] = useState('')
+  const toggle = (path: string) => {
+    const next = pick.includes(path) ? pick.filter((x) => x !== path) : [...pick, path]
+    // 勾选、取消勾选都不改模式；模式只由上面那个下拉框决定。一个都没勾时不起过滤作用
+    onChange(mode, next)
+  }
+  return (
+    <div className="content-fields">
+      <div className="settings-sub-title">内容里的字段</div>
+      <div className="settings-row">
+        <select className="input input-sm" value={mode} onChange={(e) => onChange(e.target.value as 'off' | 'pick' | 'hide', [...pick])}>
+          <option value="off">不过滤</option>
+          <option value="pick">只显示选中的</option>
+          <option value="hide">排除选中的</option>
+        </select>
+        <span className="muted small nowrap">{mode === 'off' ? '内容是 JSON 时可以按字段筛' : pick.length > 0 ? `已选 ${pick.length} 个` : '在下面勾选字段'}</span>
+        {pick.length > 0 && <IconButton icon="broom" title="清空选中的字段" onClick={() => onChange('off', [])} />}
+      </div>
+      {mode !== 'off' && (
+        <>
+          <div className="content-fields-list">
+            {known.length === 0 && <div className="muted small">当前消息的内容不是 JSON，或者还没有消息。</div>}
+            {known.map((p) => (
+              <label key={p} className={'field-pick' + (pick.includes(p) ? ' is-on' : '')} title={p}>
+                <input type="checkbox" checked={pick.includes(p)} onChange={() => toggle(p)} />
+                <span className="mono ellipsis">{p}</span>
+              </label>
+            ))}
+          </div>
+          <input
+            className="input input-sm content-fields-input"
+            placeholder="字段路径，回车加上"
+            value={typing}
+            onChange={(e) => setTyping(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && typing.trim() !== '') {
+                toggle(typing.trim())
+                setTyping('')
+              }
+              if (e.key === 'Escape') setTyping('')
+            }}
+          />
+        </>
+      )}
+    </div>
+  )
+}

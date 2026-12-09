@@ -19,18 +19,21 @@
   --ok: #22c55e;
   --warn: #f59e0b;
   --err: #ef4444;
-  --j-key: #93c5fd;
-  --j-string: #86efac;
-  --j-number: #fcd34d;
-  --j-bool: #f0abfc;
+  --j-key: #7ea9da;
+  --j-string: #60ad7c;
+  --j-number: #be9f38;
+  --j-bool: #bd86c7;
   --j-null: #a1a1aa;
   --j-punct: #71717a;
+  /* 换算过来的时间戳：青色，和括号是一族的，但更亮一点，看得出它是从别的值换来的 */
+  --j-time: #4cafbc;
   --diff-add: rgba(34, 197, 94, 0.18);
   --diff-del: rgba(239, 68, 68, 0.18);
   --shadow: 0 12px 32px rgba(0, 0, 0, 0.5);
   --zebra: rgba(255, 255, 255, 0.04);
   /* 消息列表的斑马纹比别处深一点，一行一行才分得清。深色底上用中性色，浅色底上带一点强调色 */
   --msg-zebra: rgba(255, 255, 255, 0.07);
+  --msg-time: #a8b2c0;
   --mono: 'Cascadia Mono', 'JetBrains Mono', Consolas, 'Courier New', monospace;
   color-scheme: dark;
 }
@@ -58,11 +61,13 @@
   --j-bool: #a21caf;
   --j-null: #71717a;
   --j-punct: #a1a1aa;
+  --j-time: #0e7490;
   --diff-add: rgba(22, 163, 74, 0.16);
   --diff-del: rgba(220, 38, 38, 0.14);
   --shadow: 0 12px 32px rgba(0, 0, 0, 0.2);
   --zebra: rgba(0, 0, 0, 0.04);
   --msg-zebra: rgb(var(--accent-rgb) / 0.07);
+  --msg-time: #556070;
   --mono: 'Cascadia Mono', 'JetBrains Mono', Consolas, 'Courier New', monospace;
   color-scheme: light;
 }
@@ -78,9 +83,9 @@
    所以几套看起来是同一个风格。强调色在深色底上都够亮、在浅色底上都够深；深色底上的强调色比较亮，压在上面的字改用深色（--accent-fg）。 */
 :root[data-palette='teal'],
 :root[data-palette='teal'][data-theme='dark'] {
-  --accent: #2dd4bf;
+  --accent: #24b09f;
   --accent-fg: #062a25;
-  --accent-rgb: 45 212 191;
+  --accent-rgb: 36 176 159;
 }
 
 :root[data-palette='teal'][data-theme='light'] {
@@ -104,15 +109,70 @@
 
 :root[data-palette='green'],
 :root[data-palette='green'][data-theme='dark'] {
-  --accent: #34d399;
+  --accent: #2ab281;
   --accent-fg: #052e1c;
-  --accent-rgb: 52 211 153;
+  --accent-rgb: 42 178 129;
 }
 
 :root[data-palette='green'][data-theme='light'] {
   --accent: #065f46;
   --accent-fg: #ffffff;
   --accent-rgb: 6 95 70;
+}
+
+/* 下面四套带代码的语法色（IDEA、VS Code、One Dark、GitHub），跟着色系一起换。
+   语法色由 palette.ts 的 applySyntaxColors 按深浅写到根元素的内联样式上，这里只管强调色；
+   层级色在 palette.ts 的 levels 里，代码着色在 syntax 里，设置窗口里选上就能预览。 */
+:root[data-palette='idea'],
+:root[data-palette='idea'][data-theme='dark'] {
+  --accent: #589df6;
+  --accent-fg: #0b1f3d;
+  --accent-rgb: 88 157 246;
+}
+
+:root[data-palette='idea'][data-theme='light'] {
+  --accent: #2f68d9;
+  --accent-fg: #ffffff;
+  --accent-rgb: 47 104 217;
+}
+
+:root[data-palette='vsc'],
+:root[data-palette='vsc'][data-theme='dark'] {
+  --accent: #4ea3f4;
+  --accent-fg: #06203a;
+  --accent-rgb: 78 163 244;
+}
+
+:root[data-palette='vsc'][data-theme='light'] {
+  --accent: #005fb8;
+  --accent-fg: #ffffff;
+  --accent-rgb: 0 95 184;
+}
+
+:root[data-palette='one'],
+:root[data-palette='one'][data-theme='dark'] {
+  --accent: #61afef;
+  --accent-fg: #0d2137;
+  --accent-rgb: 97 175 239;
+}
+
+:root[data-palette='one'][data-theme='light'] {
+  --accent: #396eb6;
+  --accent-fg: #ffffff;
+  --accent-rgb: 57 110 182;
+}
+
+:root[data-palette='github'],
+:root[data-palette='github'][data-theme='dark'] {
+  --accent: #6e9ef1;
+  --accent-fg: #0d1f3d;
+  --accent-rgb: 110 158 241;
+}
+
+:root[data-palette='github'][data-theme='light'] {
+  --accent: #0969da;
+  --accent-fg: #ffffff;
+  --accent-rgb: 9 105 218;
 }
 
 /* ---------- 布局密度 ----------
@@ -161,8 +221,8 @@ body,
 }
 
 body {
-  font-family: -apple-system, 'Segoe UI', 'Microsoft YaHei UI', 'Microsoft YaHei', 'PingFang SC', 'Noto Sans CJK SC', sans-serif;
-  font-size: 13px;
+  font-family: var(--ui-font, -apple-system), 'Segoe UI', 'Microsoft YaHei UI', 'Microsoft YaHei', 'PingFang SC', 'Noto Sans CJK SC', sans-serif;
+  font-size: calc(14px * var(--font-scale));
   line-height: 1.5;
   color: var(--fg);
   background: var(--canvas);
@@ -181,7 +241,7 @@ body {
 
 .mono {
   font-family: var(--mono);
-  font-size: 12px;
+  font-size: calc(12px * var(--font-scale));
 }
 
 input,
@@ -218,7 +278,7 @@ pre {
 }
 
 .small {
-  font-size: 12px;
+  font-size: calc(12px * var(--font-scale));
 }
 
 .err-text {
@@ -341,7 +401,7 @@ pre {
   padding: 0 11px;
   border: 1px solid var(--line);
   border-radius: 8px;
-  font-size: 12.5px;
+  font-size: calc(12.5px * var(--font-scale));
   transition: background 0.12s, border-color 0.12s, color 0.12s;
   background: var(--card);
   color: var(--fg);
@@ -499,6 +559,13 @@ summary.btn {
 }
 
 /* 下拉框：去掉系统自带的样子，换成和输入框一致的边框，右边画一个小箭头 */
+/* 下拉框展开的列表是操作系统画的：color-scheme 决定它是深是浅，option 的颜色也写一份，
+   免得深色主题里弹出来一整块白（用户截图里的样子） */
+select.input option {
+  background: var(--card);
+  color: var(--fg);
+}
+
 select.input {
   appearance: none;
   padding-right: 26px;
@@ -538,7 +605,7 @@ select.input:focus {
 }
 
 .field-label {
-  font-size: 12px;
+  font-size: calc(12px * var(--font-scale));
   color: var(--fg-1);
 }
 
@@ -633,7 +700,7 @@ select.input:focus {
   border-radius: 5px;
   background: var(--bg-3);
   color: var(--fg-1);
-  font-size: 11px;
+  font-size: calc(11px * var(--font-scale));
 }
 
 .tag-retain {
@@ -649,7 +716,7 @@ select.input:focus {
   border-radius: 9px;
   background: var(--bg-3);
   color: var(--fg-1);
-  font-size: 11px;
+  font-size: calc(11px * var(--font-scale));
   font-weight: 500;
 }
 
@@ -725,7 +792,7 @@ select.input:focus {
 }
 
 .palette-name {
-  font-size: 12.5px;
+  font-size: calc(12.5px * var(--font-scale));
 }
 
 /* 设置里显示数据目录的几行：路径占满剩下的宽度 */
@@ -786,7 +853,7 @@ select.input:focus {
   flex: 1 1 300px;
   min-width: 0;
   color: var(--fg-2);
-  font-size: 12px;
+  font-size: calc(12px * var(--font-scale));
   line-height: 1.5;
 }
 
@@ -811,6 +878,22 @@ select.input:focus {
   line-height: 1.6;
 }
 
+/* 服务器主题窗口里的说明：一条一行，带小圆点和缩进，比一大段灰字清楚 */
+.topics-intro {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.topics-intro-item {
+  padding-left: 14px;
+}
+
+.topics-intro-item::before {
+  content: '·';
+  margin-right: 5px;
+}
+
 .form-note {
   margin: 2px 0 0 136px;
 }
@@ -819,7 +902,7 @@ select.input:focus {
   padding: 0 4px;
   border-radius: 3px;
   background: var(--bg-3);
-  font-size: 12px;
+  font-size: calc(12px * var(--font-scale));
 }
 
 /* 提示条：黄色是警告，红色是错误 */
@@ -831,7 +914,7 @@ select.input:focus {
   padding: 8px 10px;
   border: 1px solid transparent;
   border-radius: 10px;
-  font-size: 12.5px;
+  font-size: calc(12.5px * var(--font-scale));
   user-select: text;
 }
 
@@ -860,7 +943,7 @@ select.input:focus {
   gap: 6px;
   margin: 8px 0 0 136px;
   color: var(--fg-2);
-  font-size: 12px;
+  font-size: calc(12px * var(--font-scale));
 }
 
 .example {
@@ -870,7 +953,7 @@ select.input:focus {
   border-radius: 11px;
   background: var(--card);
   color: var(--fg-1);
-  font-size: 12px;
+  font-size: calc(12px * var(--font-scale));
   cursor: pointer;
 }
 
@@ -986,6 +1069,35 @@ select.input:focus {
   border-color: var(--fg);
 }
 
+/* 颜色改成一格带色块的下拉：一排圆点太占地方 */
+.color-select {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.color-select .input {
+  width: auto;
+  min-width: 84px;
+}
+
+.color-dot {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+}
+
+/* 打开编辑窗口时自动整理过请求头，在请求头下面说一声整理了什么 */
+.tidy-note {
+  margin-top: 8px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  background: var(--accent-soft);
+  color: var(--fg-1);
+  line-height: 1.5;
+}
+
 .test-box {
   margin-top: 14px;
   padding: 10px;
@@ -1000,9 +1112,40 @@ select.input:focus {
 
 .test-summary {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   gap: 8px;
   margin-bottom: 6px;
+}
+
+.test-summary-icon {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  min-height: 20px;
+}
+
+.test-summary-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  column-gap: 8px;
+  row-gap: 2px;
+}
+
+/* 测试失败时的说明可能很长（服务器返回的一整句英文），在它自己那一列里折行，不撑破对话框 */
+.test-summary-text b {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  line-height: 1.5;
+}
+
+.test-summary-text .muted {
+  flex: none;
+  white-space: nowrap;
 }
 
 .test-report.bad .test-summary {
@@ -1012,7 +1155,7 @@ select.input:focus {
 .test-steps {
   width: 100%;
   border-collapse: collapse;
-  font-size: 12px;
+  font-size: calc(12px * var(--font-scale));
 }
 
 .test-steps td {
@@ -1020,6 +1163,13 @@ select.input:focus {
   border-top: 1px solid var(--line);
   vertical-align: top;
   user-select: text;
+}
+
+/* 失败的那一栏是服务器返回的原话，可能很长：让它按词边界折行，别把表格撑出对话框 */
+.test-steps td:last-child {
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  white-space: pre-wrap;
 }
 
 .step-name {
@@ -1087,7 +1237,7 @@ select.input:focus {
   background: var(--bg);
   color: var(--fg-1);
   font-family: var(--mono);
-  font-size: 12.5px;
+  font-size: calc(12.5px * var(--font-scale));
   cursor: pointer;
   transition: background 0.12s, color 0.12s, border-color 0.12s;
 }
@@ -1114,7 +1264,7 @@ select.input:focus {
 .point-table {
   width: 100%;
   border-collapse: collapse;
-  font-size: 12.5px;
+  font-size: calc(12.5px * var(--font-scale));
 }
 
 .point-table th {
@@ -1187,7 +1337,7 @@ select.input:focus {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  font-size: 12px;
+  font-size: calc(12px * var(--font-scale));
   color: var(--fg-1);
   white-space: nowrap;
 }
@@ -1213,7 +1363,7 @@ select.input:focus {
 .import-table {
   width: 100%;
   border-collapse: collapse;
-  font-size: 12px;
+  font-size: calc(12px * var(--font-scale));
   margin: 8px 0;
 }
 
@@ -1360,14 +1510,14 @@ select.input:focus {
   flex: 1 1 0;
   min-width: 0;
   color: var(--fg-2);
-  font-size: 12px;
+  font-size: calc(12px * var(--font-scale));
 }
 
 .conn-side {
   flex: none;
   display: flex;
   align-items: center;
-  font-size: 12px;
+  font-size: calc(12px * var(--font-scale));
 }
 
 .test-mark.ok {
@@ -1392,7 +1542,7 @@ select.input:focus {
   border-radius: 8px;
   background: var(--card);
   color: var(--fg-1);
-  font-size: 12.5px;
+  font-size: calc(12.5px * var(--font-scale));
   font-weight: 600;
   user-select: none;
 }
@@ -1446,7 +1596,7 @@ select.input:focus {
   flex: none;
   padding: 6px 14px;
   border-top: 1px solid var(--line);
-  font-size: 12px;
+  font-size: calc(12px * var(--font-scale));
 }
 
 .menu {
@@ -1503,6 +1653,75 @@ select.input:focus {
   padding: 0 4px 0 2px;
   overflow-x: auto;
   overflow-y: hidden;
+}
+
+/* ---------- 页签栏上的连接列表弹出面板 ----------
+   连接列表收进了页签栏：点“连接”按钮弹出整个列表（新建、分组、导入导出、拖动排序、右键菜单、悬浮卡片都在里面），
+   点外面或者按 Esc 收起。平时它不占一列，那一块的宽度让给主题树和消息。 */
+
+.conn-pop-anchor {
+  position: relative;
+  flex: none;
+  display: inline-flex;
+}
+
+.conn-pop-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 28px;
+  padding: 0 9px;
+  border-radius: 8px;
+  font-weight: 500;
+  white-space: nowrap;
+  /* 一直带着强调色的淡底和描边：这是顶栏上最重要的按钮，要让用户一眼看到（用户 2026-12-09 要求“高亮一点”） */
+  background: var(--accent-soft);
+  color: var(--accent);
+  border: 1px solid rgb(var(--accent-rgb) / 0.35);
+}
+
+.conn-pop-btn:hover {
+  background: rgb(var(--accent-rgb) / 0.28);
+}
+
+.conn-pop-btn .conn-pop-label {
+  font-size: calc(12.5px * var(--font-scale));
+}
+
+/* 有连接正在连着时的小圆点，贴在文字右边 */
+.conn-pop-live {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--live);
+}
+
+.conn-pop {
+  position: absolute;
+  top: calc(100% + 8px);
+  left: 0;
+  z-index: 60;
+  width: 352px;
+  display: flex;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--card);
+  box-shadow: var(--shadow);
+  overflow: hidden;
+}
+
+/* 列表本身填满这个面板：它原来在抽屉里是撑满父容器的，这里给它一个明确的高度 */
+.conn-pop > .conn-page {
+  width: 100%;
+  min-height: 300px;
+}
+
+/* 窗口特别窄时面板靠左贴边，不伸出窗口 */
+@media (max-width: 420px) {
+  .conn-pop {
+    width: calc(100vw - 16px);
+  }
 }
 
 /* 页签右边的加号：新建一个空白页签 */
@@ -1567,7 +1786,7 @@ select.input:focus {
   color: var(--fg-2);
   cursor: pointer;
   line-height: 1;
-  font-size: 14px;
+  font-size: calc(14px * var(--font-scale));
 }
 
 .tab-close:hover {
@@ -1643,7 +1862,7 @@ select.input:focus {
 }
 
 .crash-title {
-  font-size: 16px;
+  font-size: calc(16px * var(--font-scale));
   font-weight: 600;
 }
 
@@ -1656,7 +1875,7 @@ select.input:focus {
   border-radius: 10px;
   background: var(--card);
   color: var(--err);
-  font-size: 12px;
+  font-size: calc(12px * var(--font-scale));
   text-align: left;
   user-select: text;
 }

@@ -3,12 +3,13 @@ import { useEffect } from 'react'
 import { Events, System, Window } from '@wailsio/runtime'
 import { CaptionButtons } from './components/CaptionButtons'
 import { ConnectionDialog } from './components/ConnectionDialog'
+import { ConnPopover } from './components/ConnPopover'
 import { HomeView } from './components/HomeView'
 import { SettingsDialog } from './components/SettingsDialog'
 import { SessionView } from './components/SessionView'
 import { ConnHoverCard } from './components/ConnectionList'
 import { Icon } from './components/Icon'
-import { ConnectionIcon, ConfirmHost, HoverCard, IconButton, useHoverAnchor } from './components/ui'
+import { ConfirmHost, HoverCard, IconButton, useHoverAnchor } from './components/ui'
 import { focusSearch } from './search'
 import { useStore } from './store'
 import type { Layout } from './types'
@@ -97,6 +98,8 @@ export default function App() {
           }
         }}
       >
+        {/* 连接列表收进了页签栏：点这一下弹出整个连接列表（新建、分组、导入导出、双击打开都在里面），不再占一列 */}
+        <ConnPopover />
         {tabs.length === 0 && (
           <>
             <span className="topbar-brand" />
@@ -111,7 +114,7 @@ export default function App() {
           <div className="tabbar">
             {tabs.map((id) => {
               const c = connections.find((x) => x.id === id)
-              return <Tab key={id} id={id} name={c?.name ?? (id.startsWith('new:') ? '新建页签' : id)} icon={c?.icon ?? (id.startsWith('new:') ? 'plus' : '')} color={c?.color ?? ''} active={id === activeTab} onPick={() => setActiveTab(id)} onClose={() => void closeTab(id)} />
+              return <Tab key={id} id={id} name={c?.name ?? (id.startsWith('new:') ? '新建页签' : id)} icon={c?.icon ?? ''} color={c?.color ?? ''} active={id === activeTab} onPick={() => setActiveTab(id)} onClose={() => void closeTab(id)} />
             })}
             <button type="button" className="tab-add" title="新建页签" onClick={newTab}>
               <Icon name="plus" size={13} />
@@ -172,7 +175,6 @@ function Tab({ id, name, icon, color, active, onPick, onClose }: TabProps) {
   return (
     <>
       <div className={'tab' + (active ? ' is-active' : '') + ` tab-${state}`} onClick={onPick} {...hover.bind}>
-        <ConnectionIcon icon={icon} color={color} size={14} />
         <span className="tab-name ellipsis">{name}</span>
         <button
           type="button"

@@ -236,7 +236,7 @@ export function LogPanel({ connId, onOpenClients }: Props) {
         </div>
         <IconButton icon="arrowDown" active={follow} title={follow ? '来了新日志自动滚到最下面，点一下不再自动滚' : '来了新日志不自动滚动，点一下改成自动滚到最下面'} onClick={() => setFollow((v) => !v)} />
         <IconButton icon="broom" title="清空这条连接的日志" onClick={() => void clear()} />
-        <IconButton icon="export" title="把日志存成文本文件" onClick={() => void save()} />
+        <IconButton icon="download" title="把日志存成文本文件" onClick={() => void save()} />
       </div>
       <div
         className="log-body"

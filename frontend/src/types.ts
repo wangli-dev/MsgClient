@@ -2,7 +2,7 @@
 import type {
   Connection, MQTTConfig, WSConfig, BrokerAPI, KafkaConfig, KafkaTopic, Subscription, Settings, SessionInfo, SessionStats,
   MessageInfo, MessagePage, MessageDetail, PublishRequest, PublishRecord, KV, TestRecord, TreeSummary, ExplorerConnection, ExportRequest,
-  Layout, BranchLevel, MessageDigest, RecordOptions, RecordState, ClientInfo, SelfClient, ClientList, DataDirs,
+  Layout, BranchLevel, RecordOptions, RecordState, ClientInfo, SelfClient, ClientList, DataDirs,
   Highlight, BrokerTopic, BrokerTopicList, BrokerAPITest, BrokerOverview, BrokerNode, BrokerAlarm, LogEntry, LogPage, TraceState,
   MQTTXConnection, MQTTXImportResult, SerialConfig, ModbusConfig, ModbusPoint,
 } from '../bindings/github.com/wangli-dev/MsgClient/internal/app/models'
@@ -13,7 +13,7 @@ export type {
   Connection, MQTTConfig, WSConfig, BrokerAPI, KafkaConfig, KafkaTopic, Subscription, Settings, SessionInfo, SessionStats,
   MessageInfo, MessagePage, MessageDetail, PublishRequest, PublishRecord, KV, TestRecord, TreeSummary,
   NodeInfo, CaptureFilter, StoreConfig, ProbeReport, ProbeStep, TLSConfig, ExplorerConnection,
-  TopicStats, FieldStat, FieldPoint, ValueCount, FieldInfo, ExportRequest, Layout, BranchLevel, MessageDigest,
+  TopicStats, FieldStat, FieldPoint, ValueCount, FieldInfo, ExportRequest, Layout, BranchLevel,
   RecordOptions, RecordState, ClientInfo, SelfClient, ClientList, DataDirs,
   Highlight, BrokerTopic, BrokerTopicList, BrokerAPITest, BrokerOverview, BrokerNode, BrokerAlarm, LogEntry, LogPage, TraceState,
   MQTTXConnection, MQTTXImportResult, SerialConfig, ModbusConfig, ModbusPoint,
@@ -36,6 +36,15 @@ export function panelSize(saved: number | undefined | null, fallback: number, lo
   const v = saved && saved > 0 ? saved : fallback
   return Math.min(hi, Math.max(lo, v))
 }
+
+/** 消息列表一行上能单独显示或隐藏的几个界面元素。id 存在设置项 msgFields 里（存的是“不显示哪些”）。 */
+export const MSG_FIELDS = [
+  { id: 'time', label: '时间', hint: '收到这条消息的时刻，写到毫秒' },
+  { id: 'gap', label: '间隔', hint: '时间前面括号里和同一个主题上一条消息隔了多久' },
+  { id: 'topic', label: '主题', hint: '每一行标出这条消息属于哪个主题' },
+  { id: 'tags', label: '标签', hint: 'QoS、retain（R）、本机发出（发出）这几个小标签' },
+  { id: 'trans', label: '翻译', hint: '配了字段翻译时，翻译出来的说明' },
+] as const
 
 /** 连接图标可选的颜色。冷色排在前面，红、橙、黄这类告警色排在后面，免得一上来就挑到刺眼的。 */
 export const COLORS = [
@@ -269,4 +278,53 @@ export function textToLines(text: string): string[] {
     .split('\n')
     .map((line) => line.trim())
     .filter((line) => line !== '')
+}
+
+/** 子协议一栏里多个用逗号分隔，换行也认。 */
+export function splitProtocols(text: string): string[] {
+  return text
+    .split(/[\n,]/)
+    .map((s) => s.trim())
+    .filter((s) => s !== '')
+}
+
+/** WebSocket 握手里由程序自己生成的请求头。用户填了不生效，还会和程序生成的冲突，保存前直接去掉。 */
+const WS_RESERVED_HEADERS = new Set(['connection', 'upgrade', 'host', 'sec-websocket-key', 'sec-websocket-version', 'sec-websocket-extensions', 'sec-websocket-accept'])
+
+/** 整理 WebSocket 的额外请求头，打开编辑窗口、请求头填完和保存时都用它，和桌面端的规则一致。
+ *  Sec-WebSocket-Protocol 是握手时协商子协议用的，不是普通请求头：填在额外请求头里客户端就没有声明子协议，
+ *  服务器回什么都会报协议违规。这里把它的值并进子协议（原有的在前、并进来的在后，重复的只留一个），
+ *  握手专用的其他头去掉。headers 保持原来的顺序。
+ *  这两类行还没填值的先原样留着：用户常常先写名称再写值，刚写完名称就把那一行拿走，输入框会跟着消失。
+ *  空值的行留着也没有影响，保存时桌面端会去掉。 */
+export function tidyWsHeaders(headers: KV[] | null | undefined, subs: readonly string[] | null | undefined = []): { headers: KV[]; subs: string[]; moved: number; dropped: number } {
+  const kept: KV[] = []
+  const out: string[] = []
+  let moved = 0
+  let dropped = 0
+  const push = (s: string) => {
+    const v = s.trim()
+    if (v !== '' && !out.includes(v)) out.push(v)
+  }
+  for (const s of subs ?? []) push(s)
+  for (const kv of headers ?? []) {
+    const key = kv.key.trim().toLowerCase()
+    if (key === 'sec-websocket-protocol') {
+      if (kv.value.trim() === '') {
+        kept.push(kv)
+        continue
+      }
+      for (const part of kv.value.split(',')) push(part)
+      moved++
+    } else if (key !== '' && WS_RESERVED_HEADERS.has(key)) {
+      if (kv.value.trim() === '') {
+        kept.push(kv)
+        continue
+      }
+      dropped++
+    } else {
+      kept.push(kv)
+    }
+  }
+  return { headers: kept, subs: out, moved, dropped }
 }

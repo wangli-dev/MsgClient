@@ -125,7 +125,7 @@ func (p *Pipeline) process(env *Envelope) {
 	if tr := p.trans.Load(); tr != nil {
 		env.Trans = tr.Translate(env.Addr, env.Payload)
 	}
-	// 流水号要先于主题树分配：树上的节点要记下名下最新一条消息的流水号，界面用它取内容和变化摘要
+	// 流水号要先于主题树分配：树上的节点要记下名下最新一条消息的流水号，界面用它取内容
 	seq := p.store.NextSeq()
 	leaf := p.tree.Add(env.Addr, env.Retain, len(env.Payload), preview, env.Trans, env.RecvAt, seq)
 	p.store.Add(env, leaf, seq, preview, format)

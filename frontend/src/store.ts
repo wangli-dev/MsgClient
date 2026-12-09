@@ -1,6 +1,7 @@
 // 全局状态：连接列表、页签、会话状态、各个会话开着哪些抽屉、弹窗和提示，以及界面布局的记住和恢复。
 import { create } from 'zustand'
 import { dropPayloads, errMsg, onEvent, svc } from './api'
+import { applySyntaxColors } from './palette'
 import { dropTree } from './tree'
 import type { Connection, Layout, ProbeReport, SessionInfo, Settings } from './types'
 
@@ -68,7 +69,7 @@ export interface StoreState {
   refreshConnections: () => Promise<void>
   applyTheme: () => void
   /** 设置窗口里选了配色主题、布局密度时先换给用户看，不动保存着的设置 */
-  previewLook: (patch: { palette?: string; density?: string }) => void
+  previewLook: (patch: { palette?: string; density?: string; uiFont?: string; uiFontSize?: number }) => void
   setTheme: (theme: string) => Promise<void>
   openTab: (id: string) => Promise<void>
   /** 新建一个空白页签：页签里是连接列表，双击一条连接就在这个页签里打开。 */
@@ -183,17 +184,33 @@ export const useStore = create<StoreState>((set, get) => ({
     const st = get().settings
     const theme = resolveTheme(st?.theme ?? 'system')
     document.documentElement.dataset.theme = theme
+    // 界面字体和字号：字号是基准磅数，样式表里所有文字按它等比缩放；字体认识几种预设，其它的当作用户填的字体名
+    const font = st?.uiFont ?? 'default'
+    const family = font === 'default' ? '' : font === 'yahei' ? "'Microsoft YaHei UI'" : font === 'simhei' ? 'SimHei' : font === 'kai' ? 'KaiTi' : `"${font}"`
+    document.documentElement.style.setProperty('--ui-font', family)
+    const size = st?.uiFontSize ?? 14
+    document.documentElement.style.setProperty('--font-scale', String(Math.round((size / 14) * 100) / 100))
     // 配色主题和布局密度也记在根元素上，样式表按它们换强调色、行高
     const palette = st?.palette || 'blue'
     document.documentElement.dataset.palette = palette
+    // 带语法色的配色主题（IDEA、VS Code、One Dark、GitHub）把代码的着色一起换掉
+    applySyntaxColors(palette, theme)
     const density = st?.density === 'compact' ? 'compact' : 'cozy'
     document.documentElement.dataset.density = density
     set({ theme, density, palette })
   },
 
   previewLook: (patch) => {
+    if (patch.uiFont !== undefined || patch.uiFontSize !== undefined) {
+      const font = patch.uiFont ?? 'default'
+      const family = font === 'default' ? '' : font === 'yahei' ? "'Microsoft YaHei UI'" : font === 'simhei' ? 'SimHei' : font === 'kai' ? 'KaiTi' : `"${font}"`
+      document.documentElement.style.setProperty('--ui-font', family)
+      const size = patch.uiFontSize ?? 14
+      document.documentElement.style.setProperty('--font-scale', String(Math.round((size / 14) * 100) / 100))
+    }
     if (patch.palette) {
       document.documentElement.dataset.palette = patch.palette
+      applySyntaxColors(patch.palette, get().theme)
       set({ palette: patch.palette })
     }
     if (patch.density) {

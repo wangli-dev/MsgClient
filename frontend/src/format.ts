@@ -78,6 +78,79 @@ export function fmtDateTime(ms: number): string {
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`
 }
 
+/** 毫秒时间戳转本地日期时间，带毫秒。msPart 为 true 时才有小数部分（原来是秒的时间戳不硬凑三位）。 */
+export function fmtTimestamp(ms: number, msPart: boolean): string {
+  const p = (n: number, w = 2) => String(n).padStart(w, '0')
+  const d = new Date(ms)
+  const base = `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`
+  return msPart ? `${base}.${p(d.getMilliseconds(), 3)}` : base
+}
+
+/** 纯数字的时间戳：按位数认，10 位是秒、13 位是毫秒、16 位是微秒、19 位是纳秒。返回毫秒时间戳和它有没有秒以下的部分；不是这样的数字返回 null。 */
+function numericTimestamp(digits: string): { ms: number; msPart: boolean } | null {
+  const len = digits.length
+  if (len !== 10 && len !== 13 && len !== 16 && len !== 19) return null
+  // 19 位的纳秒超出了双精度能精确表示的整数，只取前 16 位（微秒）来算
+  const n = Number(digits.slice(0, 16))
+  const ms = len === 10 ? n * 1000 : len === 13 ? n : Math.floor(n / 1000)
+  return Number.isSafeInteger(ms) && ms > 0 ? { ms, msPart: len !== 10 } : null
+}
+
+// 2026-12-08T10:58:40.179+08:00：分隔符是 - 或 /，日期和时间之间是 T 或空格，秒和小数秒可以没有，时区可以没有
+const TS_TEXT = /^(\d{4})([/-])(\d{2})\2(\d{2})[T ](\d{2}):(\d{2})(?::(\d{2})(?:[.,](\d{1,9}))?)?(Z|[+-]\d{2}:?\d{2})?$/
+// 20261208104304、20261208104304.177，和连小数点也没有的 20261208104304177：前 14 位是年月日时分秒，后面是可选的小数秒
+const TS_COMPACT = /^(\d{14})(?:[.,](\d{1,9}))?$/
+const TS_PACKED = /^(\d{14})(\d{1,9})$/
+
+
+/** 年、月、日、时、分、秒和小数秒、时区拼成一个毫秒时间戳。哪一位不在合理的范围里（包括 2 月 30 日这种）返回 null。 */
+function timestampParts(y: string, mo: string, day: string, hh: string, mi: string, ss: string | undefined, frac: string | undefined, zone?: string): { ms: number; msPart: boolean } | null {
+  const inRange = (v: number, lo: number, hi: number) => v >= lo && v <= hi
+  const sec = Number(ss ?? '0')
+  if (!inRange(Number(mo), 1, 12) || !inRange(Number(day), 1, 31) || !inRange(Number(hh), 0, 23) || !inRange(Number(mi), 0, 59) || !inRange(sec, 0, 59)) return null
+  // 小数秒补齐到 9 位当纳秒，换成毫秒
+  const sub = frac ? Math.round(Number(frac.padEnd(9, '0')) / 1e6) : 0
+  let d: Date
+  if (zone) {
+    // 带时区的先按 UTC 拼出来，减去它离 UTC 的偏移，显示时自然是这台电脑的时区
+    const off = zone === 'Z' ? 0 : (Number(zone.slice(1, 3)) * 60 + Number(zone.slice(-2))) * 60000 * (zone[0] === '-' ? -1 : 1)
+    d = new Date(Date.UTC(Number(y), Number(mo) - 1, Number(day), Number(hh), Number(mi), sec, sub) - off)
+    if (d.getUTCMonth() !== Number(mo) - 1 || d.getUTCDate() !== Number(day)) return null
+  } else {
+    d = new Date(Number(y), Number(mo) - 1, Number(day), Number(hh), Number(mi), sec, sub)
+    if (d.getMonth() !== Number(mo) - 1 || d.getDate() !== Number(day)) return null
+  }
+  const ms = d.getTime()
+  return Number.isFinite(ms) ? { ms, msPart: frac !== undefined } : null
+}
+
+/** 认一个值是不是时间戳，是的话换算成毫秒时间戳。认的写法：
+ *  数字（和纯数字的字符串）按位数是秒、毫秒、微秒、纳秒；字符串还有 2026-12-08T10:58:40Z（带时区偏移、不带时区的也算）、
+ *  2026-12-08 10:58:40、2026/12/08 10:58:40、20261208105840 这几种，小数秒用点或逗号都认。
+ *  带时区的换成这台电脑的时区，不带的当作就是本地时间。只有日期、没有时刻的不算（它本来就是给人看的）。认不出来返回 null。 */
+export function parseTimestamp(v: unknown): { ms: number; msPart: boolean } | null {
+  if (typeof v === 'number') return Number.isInteger(v) && v > 0 ? numericTimestamp(String(v)) : null
+  if (typeof v !== 'string') return null
+  const s = v.trim()
+  if (s === '') return null
+  const m = TS_TEXT.exec(s)
+  if (m) return timestampParts(m[1], m[3], m[4], m[5], m[6], m[7], m[8], m[9])
+  // 纯数字的先按位数认成秒、毫秒、微秒、纳秒；位数对不上的再看是不是年月日时分秒挤在一起的
+  const n = /^[0-9]+$/.test(s) ? numericTimestamp(s) : null
+  if (n) return n
+  const c = TS_COMPACT.exec(s) ?? TS_PACKED.exec(s)
+  if (!c) return null
+  // 前 14 位是年月日时分秒，后面跟着的是小数秒
+  const b = c[1]
+  return timestampParts(b.slice(0, 4), b.slice(4, 6), b.slice(6, 8), b.slice(8, 10), b.slice(10, 12), b.slice(12, 14), c[2])
+}
+
+/** 把时间戳写成 年-月-日 时:分:秒（原来带小数秒的再写上毫秒）。不是时间戳返回 null。 */
+export function fmtTimestampValue(v: unknown): string | null {
+  const t = parseTimestamp(v)
+  return t ? fmtTimestamp(t.ms, t.msPart) : null
+}
+
 export type DiffLine = { kind: 'same' | 'add' | 'del'; text: string }
 
 /** 按行对比两段文本，标出新增和删除的行。很长的文本先截断，避免对比耗时太久。 */

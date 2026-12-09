@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -131,8 +132,17 @@ func normalizeSettings(st *Settings) {
 	if st.Density != "compact" {
 		st.Density = "cozy"
 	}
+	// 界面字体：认识的几种预设直接给完整的字体族；其它值当作用户自己填的字体名（引号包起来交给浏览器）。空串是系统默认
+	switch st.UiFont {
+	case "", "default", "yahei", "simhei", "kai":
+	default:
+		st.UiFont = strings.TrimSpace(st.UiFont)
+	}
+	if st.UiFontSize < 13 || st.UiFontSize > 20 {
+		st.UiFontSize = 14
+	}
 	switch st.Palette {
-	case "teal", "violet", "green":
+	case "teal", "violet", "green", "idea", "vsc", "one", "github":
 	default:
 		st.Palette = "blue"
 	}
@@ -142,6 +152,77 @@ func normalizeSettings(st *Settings) {
 		st.Layout.Pane = ""
 	}
 	st.Store.Normalize()
+	// 消息列表的字段显示：只认认识的名字，列表太长截掉
+	st.MsgFields = cleanNames(st.MsgFields, []string{"time", "gap", "topic", "tags", "trans"}, 6)
+	// 主题、间隔原来各有一个开关（msgTopic、msgGap），后来并进了字段清单。这里以字段清单为准，
+	// 再把两个开关写成和它一致的样子：旧配置读到的是当时的开关状态，新配置读到的是勾选状态，两处永远一样
+	for _, f := range []struct {
+		name string
+		on   bool
+	}{{"topic", st.MsgTopic}, {"gap", st.MsgGap == nil || *st.MsgGap}} {
+		if slices.Contains(st.MsgFields, f.name) {
+			// 已经在“不显示”的名单里：这个字段就是不显示的
+		} else if f.on {
+			// 不在名单里、开关也是开着的：两边一致，都显示
+		} else {
+			// 开关关着、名单里却没有（旧配置只动过开关）：补进名单
+			st.MsgFields = append(st.MsgFields, f.name)
+		}
+	}
+	st.MsgTopic = !slices.Contains(st.MsgFields, "topic")
+	st.MsgGap = boolPtr(!slices.Contains(st.MsgFields, "gap"))
+	if st.MsgPickMode != "pick" && st.MsgPickMode != "hide" {
+		st.MsgPickMode = "off"
+	}
+	// 选了“只显示”或者“排除”但一个字段都没勾时，模式照留（用户正要开始勾），只是没有字段可过滤、不起作用
+	st.MsgPick = cleanPaths(st.MsgPick, 100)
+	if st.MsgPickMode == "off" {
+		st.MsgPick = nil
+	}
+
+}
+
+// cleanNames 把 names 里不在 allowed 里的去掉，去重，最多留 max 个。
+func cleanNames(names []string, allowed []string, max int) []string {
+	if len(names) == 0 {
+		return nil
+	}
+	ok := make(map[string]bool, len(allowed))
+	for _, n := range allowed {
+		ok[n] = true
+	}
+	out := make([]string, 0, len(names))
+	seen := make(map[string]bool, len(names))
+	for _, n := range names {
+		n = strings.TrimSpace(n)
+		if n == "" || !ok[n] || seen[n] {
+			continue
+		}
+		seen[n] = true
+		out = append(out, n)
+		if len(out) >= max {
+			break
+		}
+	}
+	return out
+}
+
+// cleanPaths 把字段路径整理干净：去空白、去重复，最多留 max 个，单个最长 120 字符。
+func cleanPaths(paths []string, max int) []string {
+	out := make([]string, 0, len(paths))
+	seen := make(map[string]bool, len(paths))
+	for _, p := range paths {
+		p = strings.TrimSpace(p)
+		if p == "" || len(p) > 120 || seen[p] {
+			continue
+		}
+		seen[p] = true
+		out = append(out, p)
+		if len(out) >= max {
+			break
+		}
+	}
+	return out
 }
 
 // cleanHighlights 整理高亮规则：去掉没填文字的和重复的，最多留 50 条，没选颜色的按第一种算。总是返回一个非空的切片，界面上用起来省事。

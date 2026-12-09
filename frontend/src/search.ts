@@ -1,7 +1,5 @@
 // Ctrl+F 的处理：把焦点送到当前正在看的那个面板的搜索框上。
 // 每个面板的搜索框写法不一样，这里按“弹窗 → 焦点所在的面板 → 右边当前这一页 → 消息、主题、连接”的顺序找一个看得见的。
-import type { Settings } from './types'
-import { LAYOUT_DEFAULTS, panelSize } from './types'
 
 /** 元素在页面上看得见（没有 display:none、不在收起的面板里）。 */
 function visible(el: HTMLElement | null): el is HTMLElement {
@@ -61,9 +59,4 @@ export function focusSearch(): boolean {
   }
   // 主题抽屉收着的时候里面那个框看不见：让上层把这个事件交给“展开主题抽屉”的处理
   return false
-}
-
-/** 按记住的宽度取连接抽屉的宽度，和会话页面里用的默认值一致。 */
-export function connectionDrawerWidth(layout: Settings['layout'] | undefined): number {
-  return panelSize(layout?.sidebar, LAYOUT_DEFAULTS.sidebar, 200, 480)
 }

@@ -87,7 +87,7 @@ export function ExportDialog({ connId, scope, node, onClose }: Props) {
 
       <div className="dialog-foot">
         <Button onClick={onClose}>取消</Button>
-        <Button kind="primary" icon="export" disabled={busy || (which === 'topic' && !canTopic)} onClick={() => void doExport()}>
+        <Button kind="primary" icon="download" disabled={busy || (which === 'topic' && !canTopic)} onClick={() => void doExport()}>
           选择位置并导出
         </Button>
       </div>

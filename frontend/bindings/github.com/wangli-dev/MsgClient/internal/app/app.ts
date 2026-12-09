@@ -322,14 +322,6 @@ export function MatchMessages(id: string, seqs: number[] | null, query: string):
 }
 
 /**
- * MessageDigests 计算一批消息相对各自主题里上一条消息的变化。只对传进来的消息做解析，
- * 所以只有显示出来的那几行有开销。已经被淘汰出历史的消息不会出现在结果里。
- */
-export function MessageDigests(id: string, seqs: number[] | null): $CancellablePromise<{ [_ in `${number}`]?: $models.MessageDigest } | null> {
-    return $Call.ByID(3224176500, id, seqs);
-}
-
-/**
  * MessagePayload 取一条消息的完整载荷。消息已经被淘汰时返回错误。
  */
 export function MessagePayload(id: string, seq: number): $CancellablePromise<$models.MessageDetail> {

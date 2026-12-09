@@ -165,10 +165,18 @@ export function BrokerTopicsDialog({ connId, onClose }: Props) {
 
   return (
     <Modal title="服务器上的主题" onClose={onClose} width={760}>
-      <div className="muted small dialog-intro">
-        {protocol === 'kafka' ? 'Broker 上的全部主题，勾选的加进这条连接要消费的主题里，重新连接后生效。' : '服务器上此刻能订阅的主题，勾选的订阅上，随连接保存。'}
-        {source === 'local' && <div className="warn-text">{note}</div>}
-        {source === 'api' && note && <div className="muted small">{note}</div>}
+      {/* 说明分条列出，每条带缩进的小圆点：一大段灰字挤在一起看不清（用户 2026-12-09 的截图） */}
+      <div className="muted small dialog-intro topics-intro">
+        {protocol === 'kafka' ? (
+          <div className="topics-intro-item">Broker 上的全部主题，勾选的加进这条连接要消费的主题里，重新连接后生效。</div>
+        ) : (
+          <>
+            <div className="topics-intro-item">服务器上此刻能订阅的主题，勾选的订阅上，随连接保存。</div>
+            <div className="topics-intro-item">“管理接口”填的是 EMQX 的管理账号；没填时这里列出的是这条连接自己收到过消息的主题，要服务器上全部的主题就填上账号再刷新。</div>
+          </>
+        )}
+        {source === 'local' && <div className="topics-intro-item warn-text">{note}</div>}
+        {source === 'api' && note && <div className="topics-intro-item">{note}</div>}
       </div>
       {protocol === 'mqtt' && (
         <div className={'topics-api' + (apiOpen ? ' is-open' : '')}>

@@ -3,7 +3,6 @@
 
 export type {
     CaptureFilter,
-    Digest,
     FieldInfo,
     FieldMapping,
     FieldPoint,

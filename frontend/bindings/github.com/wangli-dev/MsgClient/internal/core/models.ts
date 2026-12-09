@@ -43,26 +43,6 @@ export interface CaptureFilter {
 }
 
 /**
- * Digest 说明一条消息相对同主题上一条消息的变化，消息列表用它代替“内容的前半段”。
- */
-export interface Digest {
-    /**
-     * 和上一条的内容完全一样
-     */
-    "same": boolean;
-
-    /**
-     * 这个主题最早的一条消息，没有可比的
-     */
-    "first": boolean;
-
-    /**
-     * 变化了的字段和它现在的值；内容不是 JSON 时是这条消息开头的摘要
-     */
-    "text": string;
-}
-
-/**
  * FieldInfo 是字段清单里的一项，也就是最近的一些消息里出现过的一个基本值字段。
  */
 export interface FieldInfo {
@@ -241,7 +221,7 @@ export interface NodeInfo {
     "lastFull": string;
 
     /**
-     * 最新一条消息的流水号，没有消息时为 0；界面用它取内容和变化摘要
+     * 最新一条消息的流水号，没有消息时为 0；界面用它取内容
      */
     "lastSeq": number;
 

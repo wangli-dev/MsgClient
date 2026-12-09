@@ -4,7 +4,7 @@
 // 可以查找（上一个、下一个），还能按自己配的规则把某些文字着色高亮。翻译出来的说明（例如“设备状态: 运行”）显示在内容上面。
 import { createContext, useContext, useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react'
 import { b64ToBytes, bytesToB64, svc } from '../api'
-import { decodeText, diffLines, fmtDateTime, hexDump, prettyJson, tryJson, type DiffLine } from '../format'
+import { decodeText, diffLines, fmtDateTime, fmtTimestampValue, hexDump, prettyJson, tryJson, type DiffLine } from '../format'
 import { useStore } from '../store'
 import { useTree } from '../tree'
 import type { Highlight, MessageDetail, MessageInfo, NodeInfo } from '../types'
@@ -71,7 +71,11 @@ export function MessageDetail({ connId, node, latest, pinnedSeq, paused, onToggl
   const hideLines = useStore((s) => s.settings?.detailLinesOff ?? false)
   const lineNo = !hideLines
   const zebra = useStore((s) => s.settings?.detailZebra ?? false)
-  const highlights = useStore((s) => s.settings?.highlights ?? [])
+  // 内容里的时间戳要不要换成年月日时分秒（开关在工具栏上，随设置保存）。只在格式化视图里生效
+  const tsOn = useStore((s) => s.settings?.detailTs ?? false)
+  const fmtTs = tsOn && view === 'pretty'
+  // 选择器里不写 `?? []`（空时每次返回新数组，组件会不停重渲染），用同一个固定的空数组
+  const highlights = useStore((s) => s.settings?.highlights ?? NO_HIGHLIGHTS)
   const saveSettings = useStore((s) => s.saveSettings)
   const findRef = useRef<HTMLInputElement>(null)
   const bodyRef = useRef<HTMLDivElement>(null)
@@ -147,10 +151,10 @@ export function MessageDetail({ connId, node, latest, pinnedSeq, paused, onToggl
 
   // 内容树的各行：每一行的文字、在哪里着色、有没有查找到的地方
   const model = useMemo(() => {
-    if (view === 'pretty' && json !== undefined) return buildTree(json as JsonValue, { mode, force, openDepth: depth, showAll }, find, rules)
+    if (view === 'pretty' && json !== undefined) return buildTree(json as JsonValue, { mode, force, openDepth: depth, showAll }, find, rules, fmtTs)
     if (view === 'text') return buildPlain(text, find, rules)
     return { rows: [], matches: [], truncated: false }
-  }, [view, json, text, mode, force, depth, showAll, find, rules])
+  }, [view, json, text, mode, force, depth, showAll, find, rules, fmtTs])
 
   // 查找的文字变了，回到第一处；匹配的处数变了（例如来了新消息），把当前位置限制在范围内
   useEffect(() => {
@@ -392,6 +396,14 @@ export function MessageDetail({ connId, node, latest, pinnedSeq, paused, onToggl
                   setMode('none')
                 }}
               />
+              {/* 时间戳格式化和展开那一组挨着：都是管格式化视图里的内容怎么显示的 */}
+              <IconButton
+                className="tool-strong"
+                icon="timer"
+                active={tsOn}
+                title="时间戳格式化：把内容里的时间戳换成年月日时分秒。秒、毫秒、微秒、纳秒的数字，常见写法的时间字符串都认；鼠标停上去能看到原值"
+                onClick={() => void saveSettings({ detailTs: !tsOn })}
+              />
             </>
           )}
           {/* 详情不够宽、一行放不下时从这里分成两行：上面是视图和展开，下面是查找到发送。够宽时它不占地方 */}
@@ -457,11 +469,12 @@ export function MessageDetail({ connId, node, latest, pinnedSeq, paused, onToggl
               <IconButton icon="close" title="关闭查找" onClick={() => (setFind(''), setFinding(false))} />
             </div>
           )}
-          {/* 行号和斑马纹的开关在这一个弹出面板里，改了就记下来。行号默认是显示的，关掉了才算改过 */}
+          {/* 行号、斑马纹和“时间戳格式化”的开关在这一个弹出面板里，改了就记下来。行号默认是显示的，关掉了才算改过 */}
           {searchable && (
-            <Popover icon="eye" active={!lineNo || zebra} title="显示方式：行号、斑马纹" width={300}>
+            <Popover icon="eye" active={!lineNo || zebra || tsOn} title="显示方式：行号、斑马纹、时间戳格式化" width={300}>
               <Switch checked={lineNo} onChange={(on) => void saveSettings({ detailLinesOff: !on })} label="行号" />
               <Switch checked={zebra} onChange={(on) => void saveSettings({ detailZebra: on })} label="斑马纹" hint="隔一行铺一层淡底色，看长内容时不容易串行" />
+              <Switch checked={tsOn} onChange={(on) => void saveSettings({ detailTs: on })} label="时间戳格式化" hint="把内容里的时间戳换成年月日时分秒。秒、毫秒、微秒、纳秒的数字，常见写法的时间字符串都认；鼠标停上去能看到原值" />
             </Popover>
           )}
           <span className="spacer" />
@@ -492,6 +505,9 @@ function statPath(jsonPath: string): string {
   return jsonPath.replace(/^\$\.?/, '').replace(/\[\d+\]/g, '[]')
 }
 
+/** 没有高亮规则时用的空列表。固定一个引用，见下面的 highlights。 */
+const NO_HIGHLIGHTS: Highlight[] = []
+
 type JsonValue = null | boolean | number | string | JsonValue[] | { [k: string]: JsonValue }
 
 /** 判断一个值是不是可以直接显示的基本值。 */
@@ -504,6 +520,20 @@ function valueText(v: JsonValue): string {
   if (v === null) return 'null'
   if (typeof v === 'string') return JSON.stringify(v)
   return String(v)
+}
+
+/** 收成一行的对象、数组写成一行 JSON。fmtTs 开着时里面的时间戳也换成 年-月-日 时:分:秒，都写成带引号的（和字符串一样），
+ *  这样一行里看得出哪些是换过来的；右键复制值、拿去统计用的仍然是原值。 */
+function inlineText(v: JsonValue, fmtTs: boolean): string {
+  if (!fmtTs) return JSON.stringify(v)
+  const one = (x: JsonValue): string => {
+    if (x !== null && typeof x === 'object') return inlineText(x, true)
+    const ts = fmtTimestampValue(x)
+    return ts === null ? valueText(x) : JSON.stringify(ts)
+  }
+  if (v === null || typeof v !== 'object') return one(v)
+  if (Array.isArray(v)) return '[' + v.map(one).join(',') + ']'
+  return '{' + Object.keys(v).map((k) => JSON.stringify(k) + ':' + one((v as { [k: string]: JsonValue })[k])).join(',') + '}'
 }
 
 /** Mark 是文字里要着色的一段：find 是查找到的，其余是高亮规则配的。 */
@@ -527,6 +557,8 @@ interface DetailRow {
   kind: 'leaf' | 'inline' | 'empty' | 'head' | 'close' | 'plain'
   /** 值的文字：基本值、收成一行的内容、空的容器、收尾的括号、文本视图里的一行。 */
   text: string
+  /** 这一行是一个被换成了 年-月-日 时:分:秒 的时间戳（“时间戳格式化”开着时才有）。 */
+  time?: boolean
   /** 收成一行的内容和展开着的容器有几项。 */
   count?: number
   /** 项数太多先不列出的那种。 */
@@ -580,8 +612,9 @@ interface TreeState {
 
 /** buildTree 按展开状态把一个 JSON 值摊平成一行一行，顺便找出每行里要着色的地方。排出来就是一段格式化过的 JSON：
  * 展开着的容器占一行（键名加开括号），它里面的内容缩进一层排在下面，最后单独一行是收尾的括号；整个内容自己的括号也这样。
- * 默认展开不到设置里的层数就收成一行；全部展开、全部收起是整体覆盖；用户单独折起或者展开过的键，以用户的为准。 */
-function buildTree(root: JsonValue, st: TreeState, find: string, rules: Highlight[]): RowModel {
+ * 默认展开不到设置里的层数就收成一行；全部展开、全部收起是整体覆盖；用户单独折起或者展开过的键，以用户的为准。
+ * fmtTs 开着时，值里的时间戳换成 年-月-日 时:分:秒。 */
+function buildTree(root: JsonValue, st: TreeState, find: string, rules: Highlight[], fmtTs = false): RowModel {
   const rows: DetailRow[] = []
   const matches: { row: number; mark: Mark }[] = []
   let truncated = false
@@ -609,7 +642,9 @@ function buildTree(root: JsonValue, st: TreeState, find: string, rules: Highligh
     if (truncated) return
     const label = key === null ? '' : JSON.stringify(key)
     if (isPrimitive(v)) {
-      push({ path, depth, label, kind: 'leaf', text: valueText(v), value: v })
+      // 时间戳换成 年-月-日 时:分:秒：数字的不带引号、字符串的带引号，看得出原来是哪一种
+      const ts = fmtTs ? fmtTimestampValue(v) : null
+      push({ path, depth, label, kind: 'leaf', text: ts === null ? valueText(v) : typeof v === 'string' ? JSON.stringify(ts) : ts, value: v, time: ts !== null })
       return
     }
     const isArray = Array.isArray(v)
@@ -622,7 +657,7 @@ function buildTree(root: JsonValue, st: TreeState, find: string, rules: Highligh
     const big = count > MAX_ITEMS && !st.showAll.has(path)
     const open = isOpen(path, level) && !big
     if (!open) {
-      push({ path, depth, label, kind: 'inline', text: JSON.stringify(v), count, big, value: v })
+      push({ path, depth, label, kind: 'inline', text: inlineText(v, fmtTs), count, big, value: v })
       return
     }
     // 开括号跟着键名在同一行，项数写在括号后面当提示
@@ -705,7 +740,7 @@ function TreeRows({ model, view, lineNo, zebra, cur, onToggle, onExpand, onMenu,
         // 键名后面的那一段：值、开括号和项数、收成一行的内容
         const valuePart = (
           <>
-            {r.kind === 'leaf' && <Primitive value={r.value as JsonValue} path={r.path} marks={r.textMarks} current={isCur ? cur?.mark : undefined} />}
+            {r.kind === 'leaf' && <Primitive value={r.value as JsonValue} text={r.text} time={!!r.time} path={r.path} marks={r.textMarks} current={isCur ? cur?.mark : undefined} />}
             {r.kind === 'empty' && <span className="j-punct">{r.text}</span>}
             {r.kind === 'head' && (
               <>
@@ -819,16 +854,17 @@ function Key({ path, label, value, marks, current }: { path: string; label: stri
   )
 }
 
-/** Primitive 显示一个基本值。右键可以复制路径、复制值，或者拿它去做统计、翻译。 */
-function Primitive({ value, path, marks, current }: { value: JsonValue; path: string; marks: Mark[]; current?: Mark }) {
+/** Primitive 显示一个基本值。右键可以复制路径、复制值，或者拿它去做统计、翻译。
+ *  text 是这一行显示用的文字，time 为 true 表示它是换过来的时间戳：用时间的颜色，鼠标停上去能看到原值。右键菜单里用的始终是原值。 */
+function Primitive({ value, text, time, path, marks, current }: { value: JsonValue; text: string; time: boolean; path: string; marks: Mark[]; current?: Mark }) {
   const openMenu = useContext(MenuCtx)
-  const text = valueText(value)
   let cls = 'j-bool'
-  if (value === null) cls = 'j-null'
+  if (time) cls = 'j-time'
+  else if (value === null) cls = 'j-null'
   else if (typeof value === 'string') cls = 'j-string'
   else if (typeof value === 'number') cls = 'j-number'
   return (
-    <span className={'j-val ' + cls} onContextMenu={(e) => openMenu(e, path, value)}>
+    <span className={'j-val ' + cls} title={time ? `时间戳，原值 ${valueText(value)}` : undefined} onContextMenu={(e) => openMenu(e, path, value)}>
       <Marked text={text} marks={marks} current={current} />
     </span>
   )

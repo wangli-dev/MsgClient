@@ -1,11 +1,10 @@
 // 会话页面右边一列关着时显示的内容：这条连接的概览。
 // 上面是几项运行数据（速率、消息、主题、历史占用），下面是当前选中的主题：完整的主题路径、它的数据和最新的一条消息。
 import { useEffect, useState } from 'react'
-import { svc } from '../api'
 import { fmtAgo, fmtBytes, fmtNum, fmtRate, fmtTime } from '../format'
 import { useStore } from '../store'
-import { branchFilter, canSubscribe, type MessageDigest, type MessageDetail, type MessageInfo, type NodeInfo, type SessionStats } from '../types'
-import { DigestText, TopicPath } from './bits'
+import { branchFilter, canSubscribe, type MessageDetail, type MessageInfo, type NodeInfo, type SessionStats } from '../types'
+import { TopicPath } from './bits'
 import { Button, CopyButton } from './ui'
 
 interface Props {
@@ -37,29 +36,12 @@ export function Overview({ connId, node, stats, latest, onOpenMain, onOpenMessag
   const protocol = useStore((s) => s.connections.find((c) => c.id === connId)?.protocol ?? 'mqtt')
   const theme = useStore((s) => s.theme)
   const [rates, setRates] = useState<number[]>([])
-  const [digest, setDigest] = useState<MessageDigest | null>(null)
   const rate = stats?.pipe.rate ?? 0
-  const latestSeq = latest?.info.seq ?? 0
 
   // 每秒记一个速率，留最近的一分钟
   useEffect(() => {
     setRates((old) => [...old.slice(-(RATE_SECONDS - 1)), rate])
   }, [rate])
-
-  // 最新的一条变了就取一次它相对上一条的变化
-  useEffect(() => {
-    let cancelled = false
-    setDigest(null)
-    if (!latestSeq) return
-    svc.MessageDigests(connId, [latestSeq])
-      .then((got) => {
-        if (!cancelled && got) setDigest((got[latestSeq] as MessageDigest | undefined) ?? null)
-      })
-      .catch(() => undefined)
-    return () => {
-      cancelled = true
-    }
-  }, [connId, latestSeq])
 
   const st = stats?.store
   const pipe = stats?.pipe
@@ -166,7 +148,6 @@ export function Overview({ connId, node, stats, latest, onOpenMain, onOpenMessag
             {/* 只显示开头的一段，完整的内容在详情抽屉里 */}
             <pre className="hero-preview mono">{info.preview || '(空)'}</pre>
             {info.trans && <div className="hero-trans">{info.trans}</div>}
-            {digest && <DigestText d={digest} />}
           </div>
         ) : (
           <div className="muted small hero-empty">
@@ -202,7 +183,7 @@ export function Overview({ connId, node, stats, latest, onOpenMain, onOpenMessag
             录制{node ? (branch ? '这个分支' : '这个主题') : '整个连接'}
           </Button>
           <span className="spacer" />
-          <Button icon="export" disabled={!node} onClick={onExport} title={node ? '把这个范围的历史消息导出成文件' : '先选一个主题'}>
+          <Button icon="download" disabled={!node} onClick={onExport} title={node ? '把这个范围的历史消息导出成文件' : '先选一个主题'}>
             导出
           </Button>
         </div>

@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -142,8 +143,9 @@ func (a *App) dial(s *session, c Connection, password string) error {
 	var err error
 	switch c.Protocol {
 	case ProtocolWS:
+		wsHeaders, wsSubs := splitWSExtraHeaders(c.WS.Headers, c.WS.Subprotocols)
 		sess, err = ws.Dial(ctx, ws.Config{
-			URL: c.WS.URL, Headers: kvMap(c.WS.Headers), Subprotocols: c.WS.Subprotocols, TLS: c.WS.TLS,
+			URL: c.WS.URL, Headers: wsHeaders, Subprotocols: wsSubs, TLS: c.WS.TLS,
 		}, ev)
 	case ProtocolKafka:
 		sess, err = kafka.Dial(ctx, kafkaConfig(c, password), ev)
@@ -654,7 +656,7 @@ func mqttConfig(c Connection, password string) (mqtt.Config, error) {
 		URL: url, Version: version, ClientID: clientID,
 		Username: m.Username, Password: []byte(password),
 		KeepAlive: m.KeepAlive, CleanSession: m.CleanSession,
-		TLS: m.TLS, Headers: kvMap(m.Headers),
+		TLS: m.TLS, Headers: mqttHeaders(m.Headers),
 	}, nil
 }
 
@@ -670,6 +672,67 @@ func kvMap(kvs []KV) map[string]string {
 		}
 	}
 	return m
+}
+
+// wsReservedHeaders 是 WebSocket 握手里由客户端库自己生成、管理的请求头。
+// 用户在“额外请求头”里填了不会生效，反而给库生成的握手头添乱，组装时直接丢掉。
+var wsReservedHeaders = map[string]bool{
+	"connection":               true,
+	"upgrade":                  true,
+	"host":                     true,
+	"sec-websocket-key":        true,
+	"sec-websocket-version":    true,
+	"sec-websocket-extensions": true,
+	"sec-websocket-accept":     true,
+}
+
+// tidyWSHeaders 整理 WebSocket 的额外请求头，返回保留下来的请求头（顺序不变）和整理后的子协议。
+// Sec-WebSocket-Protocol 是握手时协商子协议用的，不是普通请求头。很多人不知道有单独的“子协议”一栏，
+// 把它填在了额外请求头里：客户端没有声明子协议，服务器回什么都会报协议违规。
+// 这里把它的值按逗号拆开并进子协议（原有的在前、并进来的在后，重复的只留一个）；
+// 握手专用的其他头由库生成，用户填了只会添乱，丢掉。连接、保存连接、编辑窗口都用它，三处规则一致。
+func tidyWSHeaders(kvs []KV, subs []string) ([]KV, []string) {
+	out := append([]string(nil), subs...)
+	var kept []KV
+	for _, kv := range kvs {
+		key := strings.ToLower(strings.TrimSpace(kv.Key))
+		if key == "" {
+			continue
+		}
+		if key == "sec-websocket-protocol" {
+			for _, part := range strings.Split(kv.Value, ",") {
+				if part = strings.TrimSpace(part); part != "" && !slices.Contains(out, part) {
+					out = append(out, part)
+				}
+			}
+			continue
+		}
+		if wsReservedHeaders[key] {
+			continue
+		}
+		kept = append(kept, kv)
+	}
+	return kept, out
+}
+
+// splitWSExtraHeaders 是 tidyWSHeaders 的结果里连接时要用的那两个参数：请求头的映射和整理后的子协议。
+func splitWSExtraHeaders(kvs []KV, subs []string) (map[string]string, []string) {
+	kept, out := tidyWSHeaders(kvs, subs)
+	return kvMap(kept), out
+}
+
+// mqttHeaders 清理 MQTT-over-WebSocket 的额外请求头：握手专用的头由 paho 自己生成，
+// 用户填了只会冲突（子协议固定是 mqtt），这里直接丢掉。
+func mqttHeaders(kvs []KV) map[string]string {
+	kept, _ := tidyWSHeaders(kvs, nil)
+	return kvMap(kept)
+}
+
+// tidyConn 保存连接之前整理 WebSocket 的额外请求头（见 tidyWSHeaders）。
+// 通用 WebSocket 的连接把并进来的子协议一起存下来；MQTT 的子协议固定是 mqtt，并进来的不存。
+func tidyConn(c *Connection) {
+	c.WS.Headers, c.WS.Subprotocols = tidyWSHeaders(c.WS.Headers, c.WS.Subprotocols)
+	c.MQTT.Headers, _ = tidyWSHeaders(c.MQTT.Headers, nil)
 }
 
 // newID 生成一个 n 字节的随机十六进制串，用作连接或客户端的编号。

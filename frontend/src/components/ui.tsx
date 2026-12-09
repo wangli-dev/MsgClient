@@ -141,13 +141,13 @@ export function ContextMenu({ x, y, items, onClose }: { x: number; y: number; it
     const key = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onClose()
     }
+    // 不监听窗口失焦：系统截图、切换输入法这类操作会让窗口短暂失焦，弹着的菜单跟着消失很烦人。
+    // 点外面和 Esc 都还能关
     document.addEventListener('mousedown', down)
     document.addEventListener('keydown', key)
-    window.addEventListener('blur', onClose)
     return () => {
       document.removeEventListener('mousedown', down)
       document.removeEventListener('keydown', key)
-      window.removeEventListener('blur', onClose)
     }
   }, [onClose])
 
@@ -293,7 +293,17 @@ export function ConnectionIcon({ icon, color, size = 16 }: { icon: string; color
 }
 
 /** KvEditor 编辑“键: 值”列表，一行一条。 */
-export function KvEditor({ value, onChange }: { value: { key: string; value: string }[]; onChange: (v: { key: string; value: string }[]) => void }) {
+export function KvEditor({
+  value,
+  onChange,
+  onCommit,
+}: {
+  value: { key: string; value: string }[]
+  onChange: (v: { key: string; value: string }[]) => void
+  /** 某一格输入完、离开输入框时调用，参数是这一刻的全部内容。要改动行本身的事（例如把某一行挪到别处）放在这里做：
+   *  输入过程中就拿走一行的话，输入框会跟着消失、焦点丢失。 */
+  onCommit?: (v: { key: string; value: string }[]) => void
+}) {
   const list = value.length > 0 ? value : [{ key: '', value: '' }]
   return (
     <div className="kv-editor">
@@ -304,12 +314,14 @@ export function KvEditor({ value, onChange }: { value: { key: string; value: str
             placeholder="名称"
             value={kv.key}
             onChange={(e) => onChange(list.map((x, j) => (j === i ? { ...x, key: e.target.value } : x)))}
+            onBlur={() => onCommit?.(list)}
           />
           <input
             className="input"
             placeholder="值"
             value={kv.value}
             onChange={(e) => onChange(list.map((x, j) => (j === i ? { ...x, value: e.target.value } : x)))}
+            onBlur={() => onCommit?.(list)}
           />
           <IconButton
             icon="close"

@@ -11,7 +11,7 @@ MsgClient 是以 MQTT 为核心的开源多协议桌面消息客户端，支持 
 
 ## 工作约定
 
-- 编译一律用 `wails3 task build`，不要直接 `go build`。直接编译出来的是调试版：Windows 上会带一个控制台窗口，任务栏显示的是系统默认图标。命令行录制（`record` 子命令、`cmd/record`）不依赖桌面框架，改这一部分用 `go build` 验证就行。
+- 编译一律用 `wails3 task build`，不要直接 `go build`（直接 `go build .` 还会在仓库根目录留下一个调试版的 exe）。编完直接把 `bin/MsgClient.exe` 拷到 `D:\tools\MsgClient\MsgClient.exe`（先确认那一份没在运行；拷完用 `cmp` 核对），不再打包 zip。直接编译出来的是调试版：Windows 上会带一个控制台窗口，任务栏显示的是系统默认图标。命令行录制（`record` 子命令、`cmd/record`）不依赖桌面框架，改这一部分用 `go build` 验证就行。
 - 数据文件放在哪里由 `internal/app/datadir.go` 的 `ResolveDataDirs` 统一决定，图形界面、`record` 子命令、独立的 `cmd/record` 都走它：先看环境变量 `MSGCLIENT_DATA`；其次程序旁边的 `data` 目录，分成 `config`（连接、设置、发送历史）、`recordings`、`logs`、`cache`（界面的缓存）四个子目录；程序所在的目录写不进去（例如 Program Files）、或者从 macOS 的应用包里运行时，退回到 `%APPDATA%\MsgClient` 一类的系统目录。旧位置的配置在第一次用新位置启动时自动搬过去（设计文档 26）。
 - **任何临时程序、脚本都不要在不带验证后缀、也没设 `MSGCLIENT_DATA` 的情况下调用 `ResolveDataDirs`、`app.New`、`cli.Run` 或者启动正式版**：它们会去动用户真实的数据目录（“搬迁旧位置”那一步会真的把文件挪走）。2026-12-05 出过一次事故：一个临时试程序没带后缀，把 `%APPDATA%\MsgClient` 里的配置挪走以后又连临时目录一起删了，后来从卷影副本恢复的（设计文档 26.3）。试这类代码时把 `MSGCLIENT_DATA` 指到一个临时目录，或者后缀传一个验证专用的值。
 - 验证时别用用户的正式数据目录，也别往用户的录制目录里写测试数据。

@@ -3,8 +3,8 @@ import { useEffect, useState, type ReactNode } from 'react'
 import { errMsg, svc } from '../api'
 import { useStore } from '../store'
 import {
-  COLORS, ICONS, canSubscribe, emptyModbus, kvToText, linesToText, textToKv, textToLines, withSerialDefaults,
-  type Connection, type KafkaTopic, type ProbeReport, type Subscription,
+  COLORS, ICONS, canSubscribe, emptyModbus, kvToText, linesToText, splitProtocols, textToKv, textToLines, tidyWsHeaders, withSerialDefaults,
+  type Connection, type KafkaTopic, type KV, type ProbeReport, type Subscription,
 } from '../types'
 import { Icon } from './Icon'
 import { ModbusForm, RabbitForm, RedisForm, RocketForm, SerialForm } from './ProtocolForms'
@@ -39,6 +39,19 @@ function testHint(protocol: string): string {
   }
 }
 
+/** 打开编辑窗口时整理过通用 WebSocket 的请求头，就说一声整理了什么。 */
+function wsTidyNote(t: { moved: number; dropped: number }): string {
+  const parts: string[] = []
+  if (t.moved > 0) parts.push(`请求头里的 ${t.moved} 行 Sec-WebSocket-Protocol 已经填到上面的“子协议”一栏`)
+  if (t.dropped > 0) parts.push(`去掉了 ${t.dropped} 个握手专用的请求头（Sec-WebSocket-Key 这一类，它们由程序生成）`)
+  return parts.join('；') + '。'
+}
+
+/** 同上，MQTT 的：子协议固定是 mqtt，请求头里的 Sec-WebSocket-Protocol 不用填，一并去掉。 */
+function mqttTidyNote(t: { moved: number; dropped: number }): string {
+  return `去掉了 ${t.moved + t.dropped} 个握手专用的请求头（Sec-WebSocket-Key、Sec-WebSocket-Protocol 这一类，它们由程序生成）。`
+}
+
 /** ConnectionDialog 编辑一个连接。conn 是编辑开始时的内容，编号为空表示新建。 */
 export function ConnectionDialog({ conn, onClose }: { conn: Connection; onClose: () => void }) {
   const refresh = useStore((s) => s.refreshConnections)
@@ -63,14 +76,22 @@ export function ConnectionDialog({ conn, onClose }: { conn: Connection; onClose:
   const [groups, setGroups] = useState<string[]>([])
   const [tab, setTab] = useState<Tab>('basic')
   const [subsText, setSubsText] = useState((conn.subscriptions ?? []).map((s) => `${s.filter} | ${s.qos}`).join('\n'))
-  const [mqttHeaders, setMqttHeaders] = useState(conn.mqtt.headers ?? [])
+  // 打开时就把 WebSocket 的额外请求头整理好（见 tidyWsHeaders）：请求头里的 Sec-WebSocket-Protocol 挪进“子协议”一栏，
+  // 握手专用的其他头去掉。整理过什么记下来，在窗口里说一声，免得用户发现请求头少了几行不知道怎么回事
+  const wsTidy = tidyWsHeaders(conn.ws.headers, conn.ws.subprotocols)
+  const mqttTidy = tidyWsHeaders(conn.mqtt.headers)
+  const [mqttHeaders, setMqttHeaders] = useState(mqttTidy.headers)
   // Kafka 的参数。Broker 地址一行一个；topics 是从 Broker 取回的主题清单，给“选主题”用
   const [kafkaBrokersText, setKafkaBrokersText] = useState(linesToText(conn.kafka?.brokers ?? []))
   const [kafkaTopics, setKafkaTopics] = useState<KafkaTopic[] | null>(null)
   const [kafkaTopicsBusy, setKafkaTopicsBusy] = useState(false)
   const [kafkaTopicsErr, setKafkaTopicsErr] = useState('')
-  const [wsHeaders, setWsHeaders] = useState(conn.ws.headers ?? [])
-  const [subprotocols, setSubprotocols] = useState(linesToText(conn.ws.subprotocols))
+  const [wsHeaders, setWsHeaders] = useState(wsTidy.headers)
+  // 多个子协议用逗号分隔，和下面提示里写的一致
+  const [subprotocols, setSubprotocols] = useState(wsTidy.subs.join(', '))
+  // 请求头自动整理之后的一句说明：打开窗口时整理过、或者用户填完之后挪过，都说一声整理了什么
+  const [wsNote, setWsNote] = useState(wsTidy.moved > 0 || wsTidy.dropped > 0 ? `打开时已自动整理：${wsTidyNote(wsTidy)}` : '')
+  const [mqttNote, setMqttNote] = useState(mqttTidy.moved > 0 || mqttTidy.dropped > 0 ? `打开时已自动整理：${mqttTidyNote(mqttTidy)}` : '')
   const [includeText, setIncludeText] = useState(linesToText(conn.filter.include))
   const [excludeText, setExcludeText] = useState(linesToText(conn.filter.exclude))
   const [containsText, setContainsText] = useState(linesToText(conn.filter.containsAny))
@@ -141,18 +162,40 @@ export function ConnectionDialog({ conn, onClose }: { conn: Connection; onClose:
       kafka: { ...d.kafka, tls: { insecure: false, caFile: '', certFile: '', keyFile: '', ...d.kafka.tls, ...patch } },
     }))
 
+  /** 通用 WebSocket 的请求头里某一格填完、离开输入框时：填好的 Sec-WebSocket-Protocol 当场挪到“子协议”一栏，握手专用的其他头去掉。
+   *  等到离开输入框才挪，是因为输入到一半就把那一行拿走的话，输入框会跟着消失、焦点丢失。 */
+  const commitWsHeaders = (list: KV[]) => {
+    const t = tidyWsHeaders(list, splitProtocols(subprotocols))
+    if (t.moved === 0 && t.dropped === 0) return
+    if (t.moved > 0) setSubprotocols(t.subs.join(', '))
+    setWsNote(`请求头一栏里填好的内容已自动整理：${wsTidyNote(t)}`)
+    setWsHeaders(t.headers)
+  }
+
+  /** MQTT 的请求头填完时：握手专用的头去掉（MQTT 的子协议固定是 mqtt）。 */
+  const commitMqttHeaders = (list: KV[]) => {
+    const t = tidyWsHeaders(list)
+    if (t.moved === 0 && t.dropped === 0) return
+    setMqttNote(`请求头一栏里填好的内容已自动整理：${mqttTidyNote(t)}`)
+    setMqttHeaders(t.headers)
+  }
+
   /** 把窗口上的内容整理成一个连接对象。 */
-  const build = (): Connection => ({
-    ...draft,
-    mqtt: { ...draft.mqtt, broker: draft.mqtt.broker.trim(), headers: textToKv(kvToText(mqttHeaders)) },
-    ws: { ...draft.ws, url: draft.ws.url.trim(), headers: textToKv(kvToText(wsHeaders)), subprotocols: textToLines(subprotocols) },
-    kafka: { ...draft.kafka, brokers: textToLines(kafkaBrokersText) },
-    serial: { ...draft.serial, port: draft.serial.port.trim() },
-    modbus: { ...draft.modbus, address: (draft.modbus.address ?? '').trim(), serial: { ...draft.modbus.serial, port: draft.modbus.serial.port.trim() } },
-    // 用不着订阅的协议不带上原来的订阅列表：从别的协议改过来时，原来填的订阅留着也没有用，连上时还会报“恢复订阅失败”
-    subscriptions: canSubscribe(draft.protocol) ? parseSubs(subsText) : [],
-    filter: { ...draft.filter, include: textToLines(includeText), exclude: textToLines(excludeText), containsAny: textToLines(containsText) },
-  })
+  const build = (): Connection => {
+    // 保存前把请求头再整理一遍：这一次编辑里新填进请求头的 Sec-WebSocket-Protocol 也挪进子协议
+    const ws = tidyWsHeaders(textToKv(kvToText(wsHeaders)), splitProtocols(subprotocols))
+    return {
+      ...draft,
+      mqtt: { ...draft.mqtt, broker: draft.mqtt.broker.trim(), headers: tidyWsHeaders(textToKv(kvToText(mqttHeaders))).headers },
+      ws: { ...draft.ws, url: draft.ws.url.trim(), headers: ws.headers, subprotocols: ws.subs },
+      kafka: { ...draft.kafka, brokers: textToLines(kafkaBrokersText) },
+      serial: { ...draft.serial, port: draft.serial.port.trim() },
+      modbus: { ...draft.modbus, address: (draft.modbus.address ?? '').trim(), serial: { ...draft.modbus.serial, port: draft.modbus.serial.port.trim() } },
+      // 用不着订阅的协议不带上原来的订阅列表：从别的协议改过来时，原来填的订阅留着也没有用，连上时还会报“恢复订阅失败”
+      subscriptions: canSubscribe(draft.protocol) ? parseSubs(subsText) : [],
+      filter: { ...draft.filter, include: textToLines(includeText), exclude: textToLines(excludeText), containsAny: textToLines(containsText) },
+    }
+  }
 
   /** 从 Broker 取回主题清单，给“选主题”用。只读，不加入任何消费组。 */
   const loadKafkaTopics = async () => {
@@ -322,17 +365,15 @@ export function ConnectionDialog({ conn, onClose }: { conn: Connection; onClose:
                 ))}
               </span>
               <span className="field-label">颜色</span>
-              <span className="color-picker">
-                {COLORS.map((c) => (
-                  <button
-                    key={c.value}
-                    type="button"
-                    title={c.name}
-                    className={`color-opt${draft.color === c.value ? ' is-active' : ''}`}
-                    style={{ background: c.value }}
-                    onClick={() => set({ color: c.value })}
-                  />
-                ))}
+              <span className="color-select">
+                <i className="color-dot" style={{ background: draft.color }} />
+                <select className="input input-sm" value={draft.color} onChange={(e) => set({ color: e.target.value })}>
+                  {COLORS.map((c) => (
+                    <option key={c.value} value={c.value}>
+                      {c.name}
+                    </option>
+                  ))}
+                </select>
               </span>
             </div>
 
@@ -430,13 +471,23 @@ export function ConnectionDialog({ conn, onClose }: { conn: Connection; onClose:
                 <Field label="地址" hint="以 ws:// 或 wss:// 开头">
                   <input className="input" value={draft.ws.url} placeholder="wss://example.com/ws" onChange={(e) => setWs({ url: e.target.value })} />
                 </Field>
-                <Field label="子协议" hint="多个用逗号分隔，可空">
+                <Field label="子协议" hint="握手时声明给服务器的子协议，例如 auth.xxx；多个用逗号分隔，可空。签名一类的内容填在这里">
                   <input className="input" value={subprotocols} onChange={(e) => setSubprotocols(e.target.value)} />
                 </Field>
                 <label className="check">
                   <input type="checkbox" checked={draft.ws.binary} onChange={(e) => setWs({ binary: e.target.checked })} />
                   默认按二进制帧发送
                 </label>
+                <div className="section-title">额外请求头（WebSocket）</div>
+                <div className="muted small">
+                  握手时随请求一起发送，云厂商常把签名放在这里。Sec-WebSocket-Protocol 填在这里也会自动挪到上面的“子协议”一栏。
+                </div>
+                <KvEditor value={wsHeaders} onChange={setWsHeaders} onCommit={commitWsHeaders} />
+                {wsNote && (
+                  <div className="tidy-note small" role="status">
+                    {wsNote}
+                  </div>
+                )}
               </>
             ) : (
               <>
@@ -469,6 +520,14 @@ export function ConnectionDialog({ conn, onClose }: { conn: Connection; onClose:
                     干净会话
                   </label>
                 </div>
+                <div className="section-title">额外请求头（WebSocket）</div>
+                <div className="muted small">地址用 ws:// 或 wss:// 时随握手请求一起发送，其它协议忽略。握手专用的 Sec-WebSocket-* 头由程序生成，填了会被丢掉。</div>
+                <KvEditor value={mqttHeaders} onChange={setMqttHeaders} onCommit={commitMqttHeaders} />
+                {mqttNote && (
+                  <div className="tidy-note small" role="status">
+                    {mqttNote}
+                  </div>
+                )}
               </>
             )}
 
@@ -497,10 +556,13 @@ export function ConnectionDialog({ conn, onClose }: { conn: Connection; onClose:
               </div>
               {report && (
                 <div className={`test-report ${report.ok ? 'ok' : 'bad'}`}>
+                  {/* 图标在左，右边一列放说明和耗时：说明再长也是在它自己那一列里折行，不会把图标和耗时挤到别的行去 */}
                   <div className="test-summary">
-                    {report.ok ? <StateBadge state="connected" /> : <Icon name="close" size={14} />}
-                    <b>{report.message}</b>
-                    <span className="muted">共 {report.millis} 毫秒</span>
+                    <span className="test-summary-icon">{report.ok ? <StateBadge state="connected" /> : <Icon name="close" size={14} />}</span>
+                    <div className="test-summary-text">
+                      <b>{report.message}</b>
+                      <span className="muted">共 {report.millis} 毫秒</span>
+                    </div>
                   </div>
                   <table className="test-steps">
                     <tbody>
@@ -641,9 +703,6 @@ export function ConnectionDialog({ conn, onClose }: { conn: Connection; onClose:
               <>
                 <div className="section-title">TLS</div>
                 {draft.protocol === 'ws' ? tlsFields('ws') : tlsFields('mqtt')}
-                <div className="section-title">额外请求头（WebSocket）</div>
-                <div className="muted small">只在地址用 ws:// 或 wss:// 时发送。云厂商常把签名放在这里。</div>
-                <KvEditor value={draft.protocol === 'ws' ? wsHeaders : mqttHeaders} onChange={draft.protocol === 'ws' ? setWsHeaders : setMqttHeaders} />
               </>
             ) : draft.protocol === 'serial' || draft.protocol === 'modbus' ? (
               <div className="empty">串口和 Modbus 没有要在这里设置的东西。</div>

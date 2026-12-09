@@ -189,6 +189,8 @@ func (a *App) SaveConnection(conn Connection, password string) error {
 	} else {
 		conn.LastTest = nil
 	}
+	// 额外请求头里的 Sec-WebSocket-Protocol 挪进子协议，握手专用的其他头去掉，存下来的就是整理好的
+	tidyConn(&conn)
 	if err := a.store.Put(conn); err != nil {
 		return err
 	}
@@ -335,7 +337,8 @@ func (a *App) runTest(id string, ctx context.Context, conn Connection, password 
 func probeConnection(ctx context.Context, c Connection, password string) adapter.ProbeReport {
 	switch c.Protocol {
 	case ProtocolWS:
-		return ws.Probe(ctx, ws.Config{URL: c.WS.URL, Headers: kvMap(c.WS.Headers), Subprotocols: c.WS.Subprotocols, TLS: c.WS.TLS})
+		wsHeaders, wsSubs := splitWSExtraHeaders(c.WS.Headers, c.WS.Subprotocols)
+		return ws.Probe(ctx, ws.Config{URL: c.WS.URL, Headers: wsHeaders, Subprotocols: wsSubs, TLS: c.WS.TLS})
 	case ProtocolKafka:
 		return kafka.Probe(ctx, kafkaConfig(c, password))
 	case ProtocolRedis:

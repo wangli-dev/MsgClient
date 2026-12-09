@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"strings"
 	"sync"
 	"time"
 
@@ -231,6 +232,11 @@ func Probe(parent context.Context, cfg Config) adapter.ProbeReport {
 	st := adapter.ProbeStep{Name: "WebSocket 握手", Millis: time.Since(t).Milliseconds()}
 	if err != nil {
 		st.Err = err.Error()
+		// 服务器回了客户端没声明的子协议：最常见的原因是把签名之类的内容塞进了
+		// Sec-WebSocket-Protocol 请求头，而不是填在“子协议”一栏。这里给一句中文提示，省得对着英文排查
+		if strings.Contains(st.Err, "unexpected Sec-WebSocket-Protocol") {
+			st.Err += "\n服务器要求一个没有在请求里声明的子协议。如果它是 auth.xxx 这样的签名，请把它填在“子协议”一栏（多个用逗号分隔），不要放在额外请求头里。"
+		}
 		rep.OK = false
 		rep.Message = fmt.Sprintf("WebSocket 握手失败：%v", err)
 	} else {

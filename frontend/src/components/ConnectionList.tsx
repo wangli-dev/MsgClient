@@ -23,12 +23,14 @@ type Row =
 interface ListProps {
   /** 是不是摆在抽屉里。抽屉里两边地方多，悬浮卡片放在行的右边；开始页上放在行的下面。 */
   embedded?: boolean
-  /** 从列表里打开了一条连接之后调用。连接抽屉浮在主题上面时，用它把抽屉收回去。 */
+  /** 从列表里打开了一条连接之后调用。 */
   onOpened?: () => void
+  /** 开始打开一条连接之前调用。弹出面板用它先把自己收起来，免得会话页面和连接列表同时渲染。 */
+  onBeforeOpen?: () => void
 }
 
 /** ConnectionList 显示全部连接。 */
-export function ConnectionList({ embedded = false, onOpened }: ListProps) {
+export function ConnectionList({ embedded = false, onOpened, onBeforeOpen }: ListProps) {
   const connections = useStore((s) => s.connections)
   const testing = useStore((s) => s.testing)
   const tabs = useStore((s) => s.tabs)
@@ -244,7 +246,10 @@ export function ConnectionList({ embedded = false, onOpened }: ListProps) {
   }
 
   /** 打开一条连接，打开之后告诉外面一声。 */
+  /** 打开一条连接。onBeforeOpen 在开始打开之前就调用（弹出面板用它先把自己收起来，
+   *  免得会话页面和连接列表同时渲染）；onOpened 在打开完成之后调用。 */
   const openConn = async (id: string) => {
+    onBeforeOpen?.()
     await openTab(id)
     onOpened?.()
   }
@@ -337,7 +342,7 @@ export function ConnectionList({ embedded = false, onOpened }: ListProps) {
             从本机的 MQTT Explorer 导入…
           </button>
         </Menu>
-        <Menu icon="export" title="导出连接">
+        <Menu icon="download" title="导出连接">
           <button type="button" onClick={() => void run(() => exportAll(false))}>
             导出全部连接（不含密码）
           </button>

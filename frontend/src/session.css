@@ -13,7 +13,7 @@
   --ok-text: #34d399;
   --shadow-float: 0 14px 36px rgba(0, 0, 0, 0.5);
   --guide: #36404e;
-  --j-brace: #2dd4bf;
+  --j-brace: #25b5a3;
 }
 
 :root[data-theme='light'] {
@@ -153,7 +153,7 @@
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  font-size: 12px;
+  font-size: calc(12px * var(--font-scale));
 }
 
 .bar-stat b {
@@ -175,7 +175,7 @@
 .session-error {
   flex: 0 1 auto;
   color: var(--err);
-  font-size: 12px;
+  font-size: calc(12px * var(--font-scale));
   max-width: 260px;
 }
 
@@ -183,6 +183,15 @@
   flex: none;
   width: 1px;
   height: 18px;
+  margin: 0 4px;
+  background: var(--line);
+}
+
+/* 会话工具栏里把“连接状态”和“这条连接的运行数据、操作”隔开的一条细线 */
+.bar-sep {
+  flex: none;
+  width: 1px;
+  height: 16px;
   margin: 0 4px;
   background: var(--line);
 }
@@ -270,7 +279,7 @@
   border-radius: 13px;
   background: transparent;
   color: var(--fg-1);
-  font-size: 12px;
+  font-size: calc(12px * var(--font-scale));
   cursor: pointer;
   white-space: nowrap;
   transition: background 0.12s, border-color 0.12s, color 0.12s;
@@ -310,7 +319,7 @@
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  font-size: 12px;
+  font-size: calc(12px * var(--font-scale));
   color: var(--fg-1);
 }
 
@@ -492,7 +501,7 @@
 }
 
 .panel-title {
-  font-size: 12.5px;
+  font-size: calc(12.5px * var(--font-scale));
   font-weight: 650;
   letter-spacing: 0.2px;
   white-space: nowrap;
@@ -503,7 +512,7 @@
   align-items: center;
   gap: 6px;
   min-width: 0;
-  font-size: 12px;
+  font-size: calc(12px * var(--font-scale));
   overflow: hidden;
 }
 
@@ -559,7 +568,7 @@
 
 .home-title {
   color: var(--fg-1);
-  font-size: 14px;
+  font-size: calc(14px * var(--font-scale));
 }
 
 @keyframes col-in {
@@ -612,13 +621,13 @@
 }
 
 .tile-label {
-  font-size: 12px;
+  font-size: calc(12px * var(--font-scale));
   color: var(--fg-2);
 }
 
 .tile-value {
   margin-top: 2px;
-  font-size: 20px;
+  font-size: calc(20px * var(--font-scale));
   font-weight: 650;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
@@ -627,12 +636,12 @@
 }
 
 .tile-value.rate {
-  font-size: 22px;
+  font-size: calc(22px * var(--font-scale));
 }
 
 .tile-value.small-num {
   margin-top: 8px;
-  font-size: 16px;
+  font-size: calc(16px * var(--font-scale));
 }
 
 .tile-sub {
@@ -640,7 +649,7 @@
   align-items: center;
   gap: 8px;
   margin-top: 2px;
-  font-size: 12px;
+  font-size: calc(12px * var(--font-scale));
   white-space: nowrap;
   overflow: hidden;
 }
@@ -702,7 +711,7 @@
 }
 
 .hero-label {
-  font-size: 12px;
+  font-size: calc(12px * var(--font-scale));
   color: var(--fg-2);
 }
 
@@ -717,7 +726,7 @@
 .hero-path {
   flex: 0 1 auto;
   min-width: 0;
-  font-size: 15px;
+  font-size: calc(15px * var(--font-scale));
   font-weight: 600;
   line-height: 1.6;
   word-break: break-all;
@@ -743,7 +752,7 @@
   border-radius: 11px;
   background: var(--bg-2);
   color: var(--fg-1);
-  font-size: 12px;
+  font-size: calc(12px * var(--font-scale));
   white-space: nowrap;
 }
 
@@ -782,7 +791,7 @@
   padding: 10px 12px;
   border-radius: 10px;
   background: var(--bg);
-  font-size: 12.5px;
+  font-size: calc(12.5px * var(--font-scale));
   line-height: 1.55;
   white-space: pre-wrap;
   word-break: break-all;
@@ -851,7 +860,7 @@
   gap: 8px;
   padding: 4px 8px 8px;
   background: var(--card);
-  font-size: 12.5px;
+  font-size: calc(12.5px * var(--font-scale));
   font-weight: 600;
 }
 
@@ -882,7 +891,7 @@
 .sub-row .mono {
   flex: 1;
   min-width: 0;
-  font-size: 13px;
+  font-size: calc(13px * var(--font-scale));
   cursor: pointer;
   user-select: text;
 }
@@ -922,7 +931,7 @@
   border-radius: 8px;
   background: transparent;
   color: var(--fg);
-  font-size: 12.5px;
+  font-size: calc(12.5px * var(--font-scale));
   text-align: left;
   cursor: pointer;
 }
@@ -972,7 +981,7 @@ button.topic-pop-item.is-active {
   flex: 1;
   min-width: 0;
   color: var(--fg);
-  font-size: 12.5px;
+  font-size: calc(12.5px * var(--font-scale));
   user-select: text;
 }
 
@@ -982,7 +991,7 @@ button.topic-pop-item.is-active {
   margin: 0;
   padding: 10px 12px;
   overflow: auto;
-  font-size: 12px;
+  font-size: calc(12px * var(--font-scale));
   line-height: 1.5;
   user-select: text;
 }
@@ -1004,7 +1013,7 @@ button.topic-pop-item.is-active {
   align-items: center;
   gap: 6px;
   min-width: 0;
-  font-size: 13px;
+  font-size: calc(13px * var(--font-scale));
   font-weight: 600;
 }
 
@@ -1018,7 +1027,7 @@ button.topic-pop-item.is-active {
   grid-template-columns: auto minmax(0, 1fr);
   gap: 5px 14px;
   align-items: baseline;
-  font-size: 12.5px;
+  font-size: calc(12.5px * var(--font-scale));
 }
 
 .kv-k {
@@ -1057,7 +1066,7 @@ button.topic-pop-item.is-active {
   border-radius: 10px;
   background: var(--bg-2);
   color: var(--fg);
-  font-size: 11.5px;
+  font-size: calc(11.5px * var(--font-scale));
   cursor: pointer;
   max-width: 100%;
   overflow: hidden;
@@ -1147,7 +1156,7 @@ button.topic-pop-item.is-active {
 .context-header {
   padding: 5px 10px 3px;
   color: var(--fg-2);
-  font-size: 12px;
+  font-size: calc(12px * var(--font-scale));
 }
 
 /* ---------- 主题树 ---------- */
@@ -1167,7 +1176,7 @@ button.topic-pop-item.is-active {
   height: 26px;
   padding: 0 9px;
   gap: 5px;
-  font-size: 12.5px;
+  font-size: calc(12.5px * var(--font-scale));
 }
 
 @container tree (max-width: 279px) {
@@ -1239,7 +1248,7 @@ button.topic-pop-item.is-active {
   border-radius: 11px;
   background: var(--card);
   color: var(--fg-1);
-  font-size: 11.5px;
+  font-size: calc(11.5px * var(--font-scale));
   cursor: pointer;
   white-space: nowrap;
   overflow: hidden;
@@ -1264,18 +1273,17 @@ button.topic-pop-item.is-active {
 }
 
 /* 当前选中的主题：写全，不只有最后一段 */
+/* 底部信息一行里的“当前主题”：只包住自己，不占整行（右边还有已订阅、订阅、服务器主题） */
 .tree-current {
-  flex: none;
   display: flex;
   align-items: center;
   gap: 2px;
   min-width: 0;
-  margin: 0 10px 6px;
-  padding: 2px 4px 2px 10px;
+  padding: 2px 4px 2px 8px;
   min-height: 30px;
   border-radius: 8px;
   background: var(--accent-soft);
-  font-size: 12.5px;
+  font-size: calc(12.5px * var(--font-scale));
   user-select: text;
 }
 
@@ -1307,7 +1315,7 @@ button.topic-pop-item.is-active {
   align-items: center;
   gap: 5px;
   padding: 0 10px 0 14px;
-  font-size: 12px;
+  font-size: calc(12px * var(--font-scale));
   font-weight: 600;
   color: var(--fg-1);
 }
@@ -1400,7 +1408,7 @@ button.topic-pop-item.is-active {
   width: 48px;
   text-align: right;
   color: var(--accent);
-  font-size: 11px;
+  font-size: calc(11px * var(--font-scale));
   font-variant-numeric: tabular-nums;
 }
 
@@ -1408,7 +1416,7 @@ button.topic-pop-item.is-active {
 .tree-inline-count {
   flex: none;
   color: var(--fg-2);
-  font-size: 11px;
+  font-size: calc(11px * var(--font-scale));
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
@@ -1424,7 +1432,7 @@ button.topic-pop-item.is-active {
   border-radius: 9px;
   background: var(--bg-2);
   color: var(--fg-1);
-  font-size: 11px;
+  font-size: calc(11px * var(--font-scale));
   font-variant-numeric: tabular-nums;
 }
 
@@ -1484,7 +1492,7 @@ button.topic-pop-item.is-active {
   height: 18px;
   min-width: 0;
   padding-right: 10px;
-  font-size: 12px;
+  font-size: calc(12px * var(--font-scale));
   color: var(--fg-1);
 }
 
@@ -1494,7 +1502,7 @@ button.topic-pop-item.is-active {
   overflow: hidden;
   text-overflow: ellipsis;
   color: var(--accent);
-  font-size: 11px;
+  font-size: calc(11px * var(--font-scale));
 }
 
 .tree-sub-from::after {
@@ -1508,42 +1516,13 @@ button.topic-pop-item.is-active {
   overflow: hidden;
   text-overflow: ellipsis;
   font-family: var(--mono);
-  font-size: 11.5px;
+  font-size: calc(11.5px * var(--font-scale));
 }
 
 .tree-preview.is-empty {
   color: var(--fg-2);
   font-family: inherit;
   font-style: italic;
-}
-
-/* 变化摘要：紧跟在消息后面的一个小胶囊，只写“变”或者“不变”。
-   变了哪些字段不写在这里，放在它的悬浮提示里 */
-.digest {
-  flex: none;
-  height: 18px;
-  display: inline-flex;
-  align-items: center;
-  padding: 0 7px;
-  border-radius: 9px;
-  background: var(--accent-soft);
-  color: var(--accent);
-  font-size: 11px;
-  font-style: normal;
-  white-space: nowrap;
-}
-
-.digest.is-same {
-  background: var(--bg-3);
-  color: var(--fg-2);
-}
-
-/* 变化还没取回来时的占位：淡淡的一个小块，取回来就换成真正的变化 */
-.digest.is-loading {
-  padding: 0 5px;
-  background: var(--bg-3);
-  color: var(--fg-2);
-  opacity: 0.7;
 }
 
 /* ---------- 消息抽屉 ---------- */
@@ -1597,7 +1576,7 @@ button.topic-pop-item.is-active {
   min-width: 30px;
   text-align: right;
   color: var(--fg-1);
-  font-size: 12px;
+  font-size: calc(12px * var(--font-scale));
   font-variant-numeric: tabular-nums;
 }
 
@@ -1638,7 +1617,9 @@ button.topic-pop-item.is-active {
 
 .msg-time {
   flex: none;
-  color: var(--fg-2);
+  /* 时间的颜色比次要文字亮一档：它是每行都要读的信息，太灰看不清（用户 2026-12-09 要求）。
+     两种主题下对行底色的对比度都够 4.5:1 */
+  color: var(--msg-time);
   font-variant-numeric: tabular-nums;
 }
 
@@ -1647,7 +1628,7 @@ button.topic-pop-item.is-active {
 .msg-gap {
   flex: none;
   color: var(--fg-1);
-  font-size: 11px;
+  font-size: calc(11px * var(--font-scale));
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
@@ -1769,7 +1750,7 @@ button.topic-pop-item.is-active {
   border-radius: 8px;
   background: var(--bg);
   color: var(--fg);
-  font-size: 12.5px;
+  font-size: calc(12.5px * var(--font-scale));
   cursor: pointer;
   text-align: left;
 }
@@ -1800,7 +1781,7 @@ button.topic-pop-item.is-active {
   border-radius: 12px;
   background: rgba(34, 197, 94, 0.12);
   color: var(--ok-text);
-  font-size: 12px;
+  font-size: calc(12px * var(--font-scale));
   white-space: nowrap;
 }
 
@@ -1912,7 +1893,7 @@ button.topic-pop-item.is-active {
 
 .depth-num {
   padding: 0 2px;
-  font-size: 12px;
+  font-size: calc(12px * var(--font-scale));
   color: var(--fg-1);
   font-variant-numeric: tabular-nums;
 }
@@ -1921,7 +1902,7 @@ button.topic-pop-item.is-active {
 .depth-label {
   display: inline;
   padding: 0 2px 0 4px;
-  font-size: 12px;
+  font-size: calc(12px * var(--font-scale));
   color: var(--fg-1);
   white-space: nowrap;
 }
@@ -1938,7 +1919,7 @@ button.topic-pop-item.is-active {
   overflow: auto;
   padding: 10px 12px;
   font-family: var(--mono);
-  font-size: 12.5px;
+  font-size: calc(12.5px * var(--font-scale));
   line-height: 1.6;
   user-select: text;
 }
@@ -1987,6 +1968,70 @@ button.topic-pop-item.is-active {
 .j-null {
   color: var(--j-null);
   font-style: italic;
+}
+
+/* “时间戳格式化”开着时，换成 年-月-日 时:分:秒 的那些值 */
+.j-time {
+  color: var(--j-time);
+}
+
+/* ---------- 消息列表“显示方式”里的字段开关 ---------- */
+
+/* 界面元素（时间、间隔、主题这些）排成两列的勾选框 */
+.field-picks {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 2px 10px;
+  margin: 4px 0 6px;
+}
+
+.field-pick {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  height: 24px;
+  font-size: calc(12px * var(--font-scale));
+  cursor: pointer;
+}
+
+.field-pick input {
+  flex: none;
+}
+
+.field-pick .ellipsis {
+  min-width: 0;
+}
+
+/* 内容字段的选择列表：一列放不下就滚 */
+.content-fields {
+  margin-top: 2px;
+}
+
+.content-fields-list {
+  max-height: 150px;
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 3px 8px;
+  margin: 2px 0 4px;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+/* 这里的勾选框比上面那组矮一点；勾上的用强调色，没勾的淡一些 */
+.content-fields-list .field-pick {
+  height: 22px;
+  color: var(--fg-2);
+}
+
+.content-fields-list .field-pick.is-on {
+  color: var(--accent);
+}
+
+.content-fields-input {
+  width: 100%;
 }
 
 /* 展开层数到了之后，更深的层收成这样的一行：不格式化，能换行，点一下多展开一层 */
@@ -2098,7 +2143,7 @@ button.topic-pop-item.is-active {
   min-width: 0;
   padding: 4px 8px;
   border-radius: 7px;
-  font-size: 12.5px;
+  font-size: calc(12.5px * var(--font-scale));
   cursor: pointer;
 }
 
@@ -2176,7 +2221,7 @@ button.topic-pop-item.is-active {
   margin: 0;
   padding: 6px 8px;
   font-family: inherit;
-  font-size: 12px;
+  font-size: calc(12px * var(--font-scale));
   line-height: var(--j-lh);
   letter-spacing: normal;
   tab-size: 4;
@@ -2317,7 +2362,7 @@ button.topic-pop-item.is-active {
 }
 
 .json-state {
-  font-size: 12px;
+  font-size: calc(12px * var(--font-scale));
   white-space: nowrap;
 }
 
@@ -2403,7 +2448,7 @@ button.topic-pop-item.is-active {
 }
 
 .stats-pick-count {
-  font-size: 12.5px;
+  font-size: calc(12.5px * var(--font-scale));
   white-space: nowrap;
 }
 
@@ -2482,7 +2527,7 @@ button.topic-pop-item.is-active {
   min-width: 0;
   height: var(--cell-h);
   padding: 0 8px;
-  font-size: 12px;
+  font-size: calc(12px * var(--font-scale));
   line-height: 1.5;
   cursor: pointer;
 }
@@ -2521,7 +2566,7 @@ button.topic-pop-item.is-active {
   min-width: 16px;
   justify-content: center;
   padding: 0 4px;
-  font-size: 10.5px;
+  font-size: calc(10.5px * var(--font-scale));
 }
 
 /* 某个字段的明细：占满一行，紧跟在它所在的组后面 */
@@ -2556,7 +2601,7 @@ button.topic-pop-item.is-active {
   background: var(--card);
   color: var(--fg-1);
   font-weight: 600;
-  font-size: 12px;
+  font-size: calc(12px * var(--font-scale));
   line-height: 1.5;
   cursor: pointer;
 }
@@ -2616,7 +2661,7 @@ button.topic-pop-item.is-active {
 
 .stat-count {
   flex: none;
-  font-size: 12px;
+  font-size: calc(12px * var(--font-scale));
   white-space: nowrap;
 }
 
@@ -2674,7 +2719,7 @@ button.topic-pop-item.is-active {
 
 .stat-val-count {
   flex: none;
-  font-size: 12px;
+  font-size: calc(12px * var(--font-scale));
 }
 
 .stats-chart {
@@ -2695,7 +2740,7 @@ button.topic-pop-item.is-active {
   gap: 2px 10px;
   min-height: 22px;
   padding: 2px 0 4px;
-  font-size: 12px;
+  font-size: calc(12px * var(--font-scale));
 }
 
 .trend-time {
@@ -2795,7 +2840,7 @@ button.topic-pop-item.is-active {
   display: flex;
   align-items: baseline;
   gap: 8px;
-  font-size: 13px;
+  font-size: calc(13px * var(--font-scale));
   font-weight: 650;
 }
 
@@ -2839,7 +2884,7 @@ button.topic-pop-item.is-active {
   align-items: center;
   min-height: 28px;
   padding: 0 10px;
-  font-size: 12.5px;
+  font-size: calc(12.5px * var(--font-scale));
   border-top: 1px solid var(--line);
   cursor: pointer;
   user-select: text;
@@ -2852,7 +2897,7 @@ button.topic-pop-item.is-active {
 .clients-row-head {
   min-height: 26px;
   color: var(--fg-2);
-  font-size: 12px;
+  font-size: calc(12px * var(--font-scale));
   cursor: default;
   background: var(--bg-2);
 }
@@ -2922,7 +2967,7 @@ button.topic-pop-item.is-active {
 }
 
 .record-clock {
-  font-size: 16px;
+  font-size: calc(16px * var(--font-scale));
   font-weight: 600;
   font-variant-numeric: tabular-nums;
 }
@@ -2935,7 +2980,7 @@ button.topic-pop-item.is-active {
 }
 
 .record-nums b {
-  font-size: 15px;
+  font-size: calc(15px * var(--font-scale));
 }
 
 .record-scope,
@@ -3034,7 +3079,7 @@ button.topic-pop-item.is-active {
 .switch-hint {
   display: block;
   color: var(--fg-2);
-  font-size: 12px;
+  font-size: calc(12px * var(--font-scale));
 }
 
 /* 实心的红色按钮，只给做了就收不回来的操作用 */
@@ -3085,7 +3130,7 @@ button.topic-pop-item.is-active {
 }
 
 .confirm-title {
-  font-size: 15px;
+  font-size: calc(15px * var(--font-scale));
   font-weight: 650;
   margin-bottom: 6px;
 }
@@ -3142,7 +3187,7 @@ button.topic-pop-item.is-active {
   background: transparent;
   color: var(--fg-1);
   text-align: left;
-  font-size: 13px;
+  font-size: calc(13px * var(--font-scale));
   cursor: pointer;
   white-space: nowrap;
   transition: background 0.12s, color 0.12s;
@@ -3196,7 +3241,7 @@ button.topic-pop-item.is-active {
 .settings-intro {
   margin-bottom: 14px;
   color: var(--fg-1);
-  font-size: 12.5px;
+  font-size: calc(12.5px * var(--font-scale));
   line-height: 1.7;
   user-select: text;
 }
@@ -3222,6 +3267,16 @@ button.topic-pop-item.is-active {
 /* 弹出面板里的几行设置（字号、长度这类不是一个开关能表达的） */
 .settings-pop {
   padding: 6px;
+}
+
+/* 消息面板的“显示方式”：内容多，小标题和开关上下的留白比设置窗口里收紧一些 */
+.msg-tools .settings-pop .settings-sub-title {
+  margin: 10px 0 2px;
+  padding-bottom: 4px;
+}
+
+.msg-tools .settings-pop .switch {
+  padding: 4px 6px;
 }
 
 .settings-row {
@@ -3258,7 +3313,7 @@ button.topic-pop-item.is-active {
 .settings-step b {
   min-width: 22px;
   text-align: center;
-  font-size: 12px;
+  font-size: calc(12px * var(--font-scale));
   font-variant-numeric: tabular-nums;
 }
 
@@ -3324,7 +3379,7 @@ button.topic-pop-item.is-active {
   border-radius: 6px;
   background: var(--card);
   color: var(--fg-2);
-  font-size: 11px;
+  font-size: calc(11px * var(--font-scale));
   cursor: pointer;
 }
 
@@ -3514,7 +3569,7 @@ button.topic-pop-item.is-active {
 
 .sub-chip-q {
   color: var(--fg-2);
-  font-size: 10.5px;
+  font-size: calc(10.5px * var(--font-scale));
 }
 
 .sub-chip-x {
@@ -3576,7 +3631,7 @@ button.topic-pop-item.is-active {
   overflow: hidden;
   text-overflow: ellipsis;
   color: var(--ok-text);
-  font-size: 11.5px;
+  font-size: calc(11.5px * var(--font-scale));
 }
 
 /* ---------- 概览 ---------- */
@@ -3628,7 +3683,7 @@ button.topic-pop-item.is-active {
   gap: 6px;
   overflow: hidden;
   white-space: nowrap;
-  font-size: 12px;
+  font-size: calc(12px * var(--font-scale));
 }
 
 .detail-topic .detail-meta .ellipsis {
@@ -3651,7 +3706,7 @@ button.topic-pop-item.is-active {
   align-items: center;
   gap: 4px;
   color: var(--fg-2);
-  font-size: 12px;
+  font-size: calc(12px * var(--font-scale));
 }
 
 .trans-item {
@@ -3663,7 +3718,7 @@ button.topic-pop-item.is-active {
   border-radius: 12px;
   background: rgba(34, 197, 94, 0.13);
   color: var(--ok-text);
-  font-size: 12.5px;
+  font-size: calc(12.5px * var(--font-scale));
   user-select: text;
 }
 
@@ -3723,7 +3778,7 @@ button.topic-pop-item.is-active {
   min-width: 40px;
   text-align: center;
   color: var(--fg-1);
-  font-size: 11.5px;
+  font-size: calc(11.5px * var(--font-scale));
   font-variant-numeric: tabular-nums;
 }
 
@@ -3790,7 +3845,7 @@ button.topic-pop-item.is-active {
   width: 25px;
   padding-right: 3px;
   text-align: right;
-  font-size: 11px;
+  font-size: calc(11px * var(--font-scale));
   font-variant-numeric: tabular-nums;
   opacity: 0.7;
 }
@@ -3841,7 +3896,7 @@ button.topic-pop-item.is-active {
   text-indent: 0;
   margin-left: 6px;
   color: var(--fg-2);
-  font-size: 11.5px;
+  font-size: calc(11.5px * var(--font-scale));
   user-select: none;
 }
 
@@ -3917,7 +3972,7 @@ button.topic-pop-item.is-active {
   border-radius: 8px;
   background: rgba(245, 158, 11, 0.1);
   color: var(--warn);
-  font-size: 12px;
+  font-size: calc(12px * var(--font-scale));
 }
 
 /* ---------- 发布 ---------- */
@@ -3983,7 +4038,7 @@ button.topic-pop-item.is-active {
 }
 
 .mapping-item-topic {
-  font-size: 11.5px;
+  font-size: calc(11.5px * var(--font-scale));
 }
 
 .mapping-edit {
@@ -4022,7 +4077,7 @@ button.topic-pop-item.is-active {
 
 .mapping-values-head {
   color: var(--fg-2);
-  font-size: 12px;
+  font-size: calc(12px * var(--font-scale));
 }
 
 .mapping-values .mapping-empty {
@@ -4144,7 +4199,7 @@ button.topic-pop-item.is-active {
   gap: 8px;
   padding: 2px 6px;
   border-radius: 6px;
-  font-size: 12px;
+  font-size: calc(12px * var(--font-scale));
   line-height: 1.55;
 }
 
@@ -4156,7 +4211,7 @@ button.topic-pop-item.is-active {
   flex: none;
   color: var(--fg-2);
   font-family: var(--mono);
-  font-size: 11.5px;
+  font-size: calc(11.5px * var(--font-scale));
   font-variant-numeric: tabular-nums;
 }
 
@@ -4189,7 +4244,7 @@ button.topic-pop-item.is-active {
   flex: none;
   min-width: 34px;
   color: var(--fg-2);
-  font-size: 11px;
+  font-size: calc(11px * var(--font-scale));
 }
 
 /* 订阅、发布的记录里写着是哪个主题 */
@@ -4200,7 +4255,7 @@ button.topic-pop-item.is-active {
   text-overflow: ellipsis;
   white-space: nowrap;
   font-family: var(--mono);
-  font-size: 11.5px;
+  font-size: calc(11.5px * var(--font-scale));
   color: var(--fg-1);
 }
 
@@ -4213,7 +4268,7 @@ button.topic-pop-item.is-active {
 /* 从服务器读回来的日志行是等宽的原文，可以折行 */
 .log-text.is-server {
   font-family: var(--mono);
-  font-size: 11.5px;
+  font-size: calc(11.5px * var(--font-scale));
   color: var(--fg-1);
 }
 
@@ -4268,7 +4323,7 @@ button.topic-pop-item.is-active {
   align-items: center;
   gap: 6px;
   color: var(--accent);
-  font-size: 12px;
+  font-size: calc(12px * var(--font-scale));
 }
 
 .server-live .live-dot {
@@ -4316,7 +4371,7 @@ button.topic-pop-item.is-active {
   display: flex;
   align-items: center;
   gap: 6px;
-  font-size: 12px;
+  font-size: calc(12px * var(--font-scale));
   margin-top: 2px;
 }
 
@@ -4339,7 +4394,7 @@ button.topic-pop-item.is-active {
   display: flex;
   align-items: center;
   gap: 8px;
-  font-size: 12px;
+  font-size: calc(12px * var(--font-scale));
   color: var(--fg-1);
 }
 
@@ -4433,7 +4488,7 @@ button.topic-pop-item.is-active {
   border-radius: 7px;
   background: transparent;
   color: var(--fg-1);
-  font-size: 12px;
+  font-size: calc(12px * var(--font-scale));
   cursor: pointer;
   white-space: nowrap;
 }
@@ -4515,13 +4570,14 @@ button.topic-pop-item.is-active {
   flex: none;
   display: flex;
   align-items: center;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   gap: 6px;
   padding: 0 8px 8px 10px;
 }
+/* 搜索框跟着面板宽度伸缩：面板窄的时候先缩它，不换行；最小宽度留得小一点 */
 .msg-tools .msg-filter {
-  flex: 1 1 260px;
-  min-width: 180px;
+  flex: 1 1 auto;
+  min-width: 100px;
 }
 .mk.hl-blue{background:transparent;color:#60a5fa;font-weight:600}
 :root[data-theme='light'] .mk.hl-blue{background:transparent;color:#1d4ed8}

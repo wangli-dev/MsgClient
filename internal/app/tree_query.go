@@ -13,10 +13,6 @@ type BranchLevel struct {
 	Children []core.NodeInfo `json:"children"`
 }
 
-// MessageDigest 说明一条消息相对同主题上一条消息变了什么。
-// 只在消息被显示出来时才计算，接收消息时不花代价。
-type MessageDigest = core.Digest
-
 // TreeBranch 按层取出一个节点名下的整棵子树，供界面一次展开。node 是节点编号，0 表示整棵树。
 // 从上到下最多取 maxNodes 个节点，不超过 0 时按 3000 算。返回的第二个值表示节点太多、没有取完。
 func (a *App) TreeBranch(id string, node uint64, maxNodes int) ([]BranchLevel, bool, error) {
@@ -105,30 +101,6 @@ func (a *App) SetTreeRates(id string, on bool) error {
 		return a.store.SaveSettings(st)
 	}
 	return nil
-}
-
-// MessageDigests 计算一批消息相对各自主题里上一条消息的变化。只对传进来的消息做解析，
-// 所以只有显示出来的那几行有开销。已经被淘汰出历史的消息不会出现在结果里。
-func (a *App) MessageDigests(id string, seqs []uint64) (map[uint64]MessageDigest, error) {
-	s, err := a.session(id)
-	if err != nil {
-		return nil, err
-	}
-	out := make(map[uint64]MessageDigest, len(seqs))
-	s.pipe.Read(func(t *core.Tree, st *core.Store) {
-		for _, seq := range seqs {
-			cur := st.Get(seq)
-			if cur == nil {
-				continue
-			}
-			var prev *core.Stored
-			if leaf := t.Find(cur.Topic); leaf != nil {
-				prev = st.Prev(leaf.ID, seq)
-			}
-			out[seq] = core.DiffDigest(cur, prev)
-		}
-	})
-	return out, nil
 }
 
 // LatestMessage 返回一个节点名下（含它所有下级）最新的一条消息，详情面板跟着它刷新。

@@ -209,6 +209,7 @@ type Settings struct {
 	DetailDepth    int              `json:"detailDepth"`    // 消息详情里的 JSON 默认展开到第几层，更深的层不格式化
 	DetailLinesOff bool             `json:"detailLinesOff"` // 消息详情的格式化视图里不显示行号。行号默认是显示的，所以这一项记“不显示”
 	DetailZebra    bool             `json:"detailZebra"`    // 消息详情的格式化视图里是否隔行加深底色
+	DetailTs       bool             `json:"detailTs"`       // 消息详情里把时间戳换成年月日时分秒：秒、毫秒、微秒、纳秒的数字，以及常见写法的时间字符串
 	Highlights     []Highlight      `json:"highlights"`     // 消息详情里要着色高亮的文字
 	// 消息列表的显示方式
 	MsgDesc    bool  `json:"msgDesc"`    // 最新的排在最上面（时间倒序）；关着时最新的在下面
@@ -216,14 +217,22 @@ type Settings struct {
 	MsgTopic   bool  `json:"msgTopic"`   // 每一行是否标出主题。选的是父主题、或者不显示内容时一定要标，不看这一项
 	MsgGap     *bool `json:"msgGap"`     // 消息列表里是否显示和同一个主题上一条消息的间隔。指针是为了区分“没填”（显示）和“填了 false”（不显示），旧配置里没有这一项
 
-	MsgFont      int    `json:"msgFont"`      // 消息列表的字号，磅
-	MsgLen       int    `json:"msgLen"`       // 旧的内容长度设置，保留读取，不再使用
-	MsgLines     int    `json:"msgLines"`     // 每一行显示几行内容；0 表示全部（最多列出的预览文字）
-	MsgHover     bool   `json:"msgHover"`     // 鼠标停在一行上时是否浮出完整内容
-	Layout       Layout `json:"layout"`       // 上次关闭时窗口和各个面板的大小
-	ConnGrouping string `json:"connGrouping"` // 连接列表的分组方式：none 不分组，type 按类型，custom 自定义分组
-	Density      string `json:"density"`      // 布局密度：cozy 宽松（默认），compact 紧凑（行更矮、字和留白更小，一屏放下更多内容）
-	Palette      string `json:"palette"`      // 配色主题：只换强调色和主题树的层级色，底色、文字色不变。blue 靛蓝（默认）、teal 青碧、violet 紫罗兰、green 松绿
+	// 消息列表的字段显示。列表一行能拆出来的“字段”有两类：界面上画的那些格子（时间、间隔、主题、标签、摘要、翻译），
+	// 以及内容是 JSON 时里面的字段。Fields 记界面上不显示哪些，Pick/Hide 记内容只展示或者要排除哪些（mode 是 pick 时只显示 Pick 里的，
+	// mode 是 hide 时把 Hide 里的去掉），都是字段路径的列表，例如 BatteryInfo.cellTemp。
+	MsgFields    []string `json:"msgFields"`    // 界面上不显示的字段：time、gap、topic、tags、digest、trans 的一个子集
+	MsgPickMode  string   `json:"msgPickMode"`  // 内容字段的显示方式：off 不过滤（默认）、pick 只显示选中的、hide 排除选中的
+	MsgPick      []string `json:"msgPick"`      // mode 是 pick 或 hide 时起作用的字段路径
+	MsgFont      int      `json:"msgFont"`      // 消息列表的字号，磅
+	MsgLen       int      `json:"msgLen"`       // 旧的内容长度设置，保留读取，不再使用
+	MsgLines     int      `json:"msgLines"`     // 每一行显示几行内容；0 表示全部（最多列出的预览文字）
+	MsgHover     bool     `json:"msgHover"`     // 鼠标停在一行上时是否浮出完整内容
+	Layout       Layout   `json:"layout"`       // 上次关闭时窗口和各个面板的大小
+	ConnGrouping string   `json:"connGrouping"` // 连接列表的分组方式：none 不分组，type 按类型，custom 自定义分组
+	Density      string   `json:"density"`      // 布局密度：cozy 宽松（默认），compact 紧凑（行更矮、字和留白更小，一屏放下更多内容）
+	UiFont       string   `json:"uiFont"`       // 界面正文的字体：default 系统默认、yahei 微软雅黑、simhei 黑体、kai 楷体，或直接填一个字体名
+	UiFontSize   int      `json:"uiFontSize"`   // 界面正文的基准字号，13～20 磅；样式表里所有文字都按它等比缩放
+	Palette      string   `json:"palette"`      // 配色主题：只换强调色和主题树的层级色，底色、文字色不变。blue 靛蓝（默认）、teal 青碧、violet 紫罗兰、green 松绿
 }
 
 // Layout 是界面上各个部分的大小和位置。关闭程序时记下来，下次打开时恢复；为零值的项用默认值。

@@ -55,7 +55,7 @@ type NodeInfo struct {
 	LastSize int     `json:"lastSize"`
 	Retain   bool    `json:"retain"`
 	LastFull string  `json:"lastFull"` // 最新一条消息的完整主题；就是本节点自己的消息时为空串
-	LastSeq  uint64  `json:"lastSeq"`  // 最新一条消息的流水号，没有消息时为 0；界面用它取内容和变化摘要
+	LastSeq  uint64  `json:"lastSeq"`  // 最新一条消息的流水号，没有消息时为 0；界面用它取内容
 	Children int     `json:"children"` // 直接子节点数
 	Mod      uint32  `json:"mod"`      // 修订号，每次变化加一，界面用它判断节点是否需要刷新
 }

@@ -33,7 +33,6 @@ export type {
     MQTTXConnection,
     MQTTXImportResult,
     MessageDetail,
-    MessageDigest,
     MessageInfo,
     MessageMatch,
     MessagePage,

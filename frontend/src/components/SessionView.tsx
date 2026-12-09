@@ -12,7 +12,6 @@ import { useTree } from '../tree'
 import { LAYOUT_DEFAULTS, LAYOUT_LIMITS, canListTopics, canSubscribe, newConnection, panelSize, type MessageDetail, type NodeInfo, type SessionStats } from '../types'
 import { BrokerTopicsDialog } from './BrokerTopicsDialog'
 import { ClientsPanel } from './ClientsPanel'
-import { ConnectionList } from './ConnectionList'
 import { ExportDialog } from './ExportDialog'
 import { FilterDialog } from './FilterDialog'
 import { Icon } from './Icon'
@@ -29,10 +28,11 @@ import { askConfirm, Drawer, IconButton, Menu, SegTabs, StateBadge } from './ui'
 
 /** 抽屉和旁边的内容之间留的间隙，单位像素。 */
 const GAP = 8
-/** 右边一列最窄留多宽。再窄下去详情和发布就排不开了，所以四列放不下时先让连接抽屉浮起来。 */
-const MAIN_MIN = 400
+/** 右边一列最窄留多宽。再窄下去详情和发布就排不开了，所以四列放不下时先让连接抽屉浮起来。
+ *  以前是 400，详情的工具栏刚好排成两行；调到 320 是为了给左边的抽屉多让出地方，工具栏在窄的时候会多折一行。 */
+const MAIN_MIN = 320
 /** 窗口不够宽时，三个抽屉各自最多占整个宽度的多少。 */
-const SHARE = { conn: 0.2, tree: 0.3, messages: 0.4 }
+const SHARE = { tree: 0.4, messages: 0.6 }
 
 /** SessionView 显示一个打开的连接：左边的几个抽屉和右边的详情。 */
 export function SessionView({ connId }: { connId: string }) {
@@ -66,8 +66,6 @@ export function SessionView({ connId }: { connId: string }) {
   const [mapping, setMapping] = useState<{ topic: string; field: string; nonce: number } | null>(null)
   const bodyRef = useRef<HTMLDivElement>(null)
   const [bodyW, setBodyW] = useState(0)
-  // 窗口不够宽、连接抽屉并排放不下时，用户是不是把它叫出来了（浮在主题抽屉上面）
-  const [connOverlay, setConnOverlay] = useState(false)
   // 要导出的范围；node 是主题树里选中的节点，决定“当前主题”导出哪一段
   const [exporting, setExporting] = useState<{ scope: 'topic' | 'recent'; node: NodeInfo | null } | null>(null)
   // 发给发布面板的指令：填主题，必要时连内容一起填。text 为空串表示只填主题、不动内容。
@@ -80,41 +78,25 @@ export function SessionView({ connId }: { connId: string }) {
   const lastSeq = useRef(0)
 
   const publishH = panelSize(layout?.publish, LAYOUT_DEFAULTS.publish, LAYOUT_LIMITS.publish[0], LAYOUT_LIMITS.publish[1])
-  const savedConn = panelSize(layout?.sidebar, LAYOUT_DEFAULTS.sidebar, LAYOUT_LIMITS.sidebar[0], LAYOUT_LIMITS.sidebar[1])
   const savedTree = panelSize(layout?.tree, LAYOUT_DEFAULTS.tree, LAYOUT_LIMITS.tree[0], LAYOUT_LIMITS.tree[1])
   const savedMsg = panelSize(layout?.messages, LAYOUT_DEFAULTS.messages, LAYOUT_LIMITS.messages[0], LAYOUT_LIMITS.messages[1])
 
-  // 四列并排。窗口不够宽时各个抽屉按比例收窄，右边一列至少留下 MAIN_MIN
-  let connW = savedConn
+  // 三列并排（连接列表收进了页签栏的弹出面板，不再占一列）。窗口不够宽时主题、消息两个抽屉按比例收窄，右边一列至少留下 MAIN_MIN
   let treeW = savedTree
   let msgW = savedMsg
-  // 连接抽屉能不能和别的三列并排放下。放不下时它不占宽度，需要时从图标栏叫出来
-  let connFits = true
   if (bodyW > 0) {
-    connW = Math.max(LAYOUT_LIMITS.sidebar[0], Math.min(savedConn, Math.round(bodyW * SHARE.conn)))
     treeW = Math.max(LAYOUT_LIMITS.tree[0], Math.min(savedTree, Math.round(bodyW * SHARE.tree)))
     msgW = Math.max(LAYOUT_LIMITS.messages[0], Math.min(savedMsg, Math.round(bodyW * SHARE.messages)))
     const width = (open: boolean, size: number) => (open ? size + GAP : 0)
-    connFits = bodyW - width(true, connW) - width(ui.tree, treeW) - width(ui.messages, msgW) >= MAIN_MIN
     const lack = width(ui.tree, treeW) + width(ui.messages, msgW) + MAIN_MIN - bodyW
-    if (!connFits && lack > 0) {
-      // 主题和消息抽屉按同样的比例收窄，各自不低于最小宽度
-      const k = Math.max(0, 1 - lack / (width(ui.tree, treeW) + width(ui.messages, msgW)))
+    if (lack > 0) {
+      // 两个抽屉按同样的比例收窄，各自不低于最小宽度
+      const total = width(ui.tree, treeW) + width(ui.messages, msgW)
+      const k = Math.max(0, 1 - lack / total)
       if (ui.tree) treeW = Math.max(LAYOUT_LIMITS.tree[0], Math.round(treeW * k))
       if (ui.messages) msgW = Math.max(LAYOUT_LIMITS.messages[0], Math.round(msgW * k))
     }
   }
-  const connFloats = !connFits
-  const connOpen = connFits ? ui.conn : connOverlay
-
-  // 浮着的连接抽屉等到窗口变宽、放得下了，就回到并排的位置上
-  useEffect(() => {
-    if (bodyW > 0 && connFits && connOverlay) {
-      setConnOverlay(false)
-      setUi(connId, { conn: true })
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [connFits])
 
   // 连接成功的事件和连接请求的返回值几乎同时到达，后到的返回值里可能还是“连接中”。
   // 每秒轮询到的状态总是最新的，所以有轮询结果时以它为准。
@@ -533,17 +515,10 @@ export function SessionView({ connId }: { connId: string }) {
 
   return (
     <div className="session">
-      {/* 竖向的图标栏，从上到下就是界面从左到右的顺序：连接、主题、消息，然后是右边的详情、客户端、录制、日志，最下面是发布 */}
+      {/* 竖向的图标栏，从上到下就是界面从左到右的顺序：主题、消息，然后是右边的详情、客户端、录制、日志，最下面是发布。
+          连接列表收进了页签栏（点页签栏上的“连接”弹出），图标栏上不再有它 */}
       <nav className="rail" title="按住一个图标拖到另一个上面，可以调整顺序">
-        <RailButton
-          icon="link"
-          label="连接"
-          {...railDragProps('conn')}
-          active={connOpen}
-          title={connFloats ? (connOpen ? '连接（点一下收起）' : '连接（窗口不够宽，列表浮在主题上面；换一条连接打开）') : undefined}
-          onClick={() => (connFloats ? setConnOverlay((o) => !o) : setUi(connId, { conn: !ui.conn }))}
-        />
-        {/* 新建连接的加号就在连接图标下面。新连接默认用当前这条连接的协议：在 Kafka 连接上点的，多半是想再建一条 Kafka */}
+        {/* 新建连接的加号放在最上面。新连接默认用当前这条连接的协议：在 Kafka 连接上点的，多半是想再建一条 Kafka */}
         <button type="button" className="rail-add" title="新建连接" style={{ order: railOrderOf('conn') + 5 }} onClick={() => setEditing(newConnection(protocol))}>
           <Icon name="plus" size={15} />
         </button>
@@ -559,32 +534,19 @@ export function SessionView({ connId }: { connId: string }) {
       <div className="workspace">
         {/* 一行放下连接状态和常用操作。连接的名称和图标已经在页签上，这里不再重复；订阅挪进了主题抽屉 */}
         <div className="session-bar">
-          <button
-            type="button"
-            className={'power-btn' + (live ? ' is-on' : '')}
-            title={live ? '断开连接。收到的主题和历史消息会留着，再点一下可以在原页面接着连' : state === 'connecting' ? '正在连接…' : '连接'}
-            disabled={state === 'connecting'}
-            onClick={() => void toggleConnect()}
-          >
-            <Icon name="power" size={15} />
-            <span>{live ? '断开' : '连接'}</span>
-          </button>
           <StateBadge state={state} error={info?.error} />
-          {info?.error && (
-            <span className="session-error ellipsis" title={info.error}>
-              {info.error}
-            </span>
-          )}
-          <span className="spacer" />
+          {/* 录制状态、运行数据、采集过滤和清空都是这条连接的：紧跟在连接状态后面，
+              中间一条细线隔开，一眼看得出这一组是给当前连接用的（以前隔着一大段空白，分不清属于谁） */}
+          <i className="bar-sep" title="下面是这条连接的运行数据和操作" />
           {recording && (
-            <button type="button" className="chip-btn is-live" title="正在录制消息，点击打开录制" onClick={() => setUi(connId, { main: true, pane: 'record' })}>
+            <button type="button" className="chip-btn is-live" title="正在录制这条连接的消息，点击打开录制" onClick={() => setUi(connId, { main: true, pane: 'record' })}>
               <i className="live-dot" />
               录制中
             </button>
           )}
           {ui.main && (
             <div className="bar-stats">
-              <span className="bar-stat" title="最近一秒收到的消息数">
+              <span className="bar-stat" title="这条连接最近一秒收到的消息数">
                 <span className="muted">速率</span>
                 <b>{fmtRate(pipe?.rate ?? 0)}</b>
               </span>
@@ -593,7 +555,7 @@ export function SessionView({ connId }: { connId: string }) {
                 <b>{fmtNum(stats?.total ?? 0)}</b>
               </span>
               {st && (
-                <span className="bar-stat" title={`历史里存着 ${fmtNum(st.usedMsgs)} / ${fmtNum(st.budgetMsgs)} 条，${fmtBytes(st.usedBytes)} / ${fmtBytes(st.maxBytes)}`}>
+                <span className="bar-stat" title={`这条连接的历史里存着 ${fmtNum(st.usedMsgs)} / ${fmtNum(st.budgetMsgs)} 条，${fmtBytes(st.usedBytes)} / ${fmtBytes(st.maxBytes)}`}>
                   <span className="muted">历史</span>
                   <i className="storage-bar">
                     <i style={{ width: `${Math.min(100, historyPct)}%` }} />
@@ -607,30 +569,31 @@ export function SessionView({ connId }: { connId: string }) {
             icon="filter"
             active={filterActive}
             className={filterProblem ? 'has-problem' : undefined}
-            title={filterProblem || '采集过滤：匹配的消息在计数和存储之前就被丢弃'}
+            title={filterProblem || '采集过滤：这条连接里匹配的消息在计数和存储之前就被丢弃'}
             onClick={() => setFilterOpen(true)}
           />
-          <IconButton icon="broom" title="清空这个连接的主题树和收到的历史消息" onClick={() => void clearMessages()} />
+          <IconButton icon="broom" title="清空这条连接的主题树和收到的历史消息" onClick={() => void clearMessages()} />
+          {info?.error && (
+            <span className="session-error ellipsis" title={info.error}>
+              {info.error}
+            </span>
+          )}
+          <span className="spacer" />
+          {/* 断开放在最右、贴着右边框：原来在左边，和旁边的图标离得近，容易误点 */}
+          <button
+            type="button"
+            className={'power-btn' + (live ? ' is-on' : '')}
+            title={live ? '断开连接。收到的主题和历史消息会留着，再点一下可以在原页面接着连' : state === 'connecting' ? '正在连接…' : '连接'}
+            disabled={state === 'connecting'}
+            onClick={() => void toggleConnect()}
+          >
+            <Icon name="power" size={15} />
+            <span>{live ? '断开' : '连接'}</span>
+          </button>
         </div>
 
         <div className="session-body" ref={bodyRef}>
-          {/* 连接抽屉浮着的时候，点它外面就收起来 */}
-          {connFloats && connOverlay && <div className="drawer-backdrop" onClick={() => setConnOverlay(false)} />}
-
-          {/* ① 连接 */}
-          <Drawer
-            side="left"
-            floating={connFloats}
-            open={connOpen}
-            size={connW}
-            min={LAYOUT_LIMITS.sidebar[0]}
-            max={LAYOUT_LIMITS.sidebar[1]}
-            onResize={(size) => saveLayout({ sidebar: clamp(size, LAYOUT_LIMITS.sidebar[0], LAYOUT_LIMITS.sidebar[1]) })}
-          >
-            <ConnectionList embedded onOpened={() => connFloats && setConnOverlay(false)} />
-          </Drawer>
-
-          {/* ② 主题 */}
+          {/* 主题树（连接列表收进了页签栏的弹出面板，这一列不再有它） */}
           <Drawer
             side="left"
             open={ui.tree}
@@ -675,7 +638,7 @@ export function SessionView({ connId }: { connId: string }) {
             max={LAYOUT_LIMITS.messages[1]}
             onResize={(size) => saveLayout({ messages: clamp(size, LAYOUT_LIMITS.messages[0], LAYOUT_LIMITS.messages[1]) })}
           >
-            <MessageList connId={connId} node={selected} selectedSeq={pinnedSeq} rates={rates} onClose={() => setUi(connId, { messages: false })} onSelect={onPickMessage} onReuse={onReuse} />
+            <MessageList connId={connId} node={selected} selectedSeq={pinnedSeq} rates={rates} onClose={() => setUi(connId, { messages: false })} onSelect={onPickMessage} onReuse={onReuse} onClear={() => selected && void clearBranch(selected)} />
           </Drawer>
 
           {/* ④ 详情（统计），下面是发布。这一列关着的时候显示概览 */}
@@ -696,7 +659,7 @@ export function SessionView({ connId }: { connId: string }) {
                   />
                   <span className="spacer" />
                   {(ui.pane === 'detail' || ui.pane === 'stats') && (
-                    <Menu icon="export" title="导出消息">
+                    <Menu icon="download" title="导出消息">
                       {selected && (
                         <button type="button" onClick={() => setExporting({ scope: 'topic', node: selected })}>
                           {selected.children > 0 ? '导出这个分支的消息…' : '导出这个主题的消息…'}

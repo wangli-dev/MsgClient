@@ -5,7 +5,7 @@ import { useEffect, useRef, useState } from 'react'
 import { errMsg, svc } from '../api'
 import { PALETTES } from '../palette'
 import { useStore } from '../store'
-import { HIGHLIGHT_NAMES, type DataDirs, type Settings } from '../types'
+import { MSG_FIELDS, HIGHLIGHT_NAMES, type DataDirs, type Settings } from '../types'
 import { HighlightRules } from './HighlightRules'
 import { Button, FormRow, SideModal, Switch } from './ui'
 
@@ -24,6 +24,8 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
   const theme = useStore((s) => s.theme)
   const toast = useStore((s) => s.toast)
   const [page, setPage] = useState<Page>('look')
+  // 自定义字体名：保存着的字体不是几种预设之一时填在这里
+  const [customFont, setCustomFont] = useState(() => (['default', 'yahei', 'simhei', 'kai'].includes(settings?.uiFont ?? 'default') ? '' : (settings?.uiFont ?? '')))
   const [draft, setDraft] = useState<Settings>(() => structuredClone(settings ?? ({} as Settings)))
   const [dirs, setDirs] = useState<DataDirs | null>(null)
   const dirsAsked = useRef(false)
@@ -45,7 +47,7 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
   const KB = 1024
 
   // 配色主题和布局密度：选上就先换给用户看
-  const pick = (patch: { palette?: string; density?: string }) => {
+  const pick = (patch: { palette?: string; density?: string; uiFont?: string; uiFontSize?: number }) => {
     set(patch)
     useStore.getState().previewLook(patch)
   }
@@ -55,11 +57,13 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
     onClose()
   }
 
-  const doSave = async () => {
+  const doSave = async (keepOpen: boolean) => {
     try {
       await svc.SaveSettings(draft)
       await useStore.getState().init()
-      onClose()
+      // 保存过的配置和预览里的已经一样了，还原的逻辑跳过；关不关窗口看按的是哪个按钮
+      if (keepOpen) toast('设置已保存，改了别的接着点“保存”就行')
+      else onClose()
     } catch (e) {
       toast(`保存设置失败：${errMsg(e)}`, 'error')
     }
@@ -95,11 +99,14 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
       width={880}
       foot={
         <>
-          <span className="muted small">点了“保存”才生效，并且记下来。主题树、消息列表和消息详情里同样的开关，在那几个抽屉里改是立刻生效的。</span>
+          <span className="muted small">“保存”记下设置并保持窗口开着，接着改接着存；“保存并关闭”记下后关掉窗口。主题树、消息列表和消息详情里同样的开关，在那几个抽屉里改是立刻生效的。</span>
           <span className="spacer" />
           <Button onClick={close}>取消</Button>
-          <Button kind="primary" onClick={() => void doSave()}>
+          <Button kind="primary" onClick={() => void doSave(true)}>
             保存
+          </Button>
+          <Button kind="primary" onClick={() => void doSave(false)}>
+            保存并关闭
           </Button>
         </>
       }
@@ -108,11 +115,44 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
         <div className="settings-page">
           <div className="settings-intro">界面的深浅、配色、疏密，和刷新的快慢。配色和疏密选上就能先看到样子，不满意点“取消”恢复。</div>
           <FormRow label="深浅" hint="跟随系统时，系统切换深浅色这里也跟着换">
-            <select className="input" value={draft.theme} onChange={(e) => set({ theme: e.target.value })}>
-              <option value="system">跟随系统</option>
-              <option value="light">浅色</option>
-              <option value="dark">深色</option>
-            </select>
+            <div className="seg">
+              {([['system', '跟随系统'], ['light', '浅色'], ['dark', '深色']] as const).map(([v, label]) => (
+                <button key={v} type="button" className={'seg-item' + (draft.theme === v ? ' is-active' : '')} onClick={() => set({ theme: v })}>
+                  {label}
+                </button>
+              ))}
+            </div>
+          </FormRow>
+          <FormRow label="界面字体" hint="整个界面正文的字体，选上就能先看到样子。要用自己的字体就在输入框里填字体名，回车确认">
+            <div className="ui-font-row">
+              <div className="seg">
+                {([['default', '系统默认'], ['yahei', '微软雅黑'], ['simhei', '黑体'], ['kai', '楷体']] as const).map(([v, label]) => (
+                  <button key={v} type="button" className={'seg-item' + ((draft.uiFont || 'default') === v ? ' is-active' : '')} onClick={() => pick({ uiFont: v })}>
+                    {label}
+                  </button>
+                ))}
+              </div>
+              <input
+                className="input input-sm ui-font-input"
+                placeholder="自定义字体名…"
+                spellCheck={false}
+                value={customFont}
+                onChange={(e) => setCustomFont(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && customFont.trim() !== '') pick({ uiFont: customFont.trim() })
+                  if (e.key === 'Escape') setCustomFont('')
+                }}
+              />
+            </div>
+          </FormRow>
+          <FormRow label="界面字号" hint="整个界面文字的大小，13～20。样式表里所有文字都按它等比缩放；消息列表不再单独设字号">
+            <div className="seg">
+              {[13, 14, 15, 16, 17, 18, 20].map((n) => (
+                <button key={n} type="button" className={'seg-item' + ((draft.uiFontSize || 14) === n ? ' is-active' : '')} onClick={() => pick({ uiFontSize: n })}>
+                  {n}
+                </button>
+              ))}
+            </div>
           </FormRow>
           <FormRow label="配色主题" hint="只换强调色和主题树里各个层级的颜色，底色、正文的颜色、内容的语法色都不变">
             <div className="palette-picker">
@@ -161,7 +201,7 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
           <div className="settings-intro">主题树里显示什么。这几项是以后新打开的连接的默认样子；当前这条连接上，主题抽屉右上角的“显示”里也能改。</div>
           <Switch checked={draft.treeCounts} onChange={(on) => set({ treeCounts: on })} label="消息数" hint="每个主题收到了多少条。数量本来就有，显示出来不花额外的力气" />
           <Switch checked={draft.treeRates} onChange={(on) => set({ treeRates: on })} label="频率" hint="每个主题最近的速率。统计要每秒把活跃的主题都过一遍，主题多、消息密时很占处理器，看完记得关" />
-          <Switch checked={draft.treeLast} onChange={(on) => set({ treeLast: on })} label="最新消息" hint="每一行下面显示名下最新的一条消息和它相对上一条的变化。关着时一行只有一个主题，更清爽" />
+          <Switch checked={draft.treeLast} onChange={(on) => set({ treeLast: on })} label="最新消息" hint="每一行下面显示名下最新的一条消息。关着时一行只有一个主题，更清爽" />
           <Switch checked={!draft.hideSysTopics} onChange={(on) => set({ hideSysTopics: !on })} label="系统主题" hint="显示 $ 开头的主题，例如 $SYS/broker/…，那是 Broker 自己的状态消息" />
         </div>
       )}
@@ -179,18 +219,36 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
               </button>
             </div>
           </FormRow>
-          <Switch checked={draft.msgTopic} onChange={(on) => set({ msgTopic: on })} label="主题" hint="选的是父主题时，控制每一行标不标这条消息属于哪个子主题；选的是末级主题时一直只写最后一段，不受这个开关影响；不显示内容时一定会标" />
-          <Switch checked={draft.msgGap !== false} onChange={(on) => set({ msgGap: on })} label="消息间隔" hint="时间前面括号里和同一个主题上一条消息隔了多久，单位是秒、保留一位小数。这个主题的第一条消息没有上一条，不写" />
-          <Switch checked={draft.msgContent} onChange={(on) => set({ msgContent: on })} label="消息内容" hint="每一行显示内容的前一段和它相对上一条的变化。关掉之后每行只有时间、标签和翻译" />
-          <FormRow label="字号" hint="消息列表里文字的大小，11 到 16">
-            <select className="input" value={draft.msgFont} onChange={(e) => set({ msgFont: Number(e.target.value) })}>
-              {[11, 12, 13, 14, 15, 16].map((n) => (
-                <option key={n} value={n}>
-                  {n}
-                </option>
-              ))}
-            </select>
+          <FormRow label="显示的字段" hint="每一行上显示哪些：勾上的显示。主题、间隔也在这一组里">
+            <div className="field-picks">
+              {MSG_FIELDS.map((f) => {
+                const on = !(draft.msgFields ?? []).includes(f.id)
+                return (
+                  <label key={f.id} className="field-pick" title={f.hint}>
+                    <input
+                      type="checkbox"
+                      checked={on}
+                      onChange={(e) => {
+                        const cur = draft.msgFields ?? []
+                        const next = e.target.checked ? cur.filter((x) => x !== f.id) : [...cur, f.id]
+                        // 全部取消的话列表就什么都看不到了，至少留着时间
+                        const ids = MSG_FIELDS.map((x) => x.id)
+                        const safe = next.length === ids.length ? ids.filter((x) => x !== 'time') : next
+                        const patch: Partial<Settings> = { msgFields: safe }
+                        // 主题、间隔两个勾和旧设置项是同一件事，一起改
+                        if (f.id === 'topic') patch.msgTopic = e.target.checked
+                        if (f.id === 'gap') patch.msgGap = e.target.checked
+                        set(patch)
+                      }}
+                    />
+                    {f.label}
+                  </label>
+                )
+              })}
+            </div>
           </FormRow>
+          <Switch checked={draft.msgContent} onChange={(on) => set({ msgContent: on })} label="消息内容" hint="每一行显示内容的前一段。关掉之后每行只有时间、标签和翻译" />
+          <div className="muted small">消息列表的文字大小跟着“外观”页里的界面字号走。</div>
           <FormRow label="内容行数" hint="每一行下面最多显示几行内容；选“全部”时把预览里的内容都列出来">
             <select className="input" value={draft.msgLines} onChange={(e) => set({ msgLines: Number(e.target.value) })}>
               {[1, 2, 3, 4, 0].map((n) => (
@@ -217,6 +275,7 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
           </FormRow>
           <Switch checked={!draft.detailLinesOff} onChange={(on) => set({ detailLinesOff: !on })} label="行号" hint="每一行前面标上它是第几行" />
           <Switch checked={draft.detailZebra} onChange={(on) => set({ detailZebra: on })} label="斑马纹" hint="隔一行铺一层淡底色，看长内容时不容易串行" />
+          <Switch checked={draft.detailTs} onChange={(on) => set({ detailTs: on })} label="时间戳格式化" hint="把内容里的时间戳换成年月日时分秒。秒、毫秒、微秒、纳秒的数字，常见写法的时间字符串都认；鼠标停上去能看到原值" />
           <div className="settings-sub-title">着色高亮</div>
           <div className="muted small settings-intro">
             内容里出现下面这些文字的地方就着色，方便在一大段内容里一眼找到，例如某个错误码、某台设备的编号。格式化视图和文本视图里都生效。
