@@ -83,6 +83,7 @@ export function FilterDialog({ connId, filter, problem, onClose }: Props) {
       onChange={setPage}
       onClose={onClose}
       width={820}
+      sizeKey="filter"
       foot={
         <>
           <Button icon="broom" onClick={clearAll}>全部清空</Button>

@@ -1,8 +1,7 @@
 // 主题树：按层级显示主题。默认一行只有一个主题；打开了“最新消息”之后，每一行分两行：上面是主题名和消息数，
 // 下面是名下最新的一条消息（和它的翻译）。
-// 不铺斑马纹；选中的行是蓝色，来了新消息的行闪一下青绿色，两种颜色分得开，连续来消息的行不会一直闪。
-// 这条连接的订阅也在这个抽屉里管理，平时收着只留一行“已订阅 N”，点开才一个个排下来：点一下只在树上显示那个订阅范围里的主题，
-// 右边的小叉退订；添加订阅、服务器主题一直露在外面。收藏的主题排在最上面。
+// 树形视图不铺斑马纹，平铺列表视图铺；选中的行是蓝色，来了新消息的行闪一下青绿色，两种颜色分得开，连续来消息的行不会一直闪。
+// 订阅在页签下的工具栏（SubsBar）里管理；这个抽屉可以在树形 / 平铺列表两种视图间切换。收藏的主题排在最上面（树形视图）。
 import { memo, useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import { useVirtualizer } from '@tanstack/react-virtual'
 import { errMsg, svc } from '../api'
@@ -10,7 +9,7 @@ import { fmtNum, fmtRate } from '../format'
 import { useStore } from '../store'
 import { levelColor, useTree } from '../tree'
 import { isCompact, treeRowHeights } from '../density'
-import { branchFilter, leafOf, subPlaceholder, type NodeInfo, type Settings } from '../types'
+import { branchFilter, leafOf, type NodeInfo, type Settings } from '../types'
 import { TopicPath } from './bits'
 import { Icon } from './Icon'
 import { Button, ContextMenu, CopyButton, IconButton, Popover, Switch, type MenuItem } from './ui'
@@ -37,10 +36,12 @@ interface Props {
   onDeselect: () => void
   /** 用户要把某个主题填进发布表单。 */
   onPublishTopic: (topic: string) => void
-  /** 用户要求订阅某个过滤器。 */
+  /** 外面（工具栏的订阅栏）设置的过滤词：只显示某个订阅范围里的主题。空串表示不筛。 */
+  treeQuery: string
+  /** 用户点了一个订阅（或取消），树上按这个范围显示。 */
+  onScope: (scope: string) => void
+  /** 用户要求订阅某个过滤器（右键菜单里的“订阅这个主题”）。 */
   onSubscribe: (filter: string) => void
-  /** 用户要求退订某个过滤器。 */
-  onUnsubscribe: (filter: string) => void
   /** 用户要看服务器上的全部主题。 */
   onOpenTopics: () => void
   /** 用户要导出某个节点及其下级的历史消息。 */
@@ -63,13 +64,6 @@ const MAX_EXPAND = 3000
 /** 列表里的一行：收藏分组的标题，或者一个主题。 */
 type Row = { kind: 'head' } | { kind: 'node'; node: NodeInfo; depth: number; pinned: boolean }
 
-/** 一个订阅过滤器里写死的那一段开头：`farm/#` 是 `farm/`，`sensors` 是 `sensors`。拿它当过滤关键字，筛出来的就是这个订阅范围里的主题。
- *  第一段里就有通配符的（`#`、`+/x`）管着整棵树，返回空串。 */
-function subScope(filter: string): string {
-  const i = filter.search(/[+#*]/)
-  return i < 0 ? filter : filter.slice(0, i)
-}
-
 const emptyNode = (full: string): NodeInfo => ({
   id: 0, name: leafOf(full), full, own: 0, total: 0, leaves: 0, rate: 0, preview: '', trans: '', lastAt: 0, lastSize: 0, retain: false,
   lastFull: '', lastSeq: 0, children: 0, mod: 0,
@@ -77,8 +71,8 @@ const emptyNode = (full: string): NodeInfo => ({
 
 /** TopicTree 显示一个连接的主题树，支持按关键字过滤、键盘上下左右浏览、收藏主题和右键菜单。 */
 export const TopicTree = memo(function TopicTree({
-  connId, counts, rates, last, canSub, canList, live, selected, onSelect, onDeselect, onPublishTopic, onSubscribe, onUnsubscribe, onOpenTopics,
-  onExport, onClearBranch, onShowMessages, onRecord, onClearRetain, onRatesChanged,
+  connId, counts, rates, last, canSub, canList, live, selected, onSelect, onDeselect, onPublishTopic, onOpenTopics,
+  onExport, onClearBranch, onShowMessages, onRecord, onClearRetain, onRatesChanged, treeQuery, onScope, onSubscribe,
 }: Props) {
   const model = useTree(connId)
   const refreshMs = useStore((s) => s.settings?.uiRefreshMs ?? 250)
@@ -91,26 +85,23 @@ export const TopicTree = memo(function TopicTree({
   const heights = useMemo(() => treeRowHeights(density), [density])
   const protocol = useStore((s) => s.connections.find((c) => c.id === connId)?.protocol ?? 'mqtt')
   const pins = useStore((s) => s.connections.find((c) => c.id === connId)?.pins ?? [])
-  const subs = useStore((s) => s.connections.find((c) => c.id === connId)?.subscriptions ?? [])
   // 消息被清空之后，手里缓存的摘要都不作数了
   const clearSeq = useStore((s) => s.clears[connId] ?? 0)
-  // 订阅列表是不是展开着。默认收起；同一个连接切走再切回来还照上次的样子（只在这次运行里记得）
-  const [subsOpen, setSubsOpen] = useState(() => subsOpenByConn.get(connId) ?? false)
   const saveSettings = useStore((s) => s.saveSettings)
   const toast = useStore((s) => s.toast)
   const refresh = useStore((s) => s.refreshConnections)
-  const [query, setQuery] = useState('')
+  // 过滤词有两个来源：本组件的搜索框（搜整棵树），和工具栏订阅栏选中的订阅范围（treeQuery）。
+  // 订阅栏选中的时候搜索框是空的，两个不会打架
+  const [searchText, setSearchText] = useState('')
+  const query = treeQuery !== '' ? treeQuery : searchText
+  const setQuery = (v: string) => { setSearchText(v); if (v === '') onScope('') }
   const [results, setResults] = useState<NodeInfo[] | null>(null)
   const [menu, setMenu] = useState<{ x: number; y: number; node: NodeInfo } | null>(null)
-  // 添加订阅的输入框是不是打开了，里面填着什么
-  const [newSub, setNewSub] = useState('')
-  const subInputRef = useRef<HTMLInputElement>(null)
   const parentRef = useRef<HTMLDivElement>(null)
   // 正在取子节点的节点
   const loading = useRef(new Set<number>())
   // 正在“全部展开”，这时不重复发起
   const expanding = useRef(false)
-  // 取过变化摘要的消息。取过却没有结果（内容已经被淘汰）的就不再取、也不放占位
   // 正在取变化摘要的那一批流水号，上一批没回来之前不发新的
   const searching = query.trim() !== ''
   const rowH = last ? heights.two : heights.one
@@ -189,14 +180,42 @@ export const TopicTree = memo(function TopicTree({
     }
   }, [connId, query])
 
-  const rows: Row[] = searching
-    ? (results ?? []).map((node) => ({ kind: 'node', node, depth: 0, pinned: false }))
-    : [
-        ...(pins.length > 0 ? [{ kind: 'head' } as Row] : []),
-        ...pins.map((full) => ({ kind: 'node', node: model.nodes.get(model.idOf(full)) ?? emptyNode(full), depth: 0, pinned: true }) as Row),
-        ...model.visibleRows().map((r) => ({ kind: 'node', node: r.node, depth: r.depth, pinned: false }) as Row),
-      ]
-  const heading = searching ? `主题（匹配 ${rows.length}）` : '主题'
+  // 平铺列表视图：把所有收到过消息的主题拉平成一列（斑马纹），不按层级缩进
+  const [flat, setFlat] = useState(loadTreeView)
+  const [flatNodes, setFlatNodes] = useState<NodeInfo[] | null>(null)
+
+  /** 算出当前要显示的行。搜索时是匹配结果；平铺时是全部末级主题；否则是收藏 + 展开着的树。 */
+  const buildRows = (): Row[] =>
+    searching
+      ? (results ?? []).map((node) => ({ kind: 'node', node, depth: 0, pinned: false }))
+      : flat
+        ? (flatNodes ?? []).map((node) => ({ kind: 'node', node, depth: 0, pinned: false }) as Row)
+        : [
+            ...(pins.length > 0 ? [{ kind: 'head' } as Row] : []),
+            ...pins.map((full) => ({ kind: 'node', node: model.nodes.get(model.idOf(full)) ?? emptyNode(full), depth: 0, pinned: true }) as Row),
+            ...model.visibleRows().map((r) => ({ kind: 'node', node: r.node, depth: r.depth, pinned: false }) as Row),
+          ]
+  const rows = buildRows()
+  const heading = searching ? `主题（匹配 ${rows.length}）` : flat ? `主题（列表 ${rows.length}）` : '主题'
+
+  // 平铺视图定时拉一份全部末级主题；搜索时不用（搜索结果是另一份）
+  useEffect(() => {
+    if (!flat || searching) {
+      setFlatNodes(null)
+      return
+    }
+    let stopped = false
+    const tick = async () => {
+      const r = await svc.TreeFlat(connId, MAX_EXPAND).catch(() => null)
+      if (!stopped && r) setFlatNodes(r)
+    }
+    void tick()
+    const timer = window.setInterval(() => void tick(), Math.max(refreshMs, 500))
+    return () => {
+      stopped = true
+      window.clearInterval(timer)
+    }
+  }, [connId, flat, searching, refreshMs, clearSeq])
 
   const virtualizer = useVirtualizer({
     count: rows.length,
@@ -245,16 +264,6 @@ export const TopicTree = memo(function TopicTree({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [searching, connId, model])
 
-  useEffect(() => {
-  }, [clearSeq])
-
-  /** 展开或者收起订阅列表，并记下这次的选择。 */
-  const toggleSubs = () => {
-    const next = !subsOpen
-    subsOpenByConn.set(connId, next)
-    setSubsOpen(next)
-  }
-
   /** 立刻取回一个节点的子节点。展开的时候不等下一次轮询，点了就出来。 */
   const loadChildren = async (id: number) => {
     if (loading.current.has(id)) return
@@ -272,13 +281,9 @@ export const TopicTree = memo(function TopicTree({
   const toggle = (node: NodeInfo) => {
     if (model.expanded.has(node.id)) {
       const gone = model.descendants(node.id)
-      // 选中的节点被收起来了，选中挪到它身上，右边的内容跟着换过去
-      if (gone.includes(model.selected)) {
-        model.select(node.id)
-        onSelect(node)
-      }
-      // 收起后这些节点不再显示，告诉桌面端不用再为它们准备刷新数据
-      model.collapse(node.id)
+      // 选中的节点被收起来了也不改选中：消息面板正在看的主题不该因为树收起而变。
+      // 这一个节点的数据留着，其余的丢掉，下次展开时重新取
+      model.collapse(node.id, model.selected)
       if (gone.length > 0) svc.TreeUnwatch(connId, gone).catch(() => undefined)
     } else {
       model.expand(node.id)
@@ -402,14 +407,6 @@ export const TopicTree = memo(function TopicTree({
     }
   }
 
-  /** 把输入框里的过滤器订阅上。 */
-  const addSubscription = () => {
-    const f = newSub.trim()
-    if (f === '') return
-    setNewSub('')
-        onSubscribe(f)
-  }
-
   const countTitle = (n: NodeInfo) => `本级 ${fmtNum(n.own)} 条，含下级 ${fmtNum(n.total)} 条${n.leaves > 1 ? `，${fmtNum(n.leaves)} 个主题` : ''}`
 
   return (
@@ -417,9 +414,21 @@ export const TopicTree = memo(function TopicTree({
       <div className="drawer-head">
         <span className="panel-title">
           {heading}
-          {!searching && counts && model.childCount.get(0) !== undefined && <span className="badge">{fmtNum(model.visibleRows().length)}</span>}
+          {/* 右边的数字徽标数的是树形视图里展开着的行数；列表视图的行数已经写在标题里，不再重复 */}
+          {!searching && !flat && counts && model.childCount.get(0) !== undefined && <span className="badge">{fmtNum(model.visibleRows().length)}</span>}
         </span>
         <span className="spacer" />
+        {/* 树形 / 列表视图切换：列表把所有主题拉平、斑马纹，一眼扫完 */}
+        <IconButton
+          icon={flat ? 'tree' : 'list'}
+          active={flat}
+          title={flat ? '换成树形视图：按层级显示主题' : '换成列表视图：所有主题拉平显示，斑马纹'}
+          onClick={() => {
+            const next = !flat
+            setFlat(next)
+            saveTreeView(next)
+          }}
+        />
         {/* 显示什么集中在一个弹出面板里，开关挨着它管的东西 */}
         <Popover
           icon="eye"
@@ -435,80 +444,18 @@ export const TopicTree = memo(function TopicTree({
         </Popover>
         {/* 一键全部收起、全部展开：有展开着的就全部收起（只留最上面一层），全都收着就把整棵树展开。面板窄时只留图标。
             用 data 属性来认这个按钮：给 Button 传 className 会把它本来的 btn 类替换掉 */}
-        <Button
-          data-tree-fold=""
-          icon={model.expanded.size <= 1 ? 'expandAll' : 'collapseAll'}
-          title={model.expanded.size <= 1 ? '全部展开：把所有主题的下级都展开' : '全部收起：只留最上面一层'}
-          onClick={model.expanded.size <= 1 ? () => void expandBranch(0, '整棵树') : collapseAll}
-        >
-          {model.expanded.size <= 1 ? '展开' : '折叠'}
-        </Button>
-      </div>
-      {/* 顶部这一行：已订阅 N（点开列出每个订阅）、快速订阅（输入框常驻）、服务器主题。原来在树的最下面 */}
-      <div className="tree-subs-bar">
-        {canSub && (
-          <button type="button" className={'sub-toggle' + (subsOpen ? ' is-open' : '')} title={subsOpen ? '收起订阅列表' : '展开订阅列表'} onClick={toggleSubs}>
-            <Icon name={subsOpen ? 'chevronDown' : 'chevronRight'} size={12} />
-            已订阅 {subs.length}
-          </button>
-        )}
-        {canList && (
-          <button type="button" className="sub-chip sub-chip-add" title="列出服务器上的全部主题，挑着订阅" onClick={onOpenTopics}>
-            <Icon name="list" size={12} />
-            服务器主题
-          </button>
-        )}
-        {canSub && (
-          <input
-            ref={subInputRef}
-            className="input mono grow sub-quick"
-            placeholder={subPlaceholder(protocol)}
-            spellCheck={false}
-            title="快速订阅：输入过滤器，回车订阅，输入框清空并保持焦点，可以连续输入"
-            value={newSub}
-            disabled={!live}
-            onChange={(e) => setNewSub(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter' && newSub.trim() !== '') {
-                addSubscription()
-                setNewSub('')
-                window.setTimeout(() => subInputRef.current?.focus(), 0)
-              }
-              if (e.key === 'Escape') setNewSub('')
-            }}
-          />
+        {!flat && (
+          <Button
+            data-tree-fold=""
+            icon={model.expanded.size <= 1 ? 'expandAll' : 'collapseAll'}
+            title={model.expanded.size <= 1 ? '全部展开：把所有主题的下级都展开' : '全部收起：只留最上面一层'}
+            onClick={model.expanded.size <= 1 ? () => void expandBranch(0, '整棵树') : collapseAll}
+          >
+            {model.expanded.size <= 1 ? '展开' : '折叠'}
+          </Button>
         )}
       </div>
-      {canSub && subsOpen && (
-        <div className="tree-subs">
-          {subs.map((s) => {
-            const scope = subScope(s.filter)
-            const on = scope !== '' && query.trim() === scope
-            return (
-              <span key={s.filter} className={'sub-chip sub-chip-sub' + (on ? ' is-on' : '')}>
-                <button
-                  type="button"
-                  className="sub-chip-main mono"
-                  disabled={scope === ''}
-                  title={
-                    (s.qos > 0 ? `服务质量 ${s.qos}\n` : '') +
-                    (scope === ''
-                      ? `${s.filter}\n这个订阅管着全部主题，不用再筛`
-                      : `${s.filter}\n点一下只在树上显示这个订阅范围里的主题${on ? '，再点一下取消' : ''}`)
-                  }
-                  onClick={() => setQuery(on ? '' : scope)}
-                >
-                  {s.filter}
-                  {s.qos > 0 && <span className="sub-chip-q">q{s.qos}</span>}
-                </button>
-                <button type="button" className="sub-chip-x" title={`取消订阅 ${s.filter}`} onClick={() => onUnsubscribe(s.filter)}>
-                  <Icon name="close" size={11} />
-                </button>
-              </span>
-            )
-          })}
-        </div>
-      )}
+      {/* 订阅栏挪到了页签下的工具栏（SubsBar）；树按 treeQuery 这个外部过滤词显示订阅范围 */}
       <div className="tree-filter">
         <Icon name="search" size={14} />
         <input
@@ -525,7 +472,7 @@ export const TopicTree = memo(function TopicTree({
       </div>
       <div className="tree-body" ref={parentRef} tabIndex={0} onKeyDown={onKey}>
         {rows.length === 0 && (
-          <div className="empty small">{searching ? '没有匹配的主题' : pins.length > 0 ? '' : canSub ? '还没有主题。在上面添加一个订阅，或者等消息到达。' : '还没有主题。等消息到达。'}</div>
+          <div className="empty small">{searching ? '没有匹配的主题' : flat ? '还没有收到过消息的主题。' : pins.length > 0 ? '' : canSub ? '还没有主题。在顶部工具栏的快速订阅框里加一个订阅，或者等消息到达。' : '还没有主题。等消息到达。'}</div>
         )}
         <div style={{ height: virtualizer.getTotalSize(), position: 'relative' }}>
           {items.map((row) => {
@@ -541,22 +488,27 @@ export const TopicTree = memo(function TopicTree({
             const hasKids = node.children > 0
             const open = model.expanded.has(node.id)
             const isSel = model.selected === node.id && node.id !== 0
-            const color = levelColor(searching ? node.full.split('/').length - 1 : depth, theme, palette)
+            // 平铺列表：不缩进、不画层级线，行与行之间铺斑马纹
+            const flatRow = flat && !searching
+            const color = levelColor(searching || flatRow ? node.full.split('/').length - 1 : depth, theme, palette)
             const known = node.id !== 0
             // 第二行和上一行的主题名对齐：缩进、展开箭头、圆点各占的地方都算进去
-            const subPad = 12 + depth * 14 + 20 + (node.own > 0 ? 11 : 0)
+            const subPad = flatRow ? 8 : 12 + depth * 14 + 20 + (node.own > 0 ? 11 : 0)
             return (
               <div
                 key={(pinned ? 'p:' : 'n:') + node.full}
-                className={'tree-row' + (isSel ? ' is-selected' : '') + (!known ? ' is-unknown' : '') + (open ? ' is-open' : '')}
+                className={'tree-row' + (isSel ? ' is-selected' : '') + (!known ? ' is-unknown' : '') + (open ? ' is-open' : '') + (flatRow && row.index % 2 === 1 ? ' is-odd' : '')}
                 style={{ position: 'absolute', top: 0, left: 0, width: '100%', height: rowH, transform: `translateY(${row.start}px)` }}
                 onClick={() => {
                   if (pinned) return pickNode(node)
-                  // 有下级的节点点一下就展开或收起，同时选中它（不用先点一次选中、再点一次才展开）
-                  if (hasKids && !searching) toggle(node)
+                  // 有下级的节点点一下就展开或收起，同时选中它（不用先点一次选中、再点一次才展开）；平铺视图没有层级，不展开
+                  if (hasKids && !searching && !flatRow) toggle(node)
                   if (searching) {
                     model.putNode(node)
                     pickedFromSearch.current = node
+                  } else if (flatRow) {
+                    // 平铺里的主题可能不在当前展开的树里，先记下来，右边的内容才找得到它
+                    model.putNode(node)
                   }
                   model.select(node.id)
                   onSelect(node)
@@ -572,14 +524,14 @@ export const TopicTree = memo(function TopicTree({
                     每层的箭头在这个主题的箭头左边 14 像素，所以从 22 像素起、每 14 像素一条，画到上一层为止 */}
                 {depth > 0 && <i className="tree-guides" style={{ width: (depth - 1) * 14 + 1 }} />}
                 <div className="tree-line">
-                  <span className="tree-indent" style={{ width: 12 + depth * 14 }} />
-                  <span className={`tree-twisty${hasKids && !pinned ? '' : ' is-empty'}`} onClick={(e) => hasKids && !pinned && !searching && (e.stopPropagation(), void toggle(node))}>
-                    {hasKids && !pinned && <Icon name={open ? 'chevronDown' : 'chevronRight'} size={15} />}
+                  <span className="tree-indent" style={{ width: flatRow ? 8 : 12 + depth * 14 }} />
+                  <span className={`tree-twisty${hasKids && !pinned && !flatRow ? '' : ' is-empty'}`} onClick={(e) => hasKids && !pinned && !searching && !flatRow && (e.stopPropagation(), void toggle(node))}>
+                    {hasKids && !pinned && !flatRow && <Icon name={open ? 'chevronDown' : 'chevronRight'} size={15} />}
                   </span>
                   {/* 自己收到过消息的主题，在名字前加一个圆点 */}
                   {node.own > 0 && <i className="tree-dot" style={{ background: color }} />}
-                  <span className="tree-name ellipsis" style={{ color }} title={searching || pinned ? undefined : node.full}>
-                    {searching || pinned ? <TopicPath topic={node.full} /> : node.name || '(空)'}
+                  <span className="tree-name ellipsis" style={{ color }} title={searching || pinned || flatRow ? undefined : node.full}>
+                    {searching || pinned || flatRow ? <TopicPath topic={node.full} /> : node.name || '(空)'}
                   </span>
                   {node.retain && <span className="tag tag-retain">R</span>}
                   {/* 紧凑模式：数量跟在名字后面，写成 MQTT Explorer 那样的括号说明，父主题带主题数，右边的整列都省出来给名字 */}
@@ -633,16 +585,31 @@ export const TopicTree = memo(function TopicTree({
         </div>
       </div>
 
-      {/* 订阅平时收着，只留一行“已订阅 N”：点开才列出每个订阅（点一个就只在树上显示它范围里的主题，小叉退订）。
-          添加订阅、服务器主题一直露在外面 */}
-      {/* 快速订阅的输入框常驻在顶部这一行：输入过滤器、回车订阅，输入框清空并保持焦点，可以连续输入 */}
       {menu && <ContextMenu x={menu.x} y={menu.y} items={nodeMenu(menu.node, pins.includes(menu.node.full))} onClose={() => setMenu(null)} />}
     </div>
   )
 })
 
-/** 每个连接的订阅列表是展开还是收着，默认收着。 */
-const subsOpenByConn = new Map<string, boolean>()
+/** 主题树视图（树形 / 平铺列表）记在本机，下次打开照旧。 */
+const TREE_VIEW_KEY = 'msgclient.treeView'
+
+/** 读出记住的视图：是不是平铺列表。 */
+function loadTreeView(): boolean {
+  try {
+    return localStorage.getItem(TREE_VIEW_KEY) === 'list'
+  } catch {
+    return false
+  }
+}
+
+/** 记下视图选择。 */
+function saveTreeView(flat: boolean): void {
+  try {
+    localStorage.setItem(TREE_VIEW_KEY, flat ? 'list' : 'tree')
+  } catch {
+    // 存不下就算了，下次打开回到树形
+  }
+}
 
 /** 把“最近一条消息是什么时候来的”写成一句话，放在鼠标提示里。 */
 function fmtWhen(ms: number): string {

@@ -99,6 +99,12 @@ type App struct {
 	opening  map[string]bool               // 正在建立连接的，避免同一条连接重复打开
 	testing  map[string]context.CancelFunc // 正在进行的连接列表测试，按连接编号
 	records  map[string]*recordRun         // 各个连接的录制，正在进行的和上一次的结果，按连接编号
+
+	// 翻译规范库（见 spec.go）。规范从数据目录的 specs 下读，读过一次缓存在这里，改动过就作废重读
+	specMu     sync.Mutex
+	specCache  []specFile
+	specBroken []string // 读不出来的规范文件和原因，只用在界面上提示
+	specOK     bool     // 缓存是不是有效的
 }
 
 // New 创建应用层。host 提供桌面能力，dirs 是数据文件放的几个目录（见 datadir.go）。
@@ -114,11 +120,15 @@ func New(host Host, dirs DataDirs) (*App, error) {
 	if err := os.MkdirAll(dirs.Recordings, 0o755); err != nil {
 		return nil, fmt.Errorf("创建录制目录失败: %w", err)
 	}
-	return &App{
+	a := &App{
 		host: host, store: store, history: history, dirs: dirs,
 		sessions: make(map[string]*session), opening: make(map[string]bool), testing: make(map[string]context.CancelFunc),
 		records: make(map[string]*recordRun),
-	}, nil
+	}
+	// 旧版本里跟着连接保存的字段翻译规则收进规范库。收不动的（文件写不进去）不算启动失败：
+	// 规则还留在连接里，下次启动再收；这条连接打开时至少还有字段取值的翻译
+	_ = a.absorbLegacyRules()
+	return a, nil
 }
 
 // emit 向界面发事件。
@@ -183,18 +193,45 @@ func (a *App) SaveConnection(conn Connection, password string) error {
 			conn.MQTT.API = old.MQTT.API
 		}
 	}
-	// 上次测试的结果属于服务端，以已有的为准
-	if old, ok := a.store.Get(conn.ID); ok {
-		conn.LastTest = old.LastTest
-	} else {
-		conn.LastTest = nil
-	}
 	// 额外请求头里的 Sec-WebSocket-Protocol 挪进子协议，握手专用的其他头去掉，存下来的就是整理好的
 	tidyConn(&conn)
+	// 翻译规范只认规范库里有的编号。字段翻译规则已经不跟着连接保存（都收进规范库了，见 absorbLegacyRules），
+	// 界面发回来的连接里就算还带着旧规则也不存
+	// 上次测试的结果属于服务端，以已有的为准；新连接没有这一项（下面还要再看一次连接用哪几份规范有没有变）
+	conn.LastTest = nil
+	var old Connection
+	hadOld := false
+	if old, hadOld = a.store.Get(conn.ID); hadOld {
+		conn.LastTest = old.LastTest
+	}
+	conn.Specs = a.tidySpecs(conn.Specs)
+	conn.Mappings = nil
 	if err := a.store.Put(conn); err != nil {
 		return err
 	}
+	// 改了这条连接用哪几份规范：它正开着的话马上按新的规范重新翻译，历史里的消息也补上
+	if hadOld && !sameSpecs(old.Specs, conn.Specs) {
+		a.applySpecs(conn.ID)
+	}
 	return nil
+}
+
+// sameSpecs 判断两条连接选的规范是不是一样的（不看先后）。
+func sameSpecs(a, b []string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	set := make(map[string]int, len(a))
+	for _, s := range a {
+		set[s]++
+	}
+	for _, s := range b {
+		if set[s] == 0 {
+			return false
+		}
+		set[s]--
+	}
+	return true
 }
 
 // ClearPassword 删除一个连接保存的密码。
@@ -217,6 +254,8 @@ func (a *App) DeleteConnection(id string) error {
 		s.close()
 	}
 	a.dropRecord(id)
+	a.removeHistoryFile(id)
+	// 翻译规范是全局的，不跟着连接走，删连接不动规范库
 	if err := a.store.Remove(id); err != nil {
 		return err
 	}
@@ -530,13 +569,26 @@ func (a *App) Subscribe(id, filter string, qos byte) error {
 	}
 	if s.conn.Protocol == ProtocolMQTT {
 		// MQTT 只发真正需要的订阅：新加的这个要是已经被别的订阅覆盖，就不再重复发（见 subs.go）
-		changes, err := s.syncSubs(sess, conn.Subscriptions, s.listeningClientEvents())
+		changes, failed, err := s.syncSubs(sess, conn.Subscriptions, s.listeningClientEvents())
 		s.logSubChanges(changes)
-		if err != nil {
-			s.logTopic(LogSub, LogFault, filter, "订阅失败："+err.Error())
-			return err
+		for _, f := range failed {
+			s.logTopic(LogSub, LogFault, f.Filter, "订阅失败："+f.Err.Error())
 		}
-		return nil
+		// 服务器拒了刚加的这条订阅：把它从保存的列表里撤掉，免得留一条永远订不上的订阅，
+		// 在列表里删不掉、每次重连还反复报错。失败的是别的订阅（例如以前存下来的）就不动列表
+		for _, f := range failed {
+			if f.Filter == filter && !found {
+				kept := make([]Subscription, 0, len(conn.Subscriptions))
+				for _, sub := range conn.Subscriptions {
+					if sub.Filter != filter {
+						kept = append(kept, sub)
+					}
+				}
+				conn.Subscriptions = kept
+				_ = a.store.Put(conn)
+			}
+		}
+		return err
 	}
 	if err := sess.Subscribe(filter, qos); err != nil {
 		s.logTopic(LogSub, LogFault, filter, "订阅失败："+err.Error())
@@ -566,12 +618,14 @@ func (a *App) Unsubscribe(id, filter string) error {
 	}
 	sess, ok := s.get()
 	if !ok {
-		return fmt.Errorf("连接还没有建立")
+		// 没连着的时候也算退订成功：保存的列表已经去掉它了，下次连上自然不会再订。
+		// 以前这里报错，界面上看着像“删不掉”。
+		return nil
 	}
 	if s.conn.Protocol == ProtocolMQTT {
 		// MQTT 退掉一个订阅之后，原来被它覆盖着的订阅要补上（见 subs.go）
 		wasSent := s.subWasSent(filter)
-		changes, err := s.syncSubs(sess, conn.Subscriptions, s.listeningClientEvents())
+		changes, _, err := s.syncSubs(sess, conn.Subscriptions, s.listeningClientEvents())
 		s.logSubChanges(changes)
 		if err != nil {
 			s.logTopic(LogSub, LogFault, filter, "取消订阅失败："+err.Error())
@@ -699,6 +753,7 @@ type ClearEvent struct {
 }
 
 // ClearMessages 清空一个连接的主题树和收到的历史消息，发送历史不受影响。
+// 本地历史文件也一起清掉：用户要的是全部清空，下次连接不能再把旧消息装回来。
 func (a *App) ClearMessages(id string) error {
 	s, err := a.session(id)
 	if err != nil {
@@ -708,6 +763,17 @@ func (a *App) ClearMessages(id string) error {
 		st.Clear()
 		t.Reset()
 	})
+	// 先停存盘再清文件，清完重新开始，免得队列里剩下的消息又被写回去
+	a.detachHistory(s)
+	if err := core.ClearFile(a.historyPath(id)); err != nil {
+		s.log(LogConnect, LogWarn, "清空本地历史文件失败："+err.Error())
+	}
+	conn, _ := a.store.Get(id)
+	if keepHistory(&conn) {
+		if _, err := a.attachHistory(s, conn); err != nil {
+			s.log(LogConnect, LogWarn, "重新开始本地历史存盘失败："+err.Error())
+		}
+	}
 	a.emit("session:clear", ClearEvent{ConnID: id, Node: 0})
 	// 树整个换掉了，原来盯着的那批节点编号都不作数了
 	s.mu.Lock()
@@ -785,6 +851,31 @@ func (a *App) TreeSearch(id string, query string, limit int) ([]core.NodeInfo, e
 	var out []core.NodeInfo
 	s.pipe.Read(func(t *core.Tree, _ *core.Store) {
 		for _, n := range t.Search(query, limit*2) {
+			if hideSys && strings.HasPrefix(n.Full, "$") {
+				continue
+			}
+			out = append(out, n)
+			if len(out) >= limit {
+				break
+			}
+		}
+	})
+	return out, nil
+}
+
+// TreeFlat 返回整棵树里收到过消息的主题，按完整地址排序，最多 limit 个。界面上平铺列表视图用。
+func (a *App) TreeFlat(id string, limit int) ([]core.NodeInfo, error) {
+	s, err := a.session(id)
+	if err != nil {
+		return nil, err
+	}
+	if limit <= 0 {
+		limit = 3000
+	}
+	hideSys := a.store.Settings().HideSysTopics
+	var out []core.NodeInfo
+	s.pipe.Read(func(t *core.Tree, _ *core.Store) {
+		for _, n := range t.Flat(limit * 2) {
 			if hideSys && strings.HasPrefix(n.Full, "$") {
 				continue
 			}
@@ -932,6 +1023,28 @@ func (a *App) MessagesAfter(id string, node uint64, afterSeq uint64, limit int) 
 		page.Items = toInfos(list)
 		if len(list) > 0 {
 			page.LastSeq = list[len(list)-1].Seq
+		}
+	})
+	return page, nil
+}
+
+// MessagesBefore 返回一个主题里流水号小于 beforeSeq 的消息（往更早的方向翻页），按时间从旧到新，最多一批。
+// 返回值里的 lastSeq 是本批最早一条的流水号，供下次接着往前翻；没有更早的消息时等于请求时的 beforeSeq。
+// node 是节点编号，选中的是父主题时它下面各个子主题的消息合在一起。
+func (a *App) MessagesBefore(id string, node uint64, beforeSeq uint64, limit int) (MessagePage, error) {
+	s, err := a.session(id)
+	if err != nil {
+		return MessagePage{}, err
+	}
+	if limit <= 0 || limit > defaultPage {
+		limit = defaultPage
+	}
+	page := MessagePage{LastSeq: beforeSeq, Items: []MessageInfo{}}
+	s.pipe.Read(func(t *core.Tree, st *core.Store) {
+		list := st.BeforeMany(t.LeafIDs(node), beforeSeq, limit)
+		page.Items = toInfos(list)
+		if len(list) > 0 {
+			page.LastSeq = list[0].Seq
 		}
 	})
 	return page, nil

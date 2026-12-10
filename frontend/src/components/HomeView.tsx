@@ -1,5 +1,6 @@
-// 没有打开连接的页面（一个页签都没有，或者当前是新建的空白页签）：中间是空提示。
-// 连接列表收进了页签栏的弹出面板（点顶栏的“连接”），这里不再放它。
+// 没有打开连接的页面（一个页签都没有，或者当前是新建的空白页签）：连接列表固定摆在页面中间，
+// 新建、分组、导入导出、双击打开、右键菜单、拖动排序都在里面，不用再点顶栏的“连接”把它叫出来。
+import { ConnectionList } from './ConnectionList'
 import { Icon } from './Icon'
 import { useStore } from '../store'
 import { newConnection } from '../types'
@@ -42,13 +43,10 @@ export function HomeView() {
         </button>
       </nav>
       <div className="workspace">
-        <div className="session-body">
-          <div className="main-col">
-            <div className="main-card home-card">
-              <Icon name="link" size={30} />
-              <div className="home-title">双击左上角连接列表里的连接，打开会话</div>
-              <div className="muted small">列表收起时点顶栏的“连接”再打开；新建、分组、导入导出都在那个面板里。</div>
-            </div>
+        {/* 连接列表固定摆在这里。双击一条连接打开它的会话；首页上不需要顶栏那个弹出面板 */}
+        <div className="home-page">
+          <div className="home-card">
+            <ConnectionList />
           </div>
         </div>
       </div>

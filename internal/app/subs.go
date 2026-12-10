@@ -109,12 +109,19 @@ func isClientEventFilter(filter string) bool {
 	return false
 }
 
+// subFailure 是一条没订上的订阅：过滤器，和服务器（或者适配器）给的原因。
+type subFailure struct {
+	Filter string
+	Err    error
+}
+
 // syncSubs 让适配器上的订阅和想要的保持一致。subs 是这条连接此刻保存着的订阅；
 // withEvents 为真时再加上监听客户端上下线事件用的那两个主题。
 // 只发真正需要的那几个，不再想要的退掉。先发新的、再退被覆盖的：反过来做的话，中间有一小段收不到消息。
 // 被覆盖的订阅如果订不上（例如 Broker 只放行了更窄的主题、不让订 #），会退回到逐个订阅它们，免得一条消息都收不到。
-// 单个订阅失败不影响别的，返回第一个错误（带着是哪个订阅）。换了适配器会话之后要先调 resetSubs。
-func (s *session) syncSubs(sess adapter.Session, subs []Subscription, withEvents bool) ([]subChange, error) {
+// 单个订阅失败不影响别的。失败的那些按先后列在返回的切片里；返回的错误是其中第一个（带着是哪个订阅），
+// 调用方要知道具体是哪几条时看切片，不要去解析错误的文字。换了适配器会话之后要先调 resetSubs。
+func (s *session) syncSubs(sess adapter.Session, subs []Subscription, withEvents bool) ([]subChange, []subFailure, error) {
 	s.subsMu.Lock()
 	defer s.subsMu.Unlock()
 	if s.sent == nil {
@@ -134,8 +141,10 @@ func (s *session) syncSubs(sess adapter.Session, subs []Subscription, withEvents
 		keepSet[k.Filter] = k.QoS
 	}
 	var changes []subChange
+	var failed []subFailure
 	var firstErr error
 	fail := func(filter string, err error) {
+		failed = append(failed, subFailure{Filter: filter, Err: err})
 		if firstErr == nil {
 			firstErr = fmt.Errorf("%s：%w", filter, err)
 		}
@@ -191,7 +200,7 @@ func (s *session) syncSubs(sess adapter.Session, subs []Subscription, withEvents
 			delete(coveredBy, sub.Filter)
 		}
 	}
-	return changes, firstErr
+	return changes, failed, firstErr
 }
 
 // resetSubs 记下“适配器上现在没有任何订阅”：换了一个新的适配器会话之后调用。

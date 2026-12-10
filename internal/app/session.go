@@ -85,6 +85,8 @@ type session struct {
 
 	traceMu sync.Mutex
 	trace   *traceRun // 正在进行的服务器日志追踪，没有时为空
+
+	historyFile *core.HistoryStore // 本地历史存盘器，“历史保存到本地”开着时才有，关会话时要停掉
 }
 
 // newSession 建立连接并启动接入管道。失败时不留下任何后台协程。
@@ -94,11 +96,18 @@ func (a *App) newSession(c Connection, password string) (*session, error) {
 	s := &session{app: a, conn: c, watched: make(map[uint64]watchInfo), state: StateConnecting, clients: make(map[string]*ClientInfo)}
 	s.pipe = core.NewPipeline(storeCfg)
 	s.pipe.SetFilter(&c.Filter)
-	// 配了翻译规则才解析载荷；进来之前先把规则装好，第一条消息就能带上翻译
-	s.pipe.SetMappings(c.Mappings)
+	// 这条连接用得上的翻译规范拆成规则装进管道：配了规则才解析载荷；进来之前先把规则装好，第一条消息就能带上翻译
+	s.pipe.SetMappings(a.connRulesFor(&c))
 	// 各主题的频率统计默认是关的：它每秒要把所有活跃的节点过一遍，消息密、主题多时开销不小
 	s.pipe.SetRates(a.store.Settings().TreeRates)
 	s.pipe.Start()
+	// “历史保存到本地”开着时，把上次存下的消息装回内存，并开始把新消息写进文件。
+	// 装不装得动都不影响连接：装回的条数和失败的原因写进操作日志
+	if n, err := a.attachHistory(s, c); err != nil {
+		s.log(LogConnect, LogWarn, "本地历史没有存上："+err.Error())
+	} else if n > 0 {
+		s.log(LogConnect, LogInfo, fmt.Sprintf("已从本地历史装入 %d 条消息", n))
+	}
 	s.log(LogConnect, LogInfo, "开始连接："+protocolLabel(c)+" "+connAddress(c))
 	a.emit("session:state", s.info())
 	if err := a.dial(s, c, password); err != nil {
@@ -205,7 +214,7 @@ func (a *App) dial(s *session, c Connection, password string) error {
 		// 换了一个新的适配器会话，它上面还没有任何订阅。MQTT 只发真正需要的订阅（被别的订阅覆盖的不再重复发，见 subs.go），
 		// 之前开着客户端上下线事件的监听，那两个主题也一起恢复
 		s.resetSubs()
-		changes, err := s.syncSubs(sess, c.Subscriptions, s.listeningClientEvents())
+		changes, _, err := s.syncSubs(sess, c.Subscriptions, s.listeningClientEvents())
 		for _, ch := range changes {
 			switch {
 			case isClientEventFilter(ch.Filter):
@@ -367,6 +376,8 @@ func (s *session) close() {
 	// 连接断了，服务器上的日志追踪没有继续读的了，先停掉它（会在服务器上把追踪删掉）
 	s.app.stopTrace(s)
 	s.app.finishRecord(s)
+	// 本地历史存盘跟着停：队列里剩下的写完、落盘、关文件。文件本身保留，下次连接接着用
+	s.app.detachHistory(s)
 	s.log(LogConnect, LogInfo, "已断开")
 	if sess != nil {
 		_ = sess.Close()

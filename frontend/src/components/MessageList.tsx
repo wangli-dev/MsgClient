@@ -5,7 +5,7 @@ import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useStat
 import { useVirtualizer } from '@tanstack/react-virtual'
 import { loadPayload, svc } from '../api'
 import { UI_BASE_FONT, msgBodyLineHeight, msgHeadHeight } from '../density'
-import { decodeText, fmtNum, fmtRate, fmtTime } from '../format'
+import { decodeText, fmtClock, fmtNum, fmtRate } from '../format'
 import { useStore } from '../store'
 import { MSG_FIELDS, type MessageInfo, type NodeInfo } from '../types'
 import { TopicPath } from './bits'
@@ -29,8 +29,10 @@ interface Props {
   onClear: () => void
 }
 
-/** 列表里最多留多少条，超过后最早的被挤出去。 */
-const MAX_ITEMS = 5000
+/** 列表里最多留多少条，超过后最早的被挤出去。活跃主题的新消息不断追加，封在这里才不会越堆越多（2026-12-10 用户：最多 100 条）。 */
+const MAX_ITEMS = 100
+/** 一屏先取多少条历史：默认最新的 100 条，“加载更早”每次再往前翻 100 条，不一次把几千条全搬进界面。 */
+const PAGE_SIZE = 100
 /** 字号能选的范围。 */
 /** 空列表的一个固定引用：设置里没有这一项时用它，免得每次渲染都造一个新的。 */
 const EMPTY: string[] = []
@@ -126,10 +128,37 @@ export const MessageList = memo(function MessageList({ connId, node, selectedSeq
   const [fieldHits, setFieldHits] = useState<Map<number, string>>(() => new Map())
   // “全部”行数时要显示完整内容：取回来的原文按流水号存着
   const [fullTexts, setFullTexts] = useState<Map<number, string>>(() => new Map())
+  // “加载更早”翻页：是不是正在取、是不是已经翻到最早（没有更早的了）
+  const [loadingMore, setLoadingMore] = useState(false)
+  const [noMore, setNoMore] = useState(false)
   const [menu, setMenu] = useState<{ x: number; y: number; msg: MessageInfo } | null>(null)
   const lastSeq = useRef(0)
   const stick = useRef(true)
   const parentRef = useRef<HTMLDivElement>(null)
+  // 表头里“操作和状态”那一组（.msg-tools-tail）折到了第二行时，让它撑满这一行（暂停清空在左、条数收起在右）。
+  // 这个类由这里直接加减，不经 React 渲染：量之前必须先撤掉它（带着它这一组占满整行，量出来永远是“折行了”，抽屉拉宽也回不到一行）。
+  // 过滤框固定占第二行，第一行是主题、复制、方向、显示方式和这一组，所以量的是第一行里有没有折行
+  const toolsRef = useRef<HTMLDivElement>(null)
+  // 工具行的折法。够宽时是一整行：主题、复制、方向、显示方式、操作和状态（都在第一行），关键字过滤框自己占第二行。
+  // 第一行放不下时操作和状态那一组会折到第二行去：这时把这一组摊开，让过滤框插进第二行的中间
+  // （操作按钮 ｜ 过滤框 ｜ 条数、速率、收起），第二行就填满了，过滤框也还在第二行，不会掉到第三行去（2026-12-10 用户）。
+  // is-join 由这里直接加减，不经 React 渲染：量之前必须先撤掉它（摊开之后这一组就不成一整块了，量不出“折没折行”）
+  useEffect(() => {
+    const tools = toolsRef.current
+    const tail = tools?.querySelector<HTMLElement>('.msg-tools-tail')
+    if (!tools || !tail) return
+    const check = () => {
+      const first = tools.firstElementChild as HTMLElement | null
+      tools.classList.remove('is-join')
+      const wrapped = !!first && tail.offsetTop > first.offsetTop + 4
+      if (wrapped) tools.classList.add('is-join')
+    }
+    check()
+    const ro = new ResizeObserver(check)
+    ro.observe(tools)
+    ro.observe(tail)
+    return () => ro.disconnect()
+  }, [])
   // 换了主题、换了顺序就加一，之前发出的请求回来后对不上号就丢掉
   const gen = useRef(0)
   // 完整内容查找的代号：字敲得快时，先发出去的请求回来后对不上号就丢掉
@@ -137,6 +166,10 @@ export const MessageList = memo(function MessageList({ connId, node, selectedSeq
   const autoScrollAt = useRef(0)
   // 上一回有多少条消息。时间倒序时新消息插在最上面，会把正看着的内容往下推，要把滚动位置补回来
   const prevCount = useRef(0)
+  // 刚刚“加载更早”接上了多少条：它们加在旧的一头，不会推走眼前看的内容，下一次统计新增条数时要扣掉
+  const prepended = useRef(0)
+  // 用户点“加载更早”累计翻出来多少条。自动追新时的上限不越过这一段（见下面的裁剪）
+  const loadedMore = useRef(0)
 
   // 行高跟着字号走：上面一行是时间、标签和主题，下面最多两行内容
   const HEAD_H = msgHeadHeight(fontScale, density)
@@ -158,6 +191,36 @@ export const MessageList = memo(function MessageList({ connId, node, selectedSeq
     setUnseen(0)
   }
 
+  /** 往更早的方向翻一页：取手上最旧那条之前的一批，接在列表最旧的一头。
+   *  正序时新批插在最上面，会把正看着的内容往下推，把滚动位置补回来；倒序时新批在最下面，不影响眼前。 */
+  const loadOlder = async () => {
+    const el = parentRef.current
+    if (!node || loadingMore || items.length === 0) return
+    setLoadingMore(true)
+    const beforeTop = el?.scrollTop ?? 0
+    try {
+      const page = await svc.MessagesBefore(connId, node.id, items[0].seq, PAGE_SIZE)
+      const got = page.items ?? []
+      if (got.length === 0) {
+        setNoMore(true)
+        return
+      }
+      prepended.current += got.length
+      loadedMore.current += got.length
+      setItems((old) => got.concat(old))
+      if (!desc && el) {
+        const added = got.length
+        window.requestAnimationFrame(() => {
+          el.scrollTop = beforeTop + added * ROW
+        })
+      }
+    } catch {
+      toast('加载更早的消息失败，它们可能已经被淘汰出历史', 'error')
+    } finally {
+      setLoadingMore(false)
+    }
+  }
+
   // 换了主题或者换了顺序，就从头取最近的一批
   useEffect(() => {
     const id = node?.id ?? 0
@@ -168,12 +231,15 @@ export const MessageList = memo(function MessageList({ connId, node, selectedSeq
     setPaused(false)
     setFilter('')
     setUnseen(0)
+    setLoadingMore(false)
+    setNoMore(false)
     lastSeq.current = 0
     stick.current = true
     setAtEdge(true)
+    loadedMore.current = 0
     if (!node) return
     let cancelled = false
-    svc.ListMessages(connId, id, 500)
+    svc.ListMessages(connId, id, PAGE_SIZE)
       .then((list) => {
         if (cancelled) return
         const got = list ?? []
@@ -197,15 +263,18 @@ export const MessageList = memo(function MessageList({ connId, node, selectedSeq
       if (running) return
       running = true
       try {
-        const page = await svc.MessagesAfter(connId, nodeId, lastSeq.current, 500)
+        const page = await svc.MessagesAfter(connId, nodeId, lastSeq.current, PAGE_SIZE)
         lastSeq.current = page.lastSeq
         const got = page.items ?? []
         if (got.length > 0) {
           if (!stick.current) setUnseen((n) => n + got.length)
           setItems((old) => {
             const all = old.concat(got)
-            if (all.length <= MAX_ITEMS) return all
-            const cut = all.length - MAX_ITEMS
+            // 用户点“加载更早”翻出来的那一段不动（loadedMore）：上限 100 只管自动追进来的部分，
+            // 所以总共最多留 100 + 翻出来的条数。否则正在往上翻的时候新消息一到，刚翻出来的旧消息就被挤出列表
+            const cap = MAX_ITEMS + loadedMore.current
+            if (all.length <= cap) return all
+            const cut = all.length - cap
             setDropped((d) => d + cut)
             return all.slice(cut)
           })
@@ -367,7 +436,8 @@ export const MessageList = memo(function MessageList({ connId, node, selectedSeq
   // 时间倒序时新消息插在最上面，会把正看着的内容往下推。没停在最新那一头的话，把滚动位置补回来，眼前的内容不动
   useLayoutEffect(() => {
     const el = parentRef.current
-    const added = items.length - prevCount.current
+    const added = items.length - prevCount.current - prepended.current
+    prepended.current = 0
     prevCount.current = items.length
     if (el && desc && !stick.current && added > 0) el.scrollTop += added * ROW
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -439,39 +509,34 @@ export const MessageList = memo(function MessageList({ connId, node, selectedSeq
     return (start > 0 ? '…' : '') + text.slice(start, end) + (end < text.length ? '…' : '')
   }
 
+  // 还有多少更早的消息没加载：用这个主题名下（含下级）的总条数减去手上的估算。
+  // 历史可能已经被淘汰，所以只是个约数；真取回来是空的就当作翻到最早了
+  const olderLeft = node ? Math.max(0, node.total - items.length) : 0
+  const canMore = !!node && items.length > 0 && !noMore && olderLeft > 0
+
+  /** 翻页条：放在滚动区内部更早的那一头（倒序在下、正序在上），跟着内容滚，
+   *  不会和浮动的“N 条新消息”叠在一起。没有更早的了写一句说明，让人知道不是没画。 */
+  const moreBar = (
+    <div className="msg-more msg-more-in">
+      {canMore ? (
+        <button type="button" className="btn" disabled={loadingMore} onClick={() => void loadOlder()}>
+          <Icon name={desc ? 'arrowUp' : 'arrowDown'} size={13} />
+          {loadingMore ? '加载中…' : `加载更早的消息（约还有 ${fmtNum(olderLeft)} 条）`}
+        </button>
+      ) : (
+        node && <span className="muted small">已经是这个主题最早的消息了</span>
+      )}
+    </div>
+  )
+
   return (
-    <div className="msg-panel">
-      <div className="drawer-head">
-        <span className="panel-title" title={node ? `${node.full}\n本级 ${fmtNum(node.own)} 条，含下级 ${fmtNum(node.total)} 条` : undefined}>
+    <div className={'msg-panel' + (canMore ? ' has-more' : '')}>
+      <div className="msg-tools" ref={toolsRef}>
+        {/* 第一行：主题和复制 → 方向、显示方式 → 暂停、清空 → 条数、速率、收起，放不下时自动折行 */}
+        <span className="panel-title msg-title" title={node ? `${node.full}\n本级 ${fmtNum(node.own)} 条，含下级 ${fmtNum(node.total)} 条` : undefined}>
           {node ? <TopicPath topic={node.full} className="ellipsis" /> : <span className="muted">未选择主题</span>}
         </span>
-        {/* 选中的主题后面跟一个复制的小图标 */}
         {node && <CopyButton text={node.full} />}
-        {/* 暂停放最上面一排：翻历史消息时手不用挪到下面一排去找它 */}
-        <IconButton icon={paused ? 'play' : 'pause'} active={paused} title={paused ? '继续接收新消息' : '暂停刷新，方便往上翻看'} onClick={() => setPaused((p) => !p)} />
-        {/* 清空紧跟在暂停后面：清的是当前主题（含下级）的消息，和主题树右键菜单里的那一项一样 */}
-        <IconButton icon="broom" title="清空这个主题的消息" disabled={!node || node.total === 0} onClick={onClear} />
-        <span className="spacer" />
-        <span className="msg-count" title={dropped > 0 ? `为了保证流畅，列表只保留最近的 ${fmtNum(MAX_ITEMS)} 条，较早的 ${fmtNum(dropped)} 条没有列出来` : undefined}>
-          {q || dir !== 'all' ? `${fmtNum(shown.length)} / ${fmtNum(items.length)}` : fmtNum(items.length)}
-        </span>
-        {rates && node && node.rate >= 0.5 && <span className="rate">{fmtRate(node.rate)}</span>}
-        <IconButton icon="close" title="收起消息抽屉" onClick={onClose} />
-      </div>
-      <div className="msg-tools">
-        <div className="msg-filter">
-          <Icon name="filter" size={13} />
-          <input
-            className="input"
-            placeholder="过滤内容、翻译或主题…"
-            value={filter}
-            onChange={(e) => setFilter(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === 'Escape') setFilter('')
-            }}
-          />
-          {filter && <IconButton icon="close" title="清除" onClick={() => setFilter('')} />}
-        </div>
         {/* 方向和同类工具一样可以筛：全部、只看收到的、只看本机发出去的。收起来做成下拉，工具栏能省出地方 */}
         <Select className="input input-sm msg-dir" align="right" title="显示哪些消息：全部、只显示收到的、只显示本机发出的" value={dir} onChange={(v) => setDir(v as Direction)}>
           <option value="all">全部</option>
@@ -527,6 +592,37 @@ export const MessageList = memo(function MessageList({ connId, node, selectedSeq
           </div>
           <ContentFields mode={pickModeTyped} pick={pickList} previews={fieldPreviews} onChange={(mode, list) => void saveSettings({ msgPickMode: mode, msgPick: list })} />
         </Popover>
+        {/* 操作和状态并成一组：暂停、清空在前，条数、速率、收起在后。够宽时整组靠右、和前面的东西同一行；
+            折行时这一组摊开（见样式表里 .msg-tools.is-join），过滤框插在两半中间 */}
+        <span className="msg-tools-tail">
+          <span className="msg-tools-act">
+            <IconButton icon={paused ? 'play' : 'pause'} active={paused} title={paused ? '继续接收新消息' : '暂停刷新，方便往上翻看'} onClick={() => setPaused((p) => !p)} />
+            <IconButton icon="broom" title="清空这个主题的消息" disabled={!node || node.total === 0} onClick={onClear} />
+          </span>
+          <span className="msg-tools-gap" />
+          <span className="msg-tools-stat">
+            <span className="msg-count" title={dropped > 0 ? `为了保证流畅，列表只保留最近的 ${fmtNum(MAX_ITEMS)} 条，较早的 ${fmtNum(dropped)} 条没有列出来` : undefined}>
+              {q || dir !== 'all' ? `${fmtNum(shown.length)} / ${fmtNum(items.length)}` : fmtNum(items.length)}
+            </span>
+            {rates && node && node.rate >= 0.5 && <span className="rate">{fmtRate(node.rate)}</span>}
+            {/* 收起放最右，抽屉宽度紧了也贴着边 */}
+            <IconButton icon="close" title="收起消息抽屉" onClick={onClose} />
+          </span>
+        </span>
+        {/* 第二行：关键字查询输入框。够宽时自己占满一整行，宽度跟着面板走；第一行折行时它并到第二行的中间 */}
+        <div className="msg-filter">
+          <Icon name="filter" size={13} />
+          <input
+            className="input"
+            placeholder="过滤内容、翻译或主题…"
+            value={filter}
+            onChange={(e) => setFilter(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Escape') setFilter('')
+            }}
+          />
+          {filter && <IconButton icon="close" title="清除" onClick={() => setFilter('')} />}
+        </div>
       </div>
 
       <div
@@ -542,6 +638,8 @@ export const MessageList = memo(function MessageList({ connId, node, selectedSeq
           if (edge) setUnseen(0)
         }}
       >
+        {/* 正序时更早的在最上面：翻页条放进滚动区的开头，跟着内容滚 */}
+        {!desc && moreBar}
         {!node && <div className="empty small">先在主题树里点一个主题，这里会显示它的消息。</div>}
         {node && shown.length === 0 && <div className="empty small">{items.length === 0 ? '这个主题还没有消息' : '没有符合过滤条件的消息'}</div>}
         <div style={{ height: virtualizer.getTotalSize(), position: 'relative' }}>
@@ -589,7 +687,7 @@ export const MessageList = memo(function MessageList({ connId, node, selectedSeq
                   )}
                   {!noTime && (
                     <span className="msg-time" title={new Date(m.recvAt).toLocaleString()}>
-                      {fmtTime(m.recvAt, true)}
+                      {fmtClock(m.recvAt, true)}
                     </span>
                   )}
                   <CopyButton text={m.topic} />
@@ -623,6 +721,9 @@ export const MessageList = memo(function MessageList({ connId, node, selectedSeq
             )
           })}
         </div>
+        {/* 倒序时更早的在最下面：翻页条放进滚动区的末尾，跟着内容滚，
+            不和浮动的“N 条新消息”叠（那层浮贴在列表底边，正好压住外面的翻页条） */}
+        {desc && moreBar}
       </div>
 
       {node && !paused && (!atEdge || unseen > 0) && (

@@ -236,7 +236,7 @@ export function ClientsPanel({ connId }: Props) {
       </div>
 
       {settingsOpen && (
-        <Modal title="Broker 的管理接口" onClose={() => setSettingsOpen(false)} width={600}>
+        <Modal title="Broker 的管理接口" onClose={() => setSettingsOpen(false)} width={600} sizeKey="broker-api">
           <div className="muted small dialog-intro">
             用来列出 Broker 上全部的客户端和它们的订阅、服务器上全部的主题，以及在服务器上追踪日志。目前支持 EMQX 4 和 5：
             在 EMQX 的控制台里新建一对 API 密钥，把密钥和密码填在这里（EMQX 4 填控制台的用户名和密码）。密码存在系统钥匙串里，不进配置文件。

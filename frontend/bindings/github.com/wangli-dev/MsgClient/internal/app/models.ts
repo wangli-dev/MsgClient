@@ -315,6 +315,12 @@ export interface Connection {
     "store": core$0.StoreConfig;
 
     /**
+     * KeepHistory 是“把收到的消息保存到本地”：开着时收到的消息写进数据目录，下次打开这条连接自动加载回来。
+     * 为空表示还没有存过这一项，按开着算（旧配置里没有这个字段）。
+     */
+    "keepHistory"?: boolean | null;
+
+    /**
      * 采集过滤条件
      */
     "filter": core$0.CaptureFilter;
@@ -335,9 +341,15 @@ export interface Connection {
     "pins": string[] | null;
 
     /**
-     * 字段翻译规则，把消息里的数字取值换成人看得懂的说明
+     * 旧版本跟着连接保存的字段翻译规则。现在规则都在全局的规范库里，这一项只在把旧规则收进规范库时读（见 absorbLegacyRules），不再往里写
      */
     "mappings": core$0.FieldMapping[] | null;
+
+    /**
+     * Specs 是这条连接用哪几份翻译规范的编号。规范是全局的、按主题匹配：不含 SpecAll、也不是空的时只用列出来的这几份；
+     * 空的或者含 SpecAll（“全部”）时规范库里的每一份都生效
+     */
+    "specs"?: string[] | null;
     "lastTest"?: TestRecord | null;
 }
 
@@ -471,6 +483,51 @@ export interface Highlight {
      * 着色的类名，是 HighlightColorList 里的一个
      */
     "color": string;
+}
+
+/**
+ * HistoryInfo 是一条连接的本地历史占用情况，发给界面。
+ */
+export interface HistoryInfo {
+    /**
+     * “保存到本地”开关现在的状态
+     */
+    "kept": boolean;
+
+    /**
+     * 文件里存着的消息条数
+     */
+    "messages": number;
+
+    /**
+     * 文件大小
+     */
+    "bytes": number;
+
+    /**
+     * 文件路径
+     */
+    "path": string;
+}
+
+/**
+ * HistoryTotals 是全部连接的本地历史加起来有多少，给“清理所有连接”的确认框看。
+ */
+export interface HistoryTotals {
+    /**
+     * 有历史文件的连接数
+     */
+    "connections": number;
+
+    /**
+     * 一共存着多少条
+     */
+    "messages": number;
+
+    /**
+     * 一共占多少字节
+     */
+    "bytes": number;
 }
 
 /**
@@ -1545,6 +1602,113 @@ export interface Settings {
      * 配色主题：只换强调色和主题树的层级色，底色、文字色不变。blue 靛蓝（默认）、teal 青碧、violet 紫罗兰、green 松绿
      */
     "palette": string;
+}
+
+/**
+ * SpecBatch 是一次从文件导入好几份规范的结果：成功的各有一份概况，失败的写出是哪个文件、为什么。
+ */
+export interface SpecBatch {
+    "results": SpecResult[] | null;
+    "failed": string[] | null;
+}
+
+/**
+ * SpecLibrary 是规范库发给界面的概况：全部规范，加上读不出来的文件的说明（没有时为空串）。
+ * 读不出来的文件不放在错误里：一放到错误里，桌面端返回的那一份列表界面就拿不到了。
+ */
+export interface SpecLibrary {
+    "specs": SpecMeta[] | null;
+    "problem": string;
+}
+
+/**
+ * SpecMeta 是一份翻译规范的概况，发给界面。
+ */
+export interface SpecMeta {
+    /**
+     * 规范的编号
+     */
+    "id": string;
+
+    /**
+     * 规范的名称
+     */
+    "name": string;
+
+    /**
+     * 现在用不用得上（没有停用）
+     */
+    "on": boolean;
+
+    /**
+     * 规则条数，也就是主题范围的个数
+     */
+    "rules": number;
+
+    /**
+     * 字段总数
+     */
+    "fields": number;
+
+    /**
+     * 导入的时间
+     */
+    "imported": string;
+
+    /**
+     * 来源说明，例如“导入”“新建”
+     */
+    "source": string;
+
+    /**
+     * 明确挑了它的连接数（没有挑过“用哪几份”的连接默认用全部，不算在里面）
+     */
+    "usedBy": number;
+
+    /**
+     * 每条规则的主题范围和字段数
+     */
+    "rulesList": SpecRuleInfo[] | null;
+}
+
+/**
+ * SpecResult 是导入一份翻译规范的结果。
+ */
+export interface SpecResult {
+    /**
+     * 导入时发现并已经处理的问题；要用户看一眼的在这里
+     */
+    "problems": core$0.SpecProblem[] | null;
+
+    /**
+     * 导入后的规范概况
+     */
+    "info": SpecMeta;
+
+    /**
+     * 是不是替换了一份同名的旧规范
+     */
+    "replaced": boolean;
+}
+
+/**
+ * SpecRuleInfo 是规范里一条规则的概况。
+ */
+export interface SpecRuleInfo {
+    /**
+     * 主题过滤器，空串表示所有主题
+     */
+    "topic": string;
+
+    /**
+     * 这类消息的说明
+     */
+    "desc": string;
+
+    /**
+     * 字段数
+     */
+    "fields": number;
 }
 
 /**

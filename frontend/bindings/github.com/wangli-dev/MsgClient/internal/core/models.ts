@@ -70,7 +70,8 @@ export interface FieldInfo {
 /**
  * FieldMapping 是一条字段翻译规则：在某个主题范围内，把一个字段的取值换成用户给的文字。
  * 很多设备用数字表示状态（1 是运行、2 是停机……），消息里只看得到数字，不好记；翻译之后消息旁边多出一项人看得懂的说明。
- * 规则随连接保存，由 CompileMappings 编译后交给接入管道，每条消息进来时翻译一次，翻译结果跟着消息进历史、录制文件和导出文件。
+ * 它是翻译规范在接入管道这一侧的样子（规范里的一个带取值对照表的字段拆成一条），由 CompileMappings 编译后交给接入管道，
+ * 每条消息进来时翻译一次，翻译结果跟着消息进历史、录制文件和导出文件。
  */
 export interface FieldMapping {
     /**
@@ -262,6 +263,21 @@ export interface PipelineStats {
 }
 
 /**
+ * SpecProblem 是导入规范时发现的一处问题，告诉用户错在哪。
+ */
+export interface SpecProblem {
+    /**
+     * 出问题的位置，例如“第 2 条规则的字段 data.state”
+     */
+    "where": string;
+
+    /**
+     * 问题的说明
+     */
+    "text": string;
+}
+
+/**
  * StoreConfig 是一条连接的历史消息存储设置。
  */
 export interface StoreConfig {
@@ -325,6 +341,32 @@ export interface StoreStats {
 }
 
 /**
+ * TopicSpec 是一个主题实际用到的翻译：所有匹配这个主题的规则合并成一张“字段路径 → 翻译”的表。
+ * 详情打开某个主题时只取这一份，换主题再取，不用把整份规范发给界面。
+ */
+export interface TopicSpec {
+    /**
+     * 查的是哪个主题
+     */
+    "topic": string;
+
+    /**
+     * 有几条规则匹配这个主题
+     */
+    "rules": number;
+
+    /**
+     * 字段路径 → 这个字段的翻译
+     */
+    "fields": { [_ in string]?: TransField } | null;
+
+    /**
+     * Specs 是用到的规范各叫什么（按先后）。同一个字段在几份规范里都有时，排在后面的那份为准
+     */
+    "specs"?: string[] | null;
+}
+
+/**
  * TopicStats 是一批消息里指定字段的统计。
  */
 export interface TopicStats {
@@ -362,6 +404,26 @@ export interface TopicStats {
      * 只含用户选中的字段，按选中的顺序排列；这些消息里没出现的字段也列出来
      */
     "fields": FieldStat[] | null;
+}
+
+/**
+ * TransField 是一个字段的翻译：字段名的中文名，和取值的对照表。
+ */
+export interface TransField {
+    /**
+     * 字段给人看的名字，例如“设备状态”；可以不填
+     */
+    "name": string;
+
+    /**
+     * 这个字段的说明，只给人看
+     */
+    "desc"?: string;
+
+    /**
+     * 原值 → 含义，例如 {"1": "运行", "2": "停机"}
+     */
+    "values"?: { [_ in string]?: string } | null;
 }
 
 /**

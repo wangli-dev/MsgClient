@@ -430,6 +430,23 @@ func (t *Tree) Seen(limit int) ([]string, bool) {
 	return out, truncated
 }
 
+// Flat 返回整棵树里收到过消息的主题（末级节点）的摘要，按完整地址排序，最多 limit 个。
+// 用来在界面上以平铺列表（而不是层级树）显示主题。调用方要已经持有读锁。
+func (t *Tree) Flat(limit int) []NodeInfo {
+	out := make([]NodeInfo, 0, 256)
+	for _, n := range t.byID {
+		if n.ID == 0 || n.Own == 0 {
+			continue
+		}
+		out = append(out, t.Info(n))
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Full < out[j].Full })
+	if limit > 0 && len(out) > limit {
+		out = out[:limit]
+	}
+	return out
+}
+
 // Info 把节点整理成发给界面的摘要。最新一条消息指的是它名下（含所有下级）最新的那条：
 // 父节点自己没有消息时，显示的是它下级里最新的那条。
 func (t *Tree) Info(n *Node) NodeInfo {

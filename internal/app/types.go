@@ -154,27 +154,33 @@ type ModbusConfig struct {
 
 // Connection 是一条连接的配置。
 type Connection struct {
-	ID            string              `json:"id"`
-	Name          string              `json:"name"`
-	Protocol      string              `json:"protocol"` // mqtt、ws、kafka、redis、rabbitmq、rocketmq、serial 或 modbus
-	Icon          string              `json:"icon"`     // 图标名
-	Color         string              `json:"color"`    // 图标颜色，#RRGGBB
-	MQTT          MQTTConfig          `json:"mqtt"`
-	WS            WSConfig            `json:"ws"`
-	Kafka         KafkaConfig         `json:"kafka"`
-	Redis         RedisConfig         `json:"redis"`
-	Rabbit        RabbitConfig        `json:"rabbitmq"`
-	Rocket        RocketConfig        `json:"rocketmq"`
-	Serial        SerialConfig        `json:"serial"`
-	Modbus        ModbusConfig        `json:"modbus"`
-	Subscriptions []Subscription      `json:"subscriptions"` // 连接后自动订阅
-	Store         core.StoreConfig    `json:"store"`         // 历史消息存储设置，零值表示用默认
-	Filter        core.CaptureFilter  `json:"filter"`        // 采集过滤条件
-	HasPassword   bool                `json:"hasPassword"`   // 是否已保存密码，只读
-	Group         string              `json:"group"`         // 所属的自定义分组，为空表示没有分组
-	Pins          []string            `json:"pins"`          // 收藏的主题，显示在主题树的最上面
-	Mappings      []core.FieldMapping `json:"mappings"`      // 字段翻译规则，把消息里的数字取值换成人看得懂的说明
-	LastTest      *TestRecord         `json:"lastTest,omitempty"`
+	ID            string           `json:"id"`
+	Name          string           `json:"name"`
+	Protocol      string           `json:"protocol"` // mqtt、ws、kafka、redis、rabbitmq、rocketmq、serial 或 modbus
+	Icon          string           `json:"icon"`     // 图标名
+	Color         string           `json:"color"`    // 图标颜色，#RRGGBB
+	MQTT          MQTTConfig       `json:"mqtt"`
+	WS            WSConfig         `json:"ws"`
+	Kafka         KafkaConfig      `json:"kafka"`
+	Redis         RedisConfig      `json:"redis"`
+	Rabbit        RabbitConfig     `json:"rabbitmq"`
+	Rocket        RocketConfig     `json:"rocketmq"`
+	Serial        SerialConfig     `json:"serial"`
+	Modbus        ModbusConfig     `json:"modbus"`
+	Subscriptions []Subscription   `json:"subscriptions"` // 连接后自动订阅
+	Store         core.StoreConfig `json:"store"`         // 历史消息存储设置，零值表示用默认
+	// KeepHistory 是“把收到的消息保存到本地”：开着时收到的消息写进数据目录，下次打开这条连接自动加载回来。
+	// 为空表示还没有存过这一项，按开着算（旧配置里没有这个字段）。
+	KeepHistory *bool               `json:"keepHistory,omitempty"`
+	Filter      core.CaptureFilter  `json:"filter"`      // 采集过滤条件
+	HasPassword bool                `json:"hasPassword"` // 是否已保存密码，只读
+	Group       string              `json:"group"`       // 所属的自定义分组，为空表示没有分组
+	Pins        []string            `json:"pins"`        // 收藏的主题，显示在主题树的最上面
+	Mappings    []core.FieldMapping `json:"mappings"`    // 旧版本跟着连接保存的字段翻译规则。现在规则都在全局的规范库里，这一项只在把旧规则收进规范库时读（见 absorbLegacyRules），不再往里写
+	// Specs 是这条连接用哪几份翻译规范的编号。规范是全局的、按主题匹配：不含 SpecAll、也不是空的时只用列出来的这几份；
+	// 空的或者含 SpecAll（“全部”）时规范库里的每一份都生效
+	Specs    []string    `json:"specs,omitempty"`
+	LastTest *TestRecord `json:"lastTest,omitempty"`
 }
 
 // Highlight 是详情里的一条高亮规则：内容里出现 Text 的地方用 Color 着色，方便在一大段内容里一眼找到。

@@ -3,7 +3,7 @@ import { useEffect, useState, type ReactNode } from 'react'
 import { errMsg, svc } from '../api'
 import { useStore } from '../store'
 import {
-  COLORS, ICONS, canSubscribe, emptyModbus, kvToText, linesToText, splitProtocols, textToKv, textToLines, tidyWsHeaders, withSerialDefaults,
+  COLORS, ICONS, SPEC_ALL, canSubscribe, emptyModbus, kvToText, linesToText, splitProtocols, textToKv, textToLines, tidyWsHeaders, withSerialDefaults,
   type Connection, type KafkaTopic, type KV, type ProbeReport, type Subscription,
 } from '../types'
 import { Icon } from './Icon'
@@ -55,6 +55,7 @@ function mqttTidyNote(t: { moved: number; dropped: number }): string {
 /** ConnectionDialog 编辑一个连接。conn 是编辑开始时的内容，编号为空表示新建。 */
 export function ConnectionDialog({ conn, onClose }: { conn: Connection; onClose: () => void }) {
   const refresh = useStore((s) => s.refreshConnections)
+  const bumpSpec = useStore((s) => s.bumpSpec)
   const toast = useStore((s) => s.toast)
   const [draft, setDraft] = useState<Connection>(() => {
     const d = structuredClone(conn)
@@ -232,6 +233,8 @@ export function ConnectionDialog({ conn, onClose }: { conn: Connection; onClose:
       // 把填出来的密码删光再保存，就是不要密码了。没取到已保存的密码时，空框表示不修改
       if (passwordLoaded && password === '' && draft.hasPassword) await svc.ClearPassword(draft.id)
       await refresh()
+      // 这条连接正开着、用的规范和原来不一样时，桌面端已经按新规范重新翻译了历史消息：让详情和消息列表重新取
+      await bumpSpec([draft.id])
       toast(conn.id ? '连接已保存，重新连接后新的设置才会生效' : '连接已保存')
       onClose()
     } catch (e) {
@@ -320,8 +323,24 @@ export function ConnectionDialog({ conn, onClose }: { conn: Connection; onClose:
     return Number.isFinite(n) && n > 0 ? n : 0
   }
 
+  // 这条连接用哪几份翻译规范。没有另外挑过（列表是空的，或者写着“全部”）就是全部规范都生效
+  const specList = useStore((s) => s.specList)
+  const pickedSpecs = draft.specs ?? []
+  const specAll = pickedSpecs.length === 0 || pickedSpecs.includes(SPEC_ALL)
+  /** 勾上或者取消一份规范。处于“全部”时所有规范都算勾着的：取消其中一份，就从全部里去掉它、变成只用勾着的这几份。 */
+  const toggleSpec = (id: string, on: boolean) => {
+    const cur = specAll ? specList.map((s) => s.id) : pickedSpecs.filter((x) => x !== SPEC_ALL)
+    const next = on ? [...cur, id] : cur.filter((x) => x !== id)
+    if (next.length === 0) {
+      toast('至少留一份翻译规范。要让所有连接都不用它，到“翻译规范”里把那份规范停用', 'error')
+      return
+    }
+    // 全都勾上就回到“全部”，以后新导入的规范也自动用上
+    set({ specs: next.length === specList.length ? [SPEC_ALL] : next })
+  }
+
   return (
-    <Modal title={conn.id ? `编辑连接：${conn.name}` : '新建连接'} onClose={onClose} width={draft.protocol === 'modbus' ? 860 : 720}>
+    <Modal title={conn.id ? `编辑连接：${conn.name}` : '新建连接'} onClose={onClose} sizeKey="connection" width={draft.protocol === 'modbus' ? 860 : 720}>
       <div className="dialog-tabs">
         <SegTabs<Tab>
           value={tab}
@@ -546,6 +565,27 @@ export function ConnectionDialog({ conn, onClose }: { conn: Connection; onClose:
               </Field>
             </div>
             <div className="muted small dialog-note">分组可以在连接列表里用拖动或者右键来调整。</div>
+
+            {/* 翻译规范是全局的，按主题匹配：默认全部规范都生效；也可以只给这条连接挑其中几份（2026-12-10 用户：一个连接可以同时用多种规范） */}
+            <Field label="翻译规范" hint="全局的规范库，按主题匹配：消息的主题落在哪份规范的范围里，就用哪份翻译。默认全部生效，也可以只给这条连接挑几份">
+              <div className="field-picks spec-picks">
+                <label className="field-pick" title="这条连接用规范库里的全部规范。取消其中一份，就变成只用勾着的这几份">
+                  <input type="checkbox" checked={specAll} onChange={(e) => e.target.checked && set({ specs: [SPEC_ALL] })} />
+                  全部规范{specList.length > 0 ? `（${specList.length} 份）` : ''}
+                </label>
+                {specList.map((s) => (
+                  <label
+                    key={s.id}
+                    className={'field-pick' + (s.on ? '' : ' is-off')}
+                    title={s.on ? `${s.rules} 条规则 · ${s.fields} 个字段${s.imported ? ` · ${s.imported} 导入` : ''}` : '这份规范已经停用，哪条连接都不用它。要用它，先到“翻译规范”里把它启用'}
+                  >
+                    <input type="checkbox" checked={specAll || pickedSpecs.includes(s.id)} disabled={!s.on} onChange={(e) => toggleSpec(s.id, e.target.checked)} />
+                    <span className="ellipsis">{s.name}</span>
+                  </label>
+                ))}
+              </div>
+              {specList.length === 0 && <div className="muted small">还没有导入翻译规范。顶栏的“翻译规范”按钮可以导入：把协议文档交给 AI 生成规范，所有连接都生效。</div>}
+            </Field>
 
             <div className="test-box">
               <div className="row">

@@ -57,7 +57,7 @@ export function ExportDialog({ connId, scope, node, onClose }: Props) {
       : '导出“最近消息”里的消息，所有主题混在一起，按到达先后排列。'
 
   return (
-    <Modal title="导出消息" onClose={onClose} width={520}>
+    <Modal title="导出消息" onClose={onClose} width={520} sizeKey="export">
       <Field label="范围">
         <SegTabs<Scope>
           value={which}

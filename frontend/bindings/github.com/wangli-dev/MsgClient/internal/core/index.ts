@@ -10,8 +10,11 @@ export type {
     FieldValue,
     NodeInfo,
     PipelineStats,
+    SpecProblem,
     StoreConfig,
     StoreStats,
+    TopicSpec,
     TopicStats,
+    TransField,
     ValueCount
 } from "./models.js";

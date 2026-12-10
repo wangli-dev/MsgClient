@@ -4,9 +4,10 @@ import type {
   MessageInfo, MessagePage, MessageDetail, PublishRequest, PublishRecord, KV, TestRecord, TreeSummary, ExplorerConnection, ExportRequest,
   Layout, BranchLevel, RecordOptions, RecordState, ClientInfo, SelfClient, ClientList, DataDirs,
   Highlight, BrokerTopic, BrokerTopicList, BrokerAPITest, BrokerOverview, BrokerNode, BrokerAlarm, LogEntry, LogPage, TraceState,
-  MQTTXConnection, MQTTXImportResult, SerialConfig, ModbusConfig, ModbusPoint,
+  MQTTXConnection, MQTTXImportResult, SerialConfig, ModbusConfig, ModbusPoint, HistoryInfo, HistoryTotals,
+  SpecMeta, SpecRuleInfo, SpecResult, SpecBatch, SpecLibrary,
 } from '../bindings/github.com/wangli-dev/MsgClient/internal/app/models'
-import type { NodeInfo, CaptureFilter, StoreConfig, TopicStats, FieldStat, FieldPoint, ValueCount, FieldInfo, FieldMapping, FieldValue } from '../bindings/github.com/wangli-dev/MsgClient/internal/core/models'
+import type { NodeInfo, CaptureFilter, StoreConfig, TopicStats, FieldStat, FieldPoint, ValueCount, FieldInfo, FieldMapping, FieldValue, TopicSpec, TransField } from '../bindings/github.com/wangli-dev/MsgClient/internal/core/models'
 import type { ProbeReport, ProbeStep, TLSConfig } from '../bindings/github.com/wangli-dev/MsgClient/internal/adapter/models'
 
 export type {
@@ -16,8 +17,21 @@ export type {
   TopicStats, FieldStat, FieldPoint, ValueCount, FieldInfo, ExportRequest, Layout, BranchLevel,
   RecordOptions, RecordState, ClientInfo, SelfClient, ClientList, DataDirs,
   Highlight, BrokerTopic, BrokerTopicList, BrokerAPITest, BrokerOverview, BrokerNode, BrokerAlarm, LogEntry, LogPage, TraceState,
-  MQTTXConnection, MQTTXImportResult, SerialConfig, ModbusConfig, ModbusPoint,
-  FieldMapping, FieldValue,
+  MQTTXConnection, MQTTXImportResult, SerialConfig, ModbusConfig, ModbusPoint, HistoryInfo, HistoryTotals,
+  SpecMeta, SpecRuleInfo, SpecResult, SpecBatch, SpecLibrary,
+  FieldMapping, FieldValue, TopicSpec, TransField,
+}
+
+/** 连接的 specs 里用到的记号：这条连接用规范库里的全部规范（和桌面端的 SpecAll 一致）。 */
+export const SPEC_ALL = '*'
+
+/** 这条连接用哪几份翻译规范，写成一句话。specs 是规范库里的全部规范。 */
+export function specTextOf(c: Pick<Connection, 'specs'>, specs: readonly Pick<SpecMeta, 'id' | 'name'>[]): string {
+  const picked = c.specs ?? []
+  const all = picked.length === 0 || picked.includes(SPEC_ALL)
+  if (all) return specs.length === 0 ? '全部（规范库是空的）' : `全部规范（${specs.length} 份）`
+  const names = picked.map((id) => specs.find((s) => s.id === id)?.name).filter((n): n is string => !!n)
+  return names.length > 0 ? names.join('、') : '（挑的规范已经删掉了）'
 }
 
 /** 各个抽屉的默认大小，单位是像素。上次的大小没有记住，或者记住的不合理时用这些值。
@@ -159,6 +173,8 @@ export function newConnection(protocol: string = 'mqtt'): Connection {
     group: '',
     pins: [],
     mappings: [],
+    // 翻译规范默认用规范库里的全部（规范是全局的，按主题匹配）；要只用其中几份，在编辑连接里挑
+    specs: [SPEC_ALL],
   }
 }
 
@@ -228,7 +244,7 @@ export function subPlaceholder(protocol: string): string {
     case 'rocketmq':
       return '主题，或者 主题/标签，例如 order/create'
     default:
-      return '主题过滤器，例如 thing/#'
+      return '输入主题过滤器，回车订阅，例如 thing/#'
   }
 }
 

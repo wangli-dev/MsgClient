@@ -40,6 +40,8 @@
   /* 消息列表的斑马纹比别处深一点，一行一行才分得清。深色底上用中性色，浅色底上带一点强调色 */
   --msg-zebra: rgba(255, 255, 255, 0.07);
   --msg-time: #a8b2c0;
+  /* 消息内容的颜色：比正文色暗两档的灰白。纯白的大段内容在深色底上太刺眼（用户 2026-12-09 说“有点苍白”） */
+  --msg-text: #c4ccd6;
   --mono: 'Cascadia Mono', 'JetBrains Mono', Consolas, 'Courier New', monospace;
   color-scheme: dark;
 }
@@ -74,6 +76,8 @@
   --zebra: rgba(0, 0, 0, 0.04);
   --msg-zebra: rgb(var(--accent-rgb) / 0.07);
   --msg-time: #556070;
+  /* 浅色底上消息内容用略柔的深灰，纯黑看着发硬 */
+  --msg-text: #2a313b;
   --mono: 'Cascadia Mono', 'JetBrains Mono', Consolas, 'Courier New', monospace;
   color-scheme: light;
 }
@@ -310,6 +314,52 @@ pre {
   height: 100%;
   display: flex;
   flex-direction: column;
+}
+
+/* 窗口最下面的状态栏：连接数、当前页签的状态和错误信息 */
+.statusbar {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 24px;
+  padding: 0 12px;
+  border-top: 1px solid var(--line);
+  background: var(--bg-1);
+  font-size: calc(11.5px * var(--font-scale));
+  color: var(--fg-2);
+  white-space: nowrap;
+}
+
+.statusbar-item {
+  flex: none;
+}
+
+.statusbar-sep {
+  flex: none;
+  width: 1px;
+  height: 12px;
+  background: var(--line);
+}
+
+.statusbar-error {
+  flex: 0 1 auto;
+  min-width: 0;
+  color: var(--err);
+}
+
+/* 状态栏里当前连接的状态字：和页签红绿灯同一套颜色 */
+.statusbar-state.is-connected {
+  color: var(--ok);
+}
+
+.statusbar-state.is-connecting,
+.statusbar-state.is-reconnecting {
+  color: var(--warn);
+}
+
+.statusbar-state.is-disconnected {
+  color: var(--err);
 }
 
 /* 顶栏兼作窗口的标题栏：按住顶栏的空白处拖动可以移动窗口，里面的按钮和页签不参与拖动 */
@@ -598,7 +648,8 @@ summary.btn {
   position: absolute;
   top: calc(100% + 4px);
   left: 0;
-  z-index: 70;
+  /* 压在弹出面板之上：下拉框放在弹出面板里时，列表要浮在面板其它内容上面 */
+  z-index: 90;
   min-width: 100%;
   max-width: 340px;
   max-height: 260px;
@@ -1791,15 +1842,6 @@ select.input:focus {
   font-size: calc(12.5px * var(--font-scale));
 }
 
-/* 有连接正在连着时的小圆点，贴在文字右边 */
-.conn-pop-live {
-  flex: none;
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: var(--live);
-}
-
 .conn-pop {
   position: absolute;
   top: calc(100% + 8px);
@@ -1872,6 +1914,40 @@ select.input:focus {
   border: 1px solid var(--line);
   color: var(--fg);
   box-shadow: inset 0 -2px 0 var(--accent);
+}
+
+/* 页签上的红绿灯：绿=连着，黄=连接中/重连中，红=断开或出错 */
+.tab-dot {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--fg-2);
+}
+
+.tab-dot-connected {
+  background: var(--ok);
+  box-shadow: 0 0 5px color-mix(in srgb, var(--ok) 70%, transparent);
+}
+
+.tab-dot-connecting,
+.tab-dot-reconnecting {
+  background: var(--warn);
+  animation: tab-dot-blink 1s ease-in-out infinite;
+}
+
+.tab-dot-disconnected {
+  background: var(--err);
+}
+
+@keyframes tab-dot-blink {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.35;
+  }
 }
 
 .tab-name {

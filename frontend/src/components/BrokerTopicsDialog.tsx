@@ -164,7 +164,7 @@ export function BrokerTopicsDialog({ connId, onClose }: Props) {
   }
 
   return (
-    <Modal title="服务器上的主题" onClose={onClose} width={760}>
+    <Modal title="服务器上的主题" onClose={onClose} width={760} sizeKey="broker-topics">
       {/* 说明分条列出，每条带缩进的小圆点：一大段灰字挤在一起看不清（用户 2026-12-09 的截图） */}
       <div className="muted small dialog-intro topics-intro">
         {protocol === 'kafka' ? (

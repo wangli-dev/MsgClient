@@ -565,6 +565,41 @@ func (s *Store) Newest(nodeIDs []uint64, limit int) []*Stored {
 	return out
 }
 
+// BeforeMany 返回若干节点名下历史里流水号小于 beforeSeq 的消息，按流水号从旧到新，最多 limit 条。
+// 用来在消息列表里往更早的方向翻页：返回的是紧挨着 beforeSeq 的那一批（其中最新的 limit 条），
+// 调用方接着用返回结果里第一条的流水号继续往前翻，不会漏掉中间的。调用方要已经持有读锁。
+func (s *Store) BeforeMany(nodeIDs []uint64, beforeSeq uint64, limit int) []*Stored {
+	if limit <= 0 || beforeSeq == 0 {
+		return nil
+	}
+	h := &seqHeap{}
+	for _, id := range nodeIDs {
+		r := s.topics[id]
+		if r == nil {
+			continue
+		}
+		// 从新往旧扫，只收流水号小于 beforeSeq 的；堆里攒够 limit 条且堆顶都不比当前这条新时，更早的排不进来
+		for i := r.count - 1; i >= 0; i-- {
+			st := r.at(i)
+			if st.Seq >= beforeSeq {
+				continue
+			}
+			if h.Len() == limit && h.items[0].Seq >= st.Seq {
+				break
+			}
+			heap.Push(h, st)
+			if h.Len() > limit {
+				heap.Pop(h)
+			}
+		}
+	}
+	out := make([]*Stored, h.Len())
+	for i := range out {
+		out[i] = heap.Pop(h).(*Stored) // 小顶堆依次弹出最旧的，所以结果从旧到新
+	}
+	return out
+}
+
 // All 返回若干节点名下全部历史合并后的结果，按流水号从旧到新。nodeIDs 是末级节点的编号。
 // 调用方要已经持有读锁。
 func (s *Store) All(nodeIDs []uint64) []*Stored {

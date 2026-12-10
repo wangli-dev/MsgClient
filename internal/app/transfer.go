@@ -149,5 +149,7 @@ func (a *App) importJSON(raw []byte, source string) ([]Connection, error) {
 		c.HasPassword = item.Password != nil && *item.Password != ""
 		imported = append(imported, c)
 	}
+	// 旧版本导出的连接配置里带着字段翻译规则：收进全局的规范库，不留在连接里
+	_ = a.absorbLegacyRules()
 	return imported, nil
 }

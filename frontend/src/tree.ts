@@ -183,11 +183,15 @@ export class TreeModel {
     this.touch()
   }
 
-  /** 收起一个节点，并丢掉它子树的数据，下次展开时重新取。 */
-  collapse(id: number): void {
+  /** 收起一个节点，并丢掉它子树的数据，下次展开时重新取。
+   *  选中的节点在它的子树里时，这一个节点的数据留着（keep 里的那个），选中不变：消息面板正在看的主题不该因为树收起而变。 */
+  collapse(id: number, keep?: number): void {
     this.expanded.delete(id)
     const gone = this.descendants(id)
-    for (const gid of gone) this.forget(gid)
+    for (const gid of gone) {
+      if (gid === keep) continue
+      this.forget(gid)
+    }
     this.loaded.delete(id)
     this.childCount.delete(id)
     this.childIds.set(id, [])
@@ -205,13 +209,10 @@ export class TreeModel {
       this.childCount.delete(cid)
       this.childIds.set(cid, [])
     }
-    // 选中的节点被收起来了，选中就落在它最上面一级的祖先上
-    if (this.selected !== 0 && !top.includes(this.selected) && this.nodes.has(this.selected)) {
-      let cur = this.nodes.get(this.selected)
-      while (cur && !top.includes(cur.id)) cur = this.nodes.get(this.parentOf.get(cur.id) ?? 0)
-      this.selected = cur?.id ?? 0
+    // 选中的节点被收起来了：选中不变，它的数据也留着。以前是把选中挪到上一级，消息面板正在看的主题会跟着变
+    for (const gid of gone) {
+      if (gid !== this.selected) this.forget(gid)
     }
-    for (const gid of gone) this.forget(gid)
     this.touch()
     return gone
   }

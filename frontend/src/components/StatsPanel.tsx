@@ -1,11 +1,13 @@
-// 统计抽屉：图表在上面，字段清单在下面，同一页不用切换。勾上哪个字段就自动统计，数值字段直接画进图表。
+// 统计面板：图表在上面，字段树在下面，同一页不用切换。勾上哪个字段就自动统计，数值字段直接画进图表。
 // 先从最近的一些消息里列出字段（这一步很轻），勾选之后才去解析最多几千条消息。点字段名可以展开它的明细。
-import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
+// 字段清单是一棵树（2026-12-10 用户）：公共的前缀只在上一级写一次，每一层有缩进线，数组标出来，隔行铺斑马纹，
+// 顶层分组之间有分隔线，鼠标停在一个分组上整组高亮；配了翻译规范的字段后面跟着中文名。
+import { Fragment, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { chartTheme, fmtValue, MAX_CHART_SERIES, withAlpha, type ChartSeries, type ChartTheme } from '../chart'
 import { errMsg, svc } from '../api'
 import { fmtNum, fmtTime } from '../format'
 import { useStore } from '../store'
-import { type FieldInfo, type FieldPoint, type FieldStat, type NodeInfo, type TopicStats } from '../types'
+import { type FieldInfo, type FieldPoint, type FieldStat, type NodeInfo, type TopicSpec, type TopicStats, type TransField } from '../types'
 import { Icon } from './Icon'
 import { TrendChart } from './TrendChart'
 import { Button, IconButton, SegTabs } from './ui'
@@ -16,17 +18,14 @@ interface Props {
   node: NodeInfo | null
   /** 用户在消息详情里点了“统计这个字段”时要统计的字段路径。每次换一个新值都会触发一次统计。 */
   want: { path: string; nonce: number } | null
+  /** 最上面一行左边的页签（详情、统计）和右边的操作（导出、收起这一列），由外面给，和“最近多少条”排在同一行。 */
+  head?: ReactNode
+  tail?: ReactNode
 }
 
 /** 一次最多统计多少条消息的几个档位。写成文本是为了用在分段按钮上。 */
 const RANGES = ['500', '2000', '5000'] as const
 type Range = (typeof RANGES)[number]
-
-/** 字段清单里的一组：路径最上面一段相同的字段放在一起，可以整组勾选。 */
-interface Group {
-  name: string
-  fields: FieldInfo[]
-}
 
 /** 一个主题上次选了哪些字段、看的是多少条、图表里画了哪些。存在本机，下次切回来还是原样。 */
 interface StatsPref {
@@ -86,11 +85,149 @@ function freeSlot(series: Record<string, number>): number {
   return slot
 }
 
+/** 把字段路径拆成一级一级的键名，数组的元素单独记作 []。和桌面端 splitPath 是同一种拆法。
+ *  键名本身带点的时候拆不准，这种键很少见，只影响显示。 */
+function splitFieldPath(path: string): string[] {
+  const out: string[] = []
+  let start = 0
+  for (let i = 0; i < path.length; ) {
+    if (path[i] === '.') {
+      if (i > start) out.push(path.slice(start, i))
+      i++
+      start = i
+    } else if (path[i] === '[' && path[i + 1] === ']') {
+      if (i > start) out.push(path.slice(start, i))
+      out.push('[]')
+      i += 2
+      start = i
+    } else {
+      i++
+    }
+  }
+  if (start < path.length) out.push(path.slice(start))
+  return out
+}
+
+/** FieldNode 是字段树上的一个节点：JSON 里的一层（或者清单里的一个字段）。 */
+interface FieldNode {
+  /** 到这一级为止的路径（不含数组的记号），顶层是空串。只在树里认祖先和后代用。 */
+  path: string
+  /** 这一级的键名。 */
+  name: string
+  /** 这一级是数组。 */
+  array: boolean
+  /** 清单里就是这个字段的那一项：这一级自己是基本值（或者是基本值组成的数组）。 */
+  leaf: FieldInfo | null
+  kids: FieldNode[]
+  /** 连它自己带所有下级，一共几个可以统计的字段。 */
+  total: number
+}
+
+/** 新建一个节点。 */
+function fieldNode(path: string, name: string): FieldNode {
+  return { path, name, array: false, leaf: null, kids: [], total: 0 }
+}
+
+/** buildFieldTree 把平铺的字段清单拼成一棵树：按路径一级一级挂下去，`键名[]` 并进那个键名（标成数组）。
+ *  清单是按路径排好序的，所以兄弟的先后就是字母顺序。 */
+function buildFieldTree(list: FieldInfo[]): FieldNode {
+  const root = fieldNode('', '')
+  for (const f of list) {
+    if (f.path === '$') {
+      root.leaf = f
+      continue
+    }
+    const segs = splitFieldPath(f.path)
+    let node = root
+    let i = 0
+    // 载荷本身是数组时，所有的字段都在最外面一层 [] 底下：记在根上
+    if (segs[0] === '$') {
+      root.array = true
+      i = 2
+    }
+    for (; i < segs.length; i++) {
+      const seg = segs[i]
+      if (seg === '[]') {
+        node.array = true
+        continue
+      }
+      let kid = node.kids.find((k) => k.name === seg)
+      if (!kid) {
+        kid = fieldNode(node.path === '' ? seg : node.path + '.' + seg, seg)
+        node.kids.push(kid)
+      }
+      node = kid
+    }
+    node.leaf = f
+  }
+  // 每个节点名下有几个字段：从下往上数
+  const count = (n: FieldNode): number => {
+    n.total = (n.leaf ? 1 : 0) + n.kids.reduce((sum, k) => sum + count(k), 0)
+    return n.total
+  }
+  count(root)
+  return root
+}
+
+/** VRow 是画出来的一行：树上的哪个节点、在第几层、属于第几个顶层分组。 */
+interface VRow {
+  node: FieldNode
+  depth: number
+  top: number
+}
+
+/** flattenTree 按展开的状态把树摊成一行一行。open 为真时不管收没收起全部列出来（过滤字段的时候用）。 */
+function flattenTree(root: FieldNode, closed: Set<string>, open: boolean): VRow[] {
+  const out: VRow[] = []
+  if (root.leaf || root.array) out.push({ node: root, depth: 0, top: 0 })
+  const walk = (n: FieldNode, depth: number, top: number) => {
+    out.push({ node: n, depth, top })
+    if (open || !closed.has(n.path)) n.kids.forEach((k) => walk(k, depth + 1, top))
+  }
+  root.kids.forEach((k, i) => walk(k, root.leaf || root.array ? 1 : 0, (root.leaf || root.array ? 1 : 0) + i))
+  return out
+}
+
+/** 一个节点名下所有的字段路径（它自己是基本值时也算一个）。 */
+function leafPaths(n: FieldNode, out: string[] = []): string[] {
+  if (n.leaf) out.push(n.leaf.path)
+  for (const k of n.kids) leafPaths(k, out)
+  return out
+}
+
+/** 某个字段的所有上级在树里的路径（不含数组的记号）。展开它所在的位置时用。 */
+function ancestorsOf(path: string): string[] {
+  const out: string[] = []
+  let cur = ''
+  for (const seg of splitFieldPath(path)) {
+    if (seg === '$') continue
+    if (seg === '[]') continue
+    cur = cur === '' ? seg : cur + '.' + seg
+    out.push(cur)
+  }
+  out.pop()
+  return out
+}
+
+/** 类型徽标：一个字母（number→N、string→S），title 里有全称。 */
+function TypeTags({ types }: { types: string[] | null | undefined }) {
+  return (
+    <span className="stat-types">
+      {(types ?? []).map((t) => (
+        <span key={t} className={'tag' + (t === 'number' ? ' tag-num' : '')} title={t}>
+          {t === 'number' ? 'N' : t === 'string' ? 'S' : t === 'bool' ? 'B' : t === 'object' ? 'O' : t === 'null' ? '∅' : t[0].toUpperCase()}
+        </span>
+      ))}
+    </span>
+  )
+}
+
 /** StatsPanel 统计一个主题（含它的下级）的历史消息里，用户选中的 JSON 字段。 */
-export function StatsPanel({ connId, node, want }: Props) {
+export function StatsPanel({ connId, node, want, head, tail }: Props) {
   const theme = useStore((s) => s.theme)
   const toast = useStore((s) => s.toast)
   const markStats = useStore((s) => s.markStats)
+  const specStamp = useStore((s) => s.specStamp)
   const [schema, setSchema] = useState<FieldInfo[] | null>(null)
   const [overflow, setOverflow] = useState(false)
   const [loadingSchema, setLoadingSchema] = useState(false)
@@ -107,6 +244,12 @@ export function StatsPanel({ connId, node, want }: Props) {
   const [offChart, setOffChart] = useState<string[]>([])
   // 展开着明细的那个字段，空串表示都收着
   const [detail, setDetail] = useState('')
+  // 字段树里收起来的那些节点（按路径记）
+  const [closed, setClosed] = useState<Set<string>>(() => new Set())
+  // 鼠标正停在哪个分组上（它的路径）：名下的字段整组高亮
+  const [hover, setHover] = useState('')
+  // 这个主题名下的字段在翻译规范里的中文名和取值对照
+  const [spec, setSpec] = useState<TopicSpec | null>(null)
   // 图表显示与否。收起图表可以把高度让给下面的字段清单
   const [chartOn, setChartOn] = useState(true)
   // 画图区域的高度。右栏比较矮时（窗口小、发布抽屉开着）把图表压矮，给下面的字段清单至少留出五行
@@ -153,6 +296,8 @@ export function StatsPanel({ connId, node, want }: Props) {
     setQuery('')
     setDetail('')
     setOffChart([])
+    setClosed(new Set())
+    setHover('')
     if (!nodeId) {
       setPicked([])
       setSeries({})
@@ -184,6 +329,22 @@ export function StatsPanel({ connId, node, want }: Props) {
       cancelled = true
     }
   }, [connId, nodeId])
+
+  // 这个主题名下用到的翻译（几类消息的字段合在一起），给字段树标中文名、给取值的分布标含义。规范库变了就重取
+  useEffect(() => {
+    let cancelled = false
+    setSpec(null)
+    if (!nodeId) return
+    svc.NodeSpec(connId, nodeId)
+      .then((got) => {
+        if (!cancelled) setSpec(got ?? null)
+      })
+      .catch(() => undefined)
+    return () => {
+      cancelled = true
+    }
+  }, [connId, nodeId, specStamp])
+  const names = spec?.fields ?? null
 
   /** 统计勾选的字段。which、rangeOverride 用于指定字段和条数（为空用现在勾选的）；fresh 为真时不用缓存，重新算一遍。
    * 之前算过一样的就不重算。 */
@@ -275,6 +436,12 @@ export function StatsPanel({ connId, node, want }: Props) {
     setDetail(exact ? want.path : '')
     setPicked(paths)
     setStats(null)
+    // 把它所在的位置在树里展开，不然勾上了也看不见它在哪
+    setClosed((old) => {
+      const next = new Set(old)
+      for (const a of ancestorsOf(want.path)) next.delete(a)
+      return next
+    })
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [wantNonce, wantPath, nodeId, schema])
 
@@ -308,23 +475,14 @@ export function StatsPanel({ connId, node, want }: Props) {
 
   const all = schema ?? []
   const q = query.trim().toLowerCase()
-  const shownFields = useMemo(() => all.filter((f) => q === '' || f.path.toLowerCase().includes(q)), [all, q])
-  // 字段按最上面的一段分组
-  const groups = useMemo<Group[]>(() => {
-    const out: Group[] = []
-    const index = new Map<string, Group>()
-    for (const f of shownFields) {
-      const name = f.path === '$' || f.path.startsWith('[]') ? '$' : f.path.split('.')[0]
-      let g = index.get(name)
-      if (!g) {
-        g = { name, fields: [] }
-        index.set(name, g)
-        out.push(g)
-      }
-      g.fields.push(f)
-    }
-    return out
-  }, [shownFields])
+  // 过滤时只留路径或者中文名里带着关键字的字段；树按留下的字段重新拼，并且全部展开，命中的字段一眼都能看到
+  const shownFields = useMemo(
+    () => all.filter((f) => q === '' || f.path.toLowerCase().includes(q) || (names?.[f.path]?.name ?? '').toLowerCase().includes(q)),
+    [all, q, names],
+  )
+  // 字段树
+  const tree = useMemo(() => buildFieldTree(q === '' ? all : shownFields), [all, shownFields, q])
+  const rows = useMemo(() => flattenTree(tree, closed, q !== ''), [tree, closed, q])
   const pickedSet = useMemo(() => new Set(picked), [picked])
   const numericCount = fields.filter((f) => f.isNum && (f.points?.length ?? 0)).length
 
@@ -339,8 +497,14 @@ export function StatsPanel({ connId, node, want }: Props) {
       return [...next]
     })
   }
-  const toggleOne = (path: string) => setMany([path], !pickedSet.has(path))
+  const toggleNode = (n: FieldNode, on: boolean) => setMany(leafPaths(n), on)
   const toggleDetail = (path: string) => setDetail((d) => (d === path ? '' : path))
+  const toggleOpen = (path: string) => setClosed((old) => {
+    const next = new Set(old)
+    if (!next.delete(path)) next.add(path)
+    return next
+  })
+  const setAllOpen = (open: boolean) => setClosed(open ? new Set() : new Set(tree.kids.map((k) => k.path).filter((p) => p !== '')))
 
   const note = loadingSchema && schema === null ? '正在读取最近消息里的字段…' : error ? `统计失败：${error}` : null
   const resultNote =
@@ -355,21 +519,28 @@ export function StatsPanel({ connId, node, want }: Props) {
   /** 一个字段的明细：统计结果里有就列次数、范围、取值分布，没有就只说最近的出现情况。 */
   const detailOf = (path: string) => {
     const f = fields.find((x) => x.path === path)
-    if (f) return <FieldRow field={f} parsed={stats?.parsed ?? 0} slot={series[f.path]} colors={colors} onChart={() => toggleChart(f.path)} />
+    const trans = names?.[path]
+    if (f) return <FieldRow field={f} trans={trans} parsed={stats?.parsed ?? 0} slot={series[f.path]} colors={colors} onChart={() => toggleChart(f.path)} />
     const info = all.find((x) => x.path === path)
     if (!info) return null
     return <div className="muted small stat-detail-empty">勾选之后才会统计它在所选条数里的情况。最近的消息里它出现了 {fmtNum(info.count)} 次，最新一次的值：{info.sample || '(空)'}。</div>
   }
 
+  /** 鼠标离开一行：不再高亮分组。 */
+  const leaveHover = () => setHover('')
+  /** 一个节点是不是正停在的那个分组的成员（或者就是它自己）。 */
+  const inHover = (path: string) => hover !== '' && (path === hover || path.startsWith(hover + '.'))
+
   return (
     <div className="stats-panel" ref={panelRef}>
       <div className="stats-bar">
+        {head}
         <span className="muted small nowrap">最近</span>
         <SegTabs<Range> value={range} onChange={setRange} items={RANGES.map((r) => ({ value: r, label: `${fmtNum(Number(r))} 条` }))} />
         <span className="muted small">消息</span>
         {stats && stats.messages > 0 && (
           <span className="panel-meta muted ellipsis" title={stats.messages >= stats.limit ? '历史消息太多时只统计最新的一部分' : undefined}>
-            最近 {fmtNum(stats.messages)} 条 · {fmtTime(stats.from)} – {fmtTime(stats.to)}
+            共 {fmtNum(stats.messages)} 条 · {fmtTime(stats.from)} – {fmtTime(stats.to)}
           </span>
         )}
         <span className="spacer" />
@@ -378,6 +549,7 @@ export function StatsPanel({ connId, node, want }: Props) {
           <IconButton icon="chart" active={!chartOn} title={chartOn ? '收起图表，把高度让给字段清单' : '显示图表'} onClick={() => setChartOn((o) => !o)} />
         )}
         {picked.length > 0 && <IconButton icon="refresh" title="用现在的历史消息重新统计一次（不用之前算过的结果）" disabled={loading} onClick={() => void start(undefined, undefined, true)} />}
+        {tail}
       </div>
 
       {chartOn &&
@@ -403,72 +575,111 @@ export function StatsPanel({ connId, node, want }: Props) {
             <span className="spacer" />
             <div className="inline-filter">
               <Icon name="search" size={13} />
-              <input className="input" placeholder="过滤字段…" value={query} onChange={(e) => setQuery(e.target.value)} />
+              <input className="input" placeholder="过滤字段或中文名…" value={query} onChange={(e) => setQuery(e.target.value)} />
+              {query && <IconButton icon="close" title="清除" onClick={() => setQuery('')} />}
             </div>
+            {q === '' && (
+              <>
+                <IconButton icon="unfold" title="全部展开" onClick={() => setAllOpen(true)} />
+                <IconButton icon="fold" title="只留最上面一层" onClick={() => setAllOpen(false)} />
+              </>
+            )}
             <IconButton icon="refresh" title="用现在的消息重新列一遍字段" disabled={loadingSchema} onClick={() => void loadSchema()} />
           </div>
-          <div className="stats-body stats-grid">
-            {note && <div className="empty small span-all">{note}</div>}
-            {!note && schema !== null && shownFields.length === 0 && <div className="empty small span-all">{all.length === 0 ? '最近的消息里没有可以统计的字段。' : '没有匹配的字段'}</div>}
-            {!note &&
-              // 只有一个字的组不单独占一行标题，直接和别的字段排在一起；多个字段的组才有组名，能整组勾选
-              groups.map((g, gi) => {
-                // strip 为 true 时组头已经写着父级名字，子字段只显示组名后面的部分（缩进已经表达了层级）
-                const cell = (f: FieldInfo, strip: boolean) => {
-                  const rest = strip && f.path !== g.name && f.path.startsWith(g.name + '.') ? f.path.slice(g.name.length + 1) : f.path
-                  // 层级：组名之外每多一段加 12 像素（BatteryInfo.alarmInfo1 是 0，deep.level1.mid 是 1）
-                  const depth = Math.max(0, f.path.split('.').length - (strip ? 2 : 1))
+          <div className="stats-body">
+            {note && <div className="empty small stats-pad">{note}</div>}
+            {!note && schema !== null && shownFields.length === 0 && <div className="empty small stats-pad">{all.length === 0 ? '最近的消息里没有可以统计的字段。' : '没有匹配的字段'}</div>}
+            {!note && q === '' && all.length > 0 && (
+              <div className="stats-legend muted small">
+                <span>共 {all.length} 个字段</span>
+                {names && Object.keys(names).length > 0 && <span>· 中文名来自翻译规范{spec?.specs?.length ? `（${spec.specs.join('、')}）` : ''}</span>}
+                <span>· 点字段名看明细</span>
+              </div>
+            )}
+            {!note && (
+              <div className="ftree" onMouseLeave={leaveHover}>
+                {rows.map(({ node: n, depth, top }, i) => {
+                  // 这一行是不是正停在的那个分组的成员：是的话整行高亮，它到分组之间的缩进线也换成强调色
+                  const kin = inHover(n.path)
+                  const kinHead = kin && n.path === hover
+                  const mine = n.leaf ? pickedSet.has(n.leaf.path) : false
+                  const mineCount = leafPaths(n).filter((p) => pickedSet.has(p)).length
+                  const on = mineCount > 0
+                  // 中文名：叶子字段按它的路径查；中间的节点按“路径[]”查（规范里数组就是这样写的）
+                  const tname = n.leaf ? names?.[n.leaf.path]?.name : names?.[n.path + (n.array ? '[]' : '')]?.name
+                  const closedHere = n.kids.length > 0 && closed.has(n.path)
                   return (
-                    <label
-                      key={f.path}
-                      className={'stat-cell' + (pickedSet.has(f.path) ? ' is-on' : '')}
-                      style={depth > 0 ? { paddingLeft: `${8 + depth * 12}px` } : undefined}
-                      title={`${f.path}\n最近的消息里出现 ${f.count} 次，最新一次的值：${f.sample || '(空)'}\n点字段名看明细`}
-                    >
-                      <input type="checkbox" checked={pickedSet.has(f.path)} onChange={() => toggleOne(f.path)} />
-                      <span
-                        className="stat-path mono"
-                        onClick={(e) => {
-                          // 在标签里点文字本来会勾选复选框，这里改成展开明细
-                          e.preventDefault()
-                          toggleDetail(f.path)
+                    <Fragment key={n.path || '$'}>
+                      <div
+                        className={
+                          'frow' +
+                          (i % 2 === 1 ? ' is-odd' : '') +
+                          (on ? ' is-on' : '') +
+                          (kin ? ' is-kin' : '') +
+                          (kinHead ? ' is-kin-head' : '') +
+                          (top > 0 && depth === (tree.leaf || tree.array ? 1 : 0) ? ' is-top' : '') +
+                          (n.leaf && detail === n.leaf.path ? ' is-detail' : '')
+                        }
+                        style={{ '--depth': depth } as CSSProperties}
+                        data-path={n.leaf ? n.leaf.path : n.path}
+                        title={n.leaf ? `${n.leaf.path}\n最近的消息里出现 ${fmtNum(n.leaf.count)} 次，最新一次的值：${n.leaf.sample || '(空)'}\n点字段名看明细` : n.path}
+                        onMouseEnter={() => {
+                          // 停在带下级的行上：它名下的字段整组高亮。移到别的分组的字段上时，上一组的高亮收掉
+                          if (n.kids.length > 0) setHover(n.path)
+                          else if (!inHover(n.path)) setHover('')
                         }}
                       >
-                        {rest}
-                      </span>
-                      <span className="stat-types">
-                        {(f.types ?? []).map((t) => (
-                          <span key={t} className={'tag' + (t === 'number' ? ' tag-num' : '')} title={t}>
-                            {t === 'number' ? 'N' : t === 'string' ? 'S' : t === 'bool' ? 'B' : t === 'object' ? 'O' : t === 'null' ? '∅' : t[0].toUpperCase()}
-                          </span>
-                        ))}
-                      </span>
-                    </label>
-                  )
-                }
-                const det = detail !== '' && g.fields.some((f) => f.path === detail) && <div className="stat-detail span-all">{detailOf(detail)}</div>
-                if (g.fields.length === 1)
-                  return (
-                    <Fragment key={g.name}>
-                      {cell(g.fields[0], false)}
-                      {det}
+                        {/* 缩进线：每深一层一条，竖着贯穿这一行，上下行连起来。正停在的分组那一条用强调色 */}
+                        <span className="frow-guides" aria-hidden="true">
+                          {Array.from({ length: depth }, (_, d) => (
+                            <i key={d} className={kin && d + 1 === hover.split('.').length ? 'is-group' : ''} style={{ left: 16 + d * 16 }} />
+                          ))}
+                        </span>
+                        <button
+                          type="button"
+                          className={'frow-twisty' + (n.kids.length === 0 ? ' is-empty' : '')}
+                          title={n.kids.length === 0 ? undefined : closedHere ? '展开' : '收起'}
+                          tabIndex={-1}
+                          onClick={(e) => {
+                            e.stopPropagation()
+                            if (n.kids.length > 0) toggleOpen(n.path)
+                          }}
+                        >
+                          {n.kids.length > 0 && <Icon name={closedHere ? 'chevronRight' : 'chevronDown'} size={12} />}
+                        </button>
+                        <input
+                          type="checkbox"
+                          checked={n.leaf ? mine : mineCount === n.total && mineCount > 0}
+                          ref={(el) => {
+                            if (el) el.indeterminate = mineCount > 0 && mineCount < n.total
+                          }}
+                          onClick={(e) => e.stopPropagation()}
+                          onChange={(e) => toggleNode(n, e.target.checked)}
+                        />
+                        <span
+                          className={'frow-name' + (n.kids.length === 0 ? ' mono' : '') + (tname ? ' has-name' : '')}
+                          title={n.leaf ? n.leaf.path : n.path}
+                          onClick={(e) => {
+                            // 点名字：是字段就看明细（不勾选，勾选用前面的框）；带下级的展开或收起
+                            e.preventDefault()
+                            if (n.leaf) toggleDetail(n.leaf.path)
+                            if (n.kids.length > 0) toggleOpen(n.path)
+                          }}
+                        >
+                          {n.path === '' ? (tree.array ? '(数组元素)' : '(载荷本身)') : n.name}
+                        </span>
+                        {n.array && <span className="frow-array" title="数组：每个元素里都有下面的字段，统计时所有元素合在一起">数组</span>}
+                        {n.leaf && <TypeTags types={n.leaf.types} />}
+                        {tname && <span className="frow-tname">{tname}</span>}
+                        {n.kids.length > 0 && <span className="muted small frow-count">{n.total} 项</span>}
+                      </div>
+                      {n.leaf && detail === n.leaf.path && <div className="stat-detail" style={{ '--depth': depth } as CSSProperties}>{detailOf(n.leaf.path)}</div>}
                     </Fragment>
                   )
-                const paths = g.fields.map((f) => f.path)
-                const n = paths.filter((p) => pickedSet.has(p)).length
-                return (
-                  <div key={g.name} className={'stat-group span-all' + (gi % 2 === 1 ? ' is-alt' : '')}>
-                    <label className="stat-group-head" title={g.name === '$' ? '载荷本身就是一个值，不是对象' : g.name}>
-                      <input type="checkbox" checked={n === paths.length} ref={(el) => el && (el.indeterminate = n > 0 && n < paths.length)} onChange={(e) => setMany(paths, e.target.checked)} />
-                      <span className="ellipsis">{g.name === '$' ? '(载荷本身)' : g.name}</span>
-                      <span className="muted small">{g.fields.length} 项</span>
-                    </label>
-                    <div className="stat-group-fields">{g.fields.map((f) => cell(f, true))}</div>
-                    {det}
-                  </div>
-                )
-              })}
-            {overflow && <div className="muted small stats-overflow span-all">字段太多，只列出了其中一部分。可以用上面的框过滤，或者换一个更具体的主题。</div>}
+                })}
+                {overflow && <div className="muted small stats-overflow">字段太多，只列出了其中一部分。可以用上面的框过滤，或者换一个更具体的主题。</div>}
+              </div>
+            )}
           </div>
         </>
       )}
@@ -480,6 +691,8 @@ export function StatsPanel({ connId, node, want }: Props) {
 
 interface RowProps {
   field: FieldStat
+  /** 这个字段在翻译规范里的中文名和取值对照，没有时为空。 */
+  trans?: TransField
   parsed: number
   /** 画在图表里时是它占的颜色槽位。 */
   slot: number | undefined
@@ -487,13 +700,15 @@ interface RowProps {
   onChart: () => void
 }
 
-/** FieldRow 是一个字段的明细：路径、类型、出现次数和变化次数；数值字段列出当前值和范围并带一条趋势线，其他字段列出现最多的几个取值。
- * 数值字段还有一个按钮，把它画到图表里或者从图表里去掉。 */
-function FieldRow({ field, parsed, slot, colors, onChart }: RowProps) {
+/** FieldRow 是一个字段的明细：路径、类型、出现次数和变化次数；数值字段列出当前值和范围并带一条趋势线（当前值在翻译规范里有含义时跟在后面），
+ * 其他字段列出现最多的几个取值（配了翻译规范的，取值后面跟着它的含义）。数值字段还有一个按钮，把它画到图表里或者从图表里去掉。 */
+function FieldRow({ field, trans, parsed, slot, colors, onChart }: RowProps) {
   const numeric = field.isNum && (field.points?.length ?? 0) > 0
   const inChart = slot !== undefined
   const pct = parsed > 0 ? Math.round((field.count / parsed) * 100) : 0
   const lineColor = inChart ? colors.series[slot] : colors.axis
+  // 数值字段没有取值分布那一块：把当前值在翻译规范里的含义跟在“当前”后面
+  const curMeaning = numeric && field.last !== null ? meaningOf(trans?.values, String(field.last)) : ''
 
   return (
     <div className={'stat-row' + (numeric ? ' is-numeric' : '') + (inChart ? ' is-picked' : '')} title={field.path}>
@@ -502,13 +717,9 @@ function FieldRow({ field, parsed, slot, colors, onChart }: RowProps) {
         <span className="stat-path mono ellipsis" title={field.path}>
           {field.path}
         </span>
-        <span className="stat-types">
-          {(field.types ?? []).map((t) => (
-            <span key={t} className={'tag' + (t === 'number' ? ' tag-num' : '')} title={t}>
-              {t === 'number' ? 'N' : t === 'string' ? 'S' : t === 'bool' ? 'B' : t === 'object' ? 'O' : t === 'null' ? '∅' : t[0].toUpperCase()}
-            </span>
-          ))}
-        </span>
+        {trans?.name && <span className="frow-tname">{trans.name}</span>}
+        {trans?.desc && <span className="muted small ellipsis stat-desc">{trans.desc}</span>}
+        <TypeTags types={field.types} />
         <span className="spacer" />
         <span className="stat-count muted">
           {fmtNum(field.count)} 次
@@ -525,6 +736,11 @@ function FieldRow({ field, parsed, slot, colors, onChart }: RowProps) {
       {numeric ? (
         <div className="stat-line stat-nums">
           <Num label="当前" value={field.last} />
+          {curMeaning && (
+            <span className="stat-val-meaning" title={`翻译规范里“${field.last}”的含义`}>
+              {curMeaning}
+            </span>
+          )}
           <Num label="最小" value={field.min} />
           <Num label="最大" value={field.max} />
           <Num label="平均" value={field.avg} />
@@ -532,7 +748,7 @@ function FieldRow({ field, parsed, slot, colors, onChart }: RowProps) {
           <Sparkline points={field.points ?? []} color={lineColor} surface={colors.surface} />
         </div>
       ) : (
-        <Values field={field} colors={colors} />
+        <Values field={field} trans={trans} colors={colors} />
       )}
     </div>
   )
@@ -547,24 +763,43 @@ function Num({ label, value }: { label: string; value: number | null }) {
   )
 }
 
-/** Values 列出一个非数字字段出现最多的几个取值，按次数从多到少。横条统一用第一种分类色，长短表示占比。 */
-function Values({ field, colors }: { field: FieldStat; colors: ChartTheme }) {
+/** 一个取值按对照表翻出来的含义：先按原文找，再按数字的写法找（01、1.0 和 1 当成同一个值）。找不到时为空串。 */
+function meaningOf(values: Record<string, string | undefined> | null | undefined, raw: string): string {
+  if (!values) return ''
+  const hit = values[raw]
+  if (hit !== undefined) return hit
+  if (!Number.isNaN(Number(raw)) && raw.trim() !== '') {
+    const n = String(Number(raw))
+    for (const k of Object.keys(values)) {
+      if (k.trim() !== '' && !Number.isNaN(Number(k)) && String(Number(k)) === n && values[k]) return values[k]
+    }
+  }
+  return ''
+}
+
+/** Values 列出一个非数字字段出现最多的几个取值，按次数从多到少。横条统一用第一种分类色，长短表示占比。
+ *  配了翻译规范时，每个取值后面跟着它的含义；对照表里没有的标成琥珀色的“?没翻译”。 */
+function Values({ field, trans, colors }: { field: FieldStat; trans?: TransField | undefined; colors: ChartTheme }) {
   const values = field.values ?? []
   const total = values.reduce((sum, v) => sum + v.count, 0)
   const widest = values.reduce((w, v) => Math.max(w, v.value.length), 0)
   return (
     <div className="stat-values">
-      {values.map((v) => (
-        <div key={v.value} className="stat-value">
-          <span className="stat-val-name mono ellipsis" style={widest <= 18 ? { width: `${Math.max(widest, 2)}ch` } : undefined} title={v.value}>
-            {v.value === '' ? '(空)' : v.value}
-          </span>
-          <i className="stat-bar" style={{ background: withAlpha(colors.series[0], 0.18) }}>
-            <i style={{ width: `${total > 0 ? (v.count / total) * 100 : 0}%`, background: colors.series[0] }} />
-          </i>
-          <span className="stat-val-count muted">{fmtNum(v.count)} 次</span>
-        </div>
-      ))}
+      {values.map((v) => {
+        const meaning = meaningOf(trans?.values, v.value)
+        return (
+          <div key={v.value} className="stat-value">
+            <span className="stat-val-name mono ellipsis" style={widest <= 18 ? { width: `${Math.max(widest, 2)}ch` } : undefined} title={v.value}>
+              {v.value === '' ? '(空)' : v.value}
+            </span>
+            <i className="stat-bar" style={{ background: withAlpha(colors.series[0], 0.18) }}>
+              <i style={{ width: `${total > 0 ? (v.count / total) * 100 : 0}%`, background: colors.series[0] }} />
+            </i>
+            <span className="stat-val-count muted">{fmtNum(v.count)} 次</span>
+            {trans?.values && <span className={'stat-val-meaning' + (meaning ? '' : ' is-unmapped')}>{meaning || '?没翻译'}</span>}
+          </div>
+        )
+      })}
       {field.tooMany && <div className="muted small">取值种类太多，没有统计分布。</div>}
     </div>
   )

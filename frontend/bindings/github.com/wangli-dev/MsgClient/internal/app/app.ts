@@ -22,6 +22,13 @@ import * as core$0 from "../core/models.js";
 import * as $models from "./models.js";
 
 /**
+ * AllSessionHistory 汇总所有连接的本地历史占用。只算有文件的连接，没存过的连接不算在里面。
+ */
+export function AllSessionHistory(): $CancellablePromise<$models.HistoryTotals> {
+    return $Call.ByID(1426313279);
+}
+
+/**
  * BrokerOverview 取回服务器的概况，目前支持 EMQX 4 和 5。
  */
 export function BrokerOverview(id: string): $CancellablePromise<$models.BrokerOverview> {
@@ -42,6 +49,14 @@ export function BrokerTopics(id: string): $CancellablePromise<$models.BrokerTopi
  */
 export function ChooseFile(title: string): $CancellablePromise<string[] | null> {
     return $Call.ByID(3106877447, title);
+}
+
+/**
+ * ClearAllSessionHistory 清空所有连接的本地历史文件，返回清理前的汇总。
+ * 和清一条连接一样：存盘开着时先停、清完再开，免得队列里的旧消息又写回去。某个文件清不掉不中断，最后一起报出来。
+ */
+export function ClearAllSessionHistory(): $CancellablePromise<$models.HistoryTotals> {
+    return $Call.ByID(1576692504);
 }
 
 /**
@@ -68,6 +83,7 @@ export function ClearLogs(id: string): $CancellablePromise<void> {
 
 /**
  * ClearMessages 清空一个连接的主题树和收到的历史消息，发送历史不受影响。
+ * 本地历史文件也一起清掉：用户要的是全部清空，下次连接不能再把旧消息装回来。
  */
 export function ClearMessages(id: string): $CancellablePromise<void> {
     return $Call.ByID(2309260789, id);
@@ -78,6 +94,14 @@ export function ClearMessages(id: string): $CancellablePromise<void> {
  */
 export function ClearPassword(id: string): $CancellablePromise<void> {
     return $Call.ByID(2445761880, id);
+}
+
+/**
+ * ClearSessionHistory 清空一条连接的本地历史文件。存盘开着时先停存盘、清完再重新开始，
+ * 免得队列里剩下的旧消息又被写回去。
+ */
+export function ClearSessionHistory(id: string): $CancellablePromise<void> {
+    return $Call.ByID(3639852713, id);
 }
 
 /**
@@ -127,6 +151,13 @@ export function CreateGroup(name: string): $CancellablePromise<void> {
 }
 
 /**
+ * CreateSpec 新建一份空白的翻译规范，之后在“逐条编辑”里一条一条加规则。已经有同名的规范时报错。
+ */
+export function CreateSpec(name: string): $CancellablePromise<$models.SpecMeta> {
+    return $Call.ByID(1623741487, name);
+}
+
+/**
  * DataDirs 返回数据文件放在哪几个目录。
  */
 export function DataDirs(): $CancellablePromise<$models.DataDirs> {
@@ -152,6 +183,13 @@ export function DeleteGroup(name: string): $CancellablePromise<void> {
  */
 export function DeleteHistoryItem(id: string, seq: number): $CancellablePromise<void> {
     return $Call.ByID(236363358, id, seq);
+}
+
+/**
+ * DeleteSpec 从规范库里删除一份规范。挑过它的连接里把这个编号去掉，正在用它的连接马上不再翻译。
+ */
+export function DeleteSpec(id: string): $CancellablePromise<void> {
+    return $Call.ByID(2664695124, id);
 }
 
 /**
@@ -189,6 +227,20 @@ export function ExportConnections(ids: string[] | null, withPasswords: boolean):
  */
 export function ExportMessages(id: string, req: $models.ExportRequest): $CancellablePromise<number> {
     return $Call.ByID(1593819914, id, req);
+}
+
+/**
+ * ExportSpec 把一份翻译规范导出成 JSON 文本（只有规范本身，没有编号这些程序自己用的项），用户可以存档或者改了再导入。
+ */
+export function ExportSpec(id: string): $CancellablePromise<string> {
+    return $Call.ByID(1845477113, id);
+}
+
+/**
+ * ExportSpecFile 弹出保存文件对话框，把一份翻译规范存成 JSON 文件。用户取消时返回空串。
+ */
+export function ExportSpecFile(id: string): $CancellablePromise<string> {
+    return $Call.ByID(4216007711, id);
 }
 
 /**
@@ -257,6 +309,23 @@ export function ImportMQTTXConnections(path: string, sourceIds: string[] | null,
 }
 
 /**
+ * ImportSpec 导入一份翻译规范（text 是它的 JSON 文本），立即对所有连接生效。
+ * 规范库里已经有同名的规范时更新那一份，不另存；replace 是要替换的那一份的编号，为空时按名字找。
+ * 有小毛病（顺手改正的、不会生效的规则）时不报错，在结果里说明；认不出的格式才报错。
+ */
+export function ImportSpec(text: string, replace: string): $CancellablePromise<$models.SpecResult> {
+    return $Call.ByID(4116977534, text, replace);
+}
+
+/**
+ * ImportSpecFiles 弹出打开文件对话框，让用户选一个或几个翻译规范文件导入。用户取消时返回空的结果。
+ * 一个文件导入失败不挡着后面的：成功的都在结果里，失败的写出是哪个文件、为什么。
+ */
+export function ImportSpecFiles(): $CancellablePromise<$models.SpecBatch> {
+    return $Call.ByID(3804561585);
+}
+
+/**
  * KafkaTopics 取 Broker 上全部的主题，给界面挑选要消费的主题用。conn 里只要 Kafka 那部分的参数填好，密码是这次要用的。
  * 只读：不加入任何消费组。
  */
@@ -303,6 +372,13 @@ export function ListMessages(id: string, node: number, limit: number): $Cancella
 }
 
 /**
+ * ListSpecs 列出规范库里的全部规范。有文件读不出来时能读的照常列出，读不出来的在 Problem 里说明。
+ */
+export function ListSpecs(): $CancellablePromise<$models.SpecLibrary> {
+    return $Call.ByID(718037304);
+}
+
+/**
  * ListenClientEvents 打开或者关闭对一个连接的客户端上下线事件的监听。
  * 打开时替用户订阅 $SYS/brokers/+/clients/+/connected 和 disconnected（保存的订阅已经覆盖它们时就不用再订），
  * 之后有客户端连上或断开，客户端面板里就能看到。
@@ -334,6 +410,24 @@ export function MessagePayload(id: string, seq: number): $CancellablePromise<$mo
  */
 export function MessagesAfter(id: string, node: number, afterSeq: number, limit: number): $CancellablePromise<$models.MessagePage> {
     return $Call.ByID(94409950, id, node, afterSeq, limit);
+}
+
+/**
+ * MessagesBefore 返回一个主题里流水号小于 beforeSeq 的消息（往更早的方向翻页），按时间从旧到新，最多一批。
+ * 返回值里的 lastSeq 是本批最早一条的流水号，供下次接着往前翻；没有更早的消息时等于请求时的 beforeSeq。
+ * node 是节点编号，选中的是父主题时它下面各个子主题的消息合在一起。
+ */
+export function MessagesBefore(id: string, node: number, beforeSeq: number, limit: number): $CancellablePromise<$models.MessagePage> {
+    return $Call.ByID(1987083503, id, node, beforeSeq, limit);
+}
+
+/**
+ * NodeSpec 返回一个主题节点名下（含所有下级）用到的翻译：名下有消息的每个主题各算一份合起来。
+ * 统计页挑字段时给字段标中文名用：那里列的是几类消息的字段，只看其中一个主题会漏。
+ * node 是节点编号，0 表示整个连接。Fields 是并起来的字段表，Rules 是其中不同的规则有几条，Specs 是用到的规范名。
+ */
+export function NodeSpec(id: string, node: number): $CancellablePromise<core$0.TopicSpec> {
+    return $Call.ByID(2073884759, id, node);
 }
 
 /**
@@ -420,6 +514,13 @@ export function RenameGroup(old: string, name: string): $CancellablePromise<void
 }
 
 /**
+ * RenameSpec 给一份规范改名。名字只给人看，不改规则，打开着的连接不用重新翻译。
+ */
+export function RenameSpec(id: string, name: string): $CancellablePromise<$models.SpecMeta> {
+    return $Call.ByID(511381661, id, name);
+}
+
+/**
  * ReorderConnections 按给定的编号顺序重新排列连接列表，用来让用户手动排序。
  * ids 里没有的连接按原来的相对顺序排在后面。
  */
@@ -449,14 +550,6 @@ export function SaveLogs(id: string): $CancellablePromise<string> {
 }
 
 /**
- * SaveMappings 保存一个连接的字段翻译规则，立即生效：之后进来的消息按新规则翻译，已经在历史里的消息也补上翻译。
- * rules 是全部规则，按给出的样子替换原来保存的。
- */
-export function SaveMappings(id: string, rules: core$0.FieldMapping[] | null): $CancellablePromise<void> {
-    return $Call.ByID(2636750962, id, rules);
-}
-
-/**
  * SaveSettings 保存全局设置。
  */
 export function SaveSettings(st: $models.Settings): $CancellablePromise<void> {
@@ -464,10 +557,25 @@ export function SaveSettings(st: $models.Settings): $CancellablePromise<void> {
 }
 
 /**
+ * SaveSpecRules 用逐条编辑的结果替换一份规范里带取值对照表的规则，立即对所有用它的连接生效。
+ * 只配了字段名、没有对照表的字段是逐条编辑改不到的，原样留着（说明文字也留着）。规则删光了规范就成了空的一份，不删文件。
+ */
+export function SaveSpecRules(id: string, rules: core$0.FieldMapping[] | null): $CancellablePromise<$models.SpecMeta> {
+    return $Call.ByID(1473012433, id, rules);
+}
+
+/**
  * SerialPorts 列出这台电脑上的串口，给连接编辑窗口挑选用。
  */
 export function SerialPorts(): $CancellablePromise<string[] | null> {
     return $Call.ByID(3899086332);
+}
+
+/**
+ * SessionHistory 返回一条连接的本地历史占用情况。连接没打开时也能看。
+ */
+export function SessionHistory(id: string): $CancellablePromise<$models.HistoryInfo> {
+    return $Call.ByID(3963536740, id);
 }
 
 /**
@@ -515,6 +623,21 @@ export function SetFilter(id: string, f: core$0.CaptureFilter): $CancellableProm
 }
 
 /**
+ * SetKeepHistory 切换一条连接的“历史保存到本地”开关并保存配置。返回切换后的状态。
+ * 开着→关着：立即停止存盘（文件保留）；关着→开着：连接打开着时立刻把文件里已有的消息装回内存并开始存盘。
+ */
+export function SetKeepHistory(id: string, on: boolean): $CancellablePromise<boolean> {
+    return $Call.ByID(2418685579, id, on);
+}
+
+/**
+ * SetSpecOn 停用或者重新启用一份规范。停用的规范留在库里，但哪条连接都不再用它。
+ */
+export function SetSpecOn(id: string, on: boolean): $CancellablePromise<void> {
+    return $Call.ByID(177278094, id, on);
+}
+
+/**
  * SetTreeRates 打开或关闭这个连接各主题的频率统计，并且记为以后新打开的连接的默认值。
  * 统计各主题的频率要每秒把所有活跃的节点过一遍，关着的时候桌面端不算。
  */
@@ -534,6 +657,29 @@ export function ShowRecordFolder(id: string): $CancellablePromise<void> {
  */
 export function Shutdown(): $CancellablePromise<void> {
     return $Call.ByID(2592209330);
+}
+
+/**
+ * SpecGuideText 返回写给 AI 的规范说明。用户把它和协议文档一起交给 AI，让它生成翻译规范。
+ */
+export function SpecGuideText(): $CancellablePromise<string> {
+    return $Call.ByID(89788154);
+}
+
+/**
+ * SpecRules 把一份规范拆成一条一条的规则（只拆带取值对照表的字段），给“逐条编辑”用。顺序是规范的先后、规则里按字段路径。
+ */
+export function SpecRules(id: string): $CancellablePromise<core$0.FieldMapping[] | null> {
+    return $Call.ByID(2912080154, id);
+}
+
+/**
+ * SpecTarget 挑一份规范来放“翻译这个字段”的规则，返回它的编号；没有可放的时返回空串。
+ * 这条连接用得上的规范里，已经有规则管着这个主题、这个字段的那一份最优先（有几份都管着时排在后面的那份为准）；
+ * 其次是写了这个主题范围的；再不行用它用得上的第一份。
+ */
+export function SpecTarget(connId: string, topic: string, field: string): $CancellablePromise<string> {
+    return $Call.ByID(1660523446, connId, topic, field);
 }
 
 /**
@@ -618,6 +764,14 @@ export function ToggleTestConnection(id: string): $CancellablePromise<void> {
 }
 
 /**
+ * TopicSpec 返回一个主题用到的翻译：这条连接用得上的规范里，所有匹配这个主题的规则合并成一张表。
+ * 详情打开某个主题时取，换主题再取；没有匹配的规则时返回空表。
+ */
+export function TopicSpec(id: string, topic: string): $CancellablePromise<core$0.TopicSpec> {
+    return $Call.ByID(59912928, id, topic);
+}
+
+/**
  * TopicStats 统计一个节点名下（含所有下级）历史消息里指定的 JSON 字段。node 是节点编号，0 表示整个连接；
  * fields 是要统计的字段路径，一个都没选时只统计消息条数；maxMessages 是最多统计最新的多少条，不超过 0 时按上限算。
  */
@@ -654,6 +808,13 @@ export function TreeByTopics(id: string, topics: string[] | null): $CancellableP
  */
 export function TreeChildren(id: string, parent: number): $CancellablePromise<core$0.NodeInfo[] | null> {
     return $Call.ByID(3141696543, id, parent);
+}
+
+/**
+ * TreeFlat 返回整棵树里收到过消息的主题，按完整地址排序，最多 limit 个。界面上平铺列表视图用。
+ */
+export function TreeFlat(id: string, limit: number): $CancellablePromise<core$0.NodeInfo[] | null> {
+    return $Call.ByID(1274695919, id, limit);
 }
 
 /**

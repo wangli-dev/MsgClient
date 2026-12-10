@@ -1,0 +1,382 @@
+// 翻译规范：把一份 MQTT 通讯协议文档变成 MsgClient 能用的翻译规则。规范是一个 JSON 文件，格式是公开的：
+// 用户把协议文档和“规范说明”（见 SpecGuide）一起交给 AI，让 AI 生成这个文件，再导入进来。
+//
+// 规范是全局的：都放在规范库里，按主题匹配，哪条连接收到了匹配的主题就用得上（一条连接用哪几份见 app 层的 Connection.Specs）。
+// 规范按主题范围组织，一个范围内有一组字段：每个字段有给人看的名字（字段名翻译）和一张取值对照表（字段值翻译）。
+// 详情的“翻译”页签里，原始内容和翻译后的内容并排着看：字段名换成中文名，取值换成含义。
+package core
+
+import (
+	"encoding/json"
+	"fmt"
+	"sort"
+	"strings"
+)
+
+// SpecVersion 是翻译规范现在的版本号。格式有变化时加一，旧的文件照旧能导入。
+const SpecVersion = 1
+
+// TransSpec 是一份翻译规范：一组按主题范围分开的翻译规则。
+type TransSpec struct {
+	Version int         `json:"version"` // 规范的版本，现在是 1
+	Name    string      `json:"name"`    // 这份规范的名字，例如协议的名称；可以不填
+	Rules   []TransRule `json:"rules"`   // 翻译规则，一条管一个主题范围
+}
+
+// TransRule 是一个主题范围的翻译规则：这个范围里的消息按 Fields 翻译。
+type TransRule struct {
+	Topic  string                `json:"topic"`          // 主题过滤器，写法同 MQTT 的主题过滤器（+、#），为空表示所有主题
+	Desc   string                `json:"desc,omitempty"` // 这类消息的说明，例如“设备状态上报”；只给人看
+	Fields map[string]TransField `json:"fields"`         // 字段路径 → 这个字段的翻译。路径的写法同 FieldMapping.Field
+}
+
+// TransField 是一个字段的翻译：字段名的中文名，和取值的对照表。
+type TransField struct {
+	Name   string            `json:"name"`             // 字段给人看的名字，例如“设备状态”；可以不填
+	Desc   string            `json:"desc,omitempty"`   // 这个字段的说明，只给人看
+	Values map[string]string `json:"values,omitempty"` // 原值 → 含义，例如 {"1": "运行", "2": "停机"}
+}
+
+// SpecProblem 是导入规范时发现的一处问题，告诉用户错在哪。
+type SpecProblem struct {
+	Where string `json:"where"` // 出问题的位置，例如“第 2 条规则的字段 data.state”
+	Text  string `json:"text"`  // 问题的说明
+}
+
+// ParseSpec 解析一份翻译规范（JSON 文本）。能认出来的小毛病顺手改正并在 problems 里说明，认不出的报错。
+// 旧版的字段翻译规则（一组 FieldMapping）也能导入：按主题范围合并成规范。
+func ParseSpec(text string) (spec TransSpec, problems []SpecProblem, err error) {
+	text = strings.TrimSpace(text)
+	if text == "" {
+		return spec, nil, fmt.Errorf("内容是空的")
+	}
+	// 兼容两种写法：整个文件就是一组规则（数组），或者是一个带 version 的对象
+	if text[0] == '[' {
+		var rules []TransRule
+		if e := json.Unmarshal([]byte(text), &rules); e != nil {
+			return spec, nil, fmt.Errorf("不是合法的 JSON：%v", e)
+		}
+		spec = TransSpec{Version: SpecVersion, Rules: rules}
+	} else {
+		if e := json.Unmarshal([]byte(text), &spec); e != nil {
+			return spec, nil, fmt.Errorf("不是合法的 JSON：%v", e)
+		}
+		if spec.Version == 0 {
+			// 没写版本号：看看像不像旧版的字段翻译规则
+			var old []FieldMapping
+			if e := json.Unmarshal([]byte(text), &old); e == nil && len(old) > 0 && looksLikeMapping(old) {
+				return FromMappings(old), nil, nil
+			}
+			problems = append(problems, SpecProblem{Where: "version", Text: "没有写版本号，按现在的版本处理"})
+			spec.Version = SpecVersion
+		}
+	}
+	spec, more := tidySpec(spec)
+	problems = append(problems, more...)
+	if len(spec.Rules) == 0 {
+		return spec, problems, fmt.Errorf("规范里没有一条规则")
+	}
+	return spec, problems, nil
+}
+
+// looksLikeMapping 判断一组值是不是旧版的字段翻译规则（每条都有 field 和 values）。
+func looksLikeMapping(items []FieldMapping) bool {
+	for _, m := range items {
+		if m.Field == "" || len(m.Values) == 0 {
+			return false
+		}
+	}
+	return true
+}
+
+// FromMappings 把一组旧版的字段翻译规则合并成一份规范：同一个主题范围的字段放进同一条规则。
+func FromMappings(rules []FieldMapping) TransSpec {
+	spec := TransSpec{Version: SpecVersion}
+	index := make(map[string]int)
+	for _, r := range rules {
+		topic := strings.TrimSpace(r.Topic)
+		i, ok := index[topic]
+		if !ok {
+			i = len(spec.Rules)
+			index[topic] = i
+			spec.Rules = append(spec.Rules, TransRule{Topic: topic, Fields: make(map[string]TransField)})
+		}
+		field := strings.TrimSpace(r.Field)
+		spec.Rules[i].Fields[field] = TransField{Name: strings.TrimSpace(r.Name), Values: r.Values}
+	}
+	return spec
+}
+
+// ToMappings 把一份规范拆成旧版的字段翻译规则（一个字段一条），只有取值对照表的字段才算。
+// 接入管道用的翻译器还是按这种一条一条的规则编译的，所以给管道装规则之前先这样拆开。
+func (s TransSpec) ToMappings() []FieldMapping {
+	var out []FieldMapping
+	for _, r := range s.Rules {
+		for path, f := range r.Fields {
+			out = append(out, FieldMapping{Topic: r.Topic, Field: path, Name: f.Name, Values: f.Values})
+		}
+	}
+	return out
+}
+
+// tidySpec 整理一份规范：去掉首尾空白，丢掉空字段，检查主题过滤器和字段路径。
+// 顺手改正的地方在返回值里说明。主题过滤器写错的直接报在 problems 里（导入后这类规则不生效，要提醒用户）。
+func tidySpec(spec TransSpec) (TransSpec, []SpecProblem) {
+	var problems []SpecProblem
+	out := TransSpec{Version: SpecVersion, Name: strings.TrimSpace(spec.Name)}
+	if spec.Version > SpecVersion {
+		problems = append(problems, SpecProblem{Where: "version", Text: fmt.Sprintf("这份规范是给更新版本的 MsgClient 写的（版本 %d），现在按版本 %d 读，新增的内容可能不生效", spec.Version, SpecVersion)})
+	}
+	for i, r := range spec.Rules {
+		where := fmt.Sprintf("第 %d 条规则", i+1)
+		rule := TransRule{Topic: strings.TrimSpace(r.Topic), Desc: strings.TrimSpace(r.Desc), Fields: make(map[string]TransField)}
+		if r.Topic != "" && strings.ContainsAny(r.Topic, "*?") {
+			// AI 和用户都可能按别的习惯写通配符，提醒一下
+			problems = append(problems, SpecProblem{Where: where, Text: fmt.Sprintf("主题范围 %q 里有 * 或 ?，这里按 MQTT 的写法：+ 匹配一级，# 在末尾匹配剩下的所有级。这条规则不会生效", r.Topic)})
+		}
+		add := func(path string, f TransField) {
+			path = strings.TrimSpace(path)
+			if path == "" {
+				problems = append(problems, SpecProblem{Where: where, Text: "有一个字段没有写路径，已经忽略"})
+				return
+			}
+			field := TransField{Name: strings.TrimSpace(f.Name), Desc: strings.TrimSpace(f.Desc), Values: make(map[string]string)}
+			for k, v := range f.Values {
+				if k = strings.TrimSpace(k); k != "" {
+					field.Values[k] = strings.TrimSpace(v)
+				}
+			}
+			if field.Name == "" && len(field.Values) == 0 {
+				return
+			}
+			rule.Fields[path] = field
+		}
+		paths := make([]string, 0, len(r.Fields))
+		for p := range r.Fields {
+			paths = append(paths, p)
+		}
+		sort.Strings(paths)
+		for _, p := range paths {
+			add(p, r.Fields[p])
+		}
+		if len(rule.Fields) == 0 {
+			problems = append(problems, SpecProblem{Where: where, Text: "这条规则里没有有用的字段（既没有名字也没有取值对照），已经忽略"})
+			continue
+		}
+		out.Rules = append(out.Rules, rule)
+	}
+	return out, problems
+}
+
+// SpecGuide 是写给 AI 看的规范说明：把它和协议文档一起交给 AI，让它照着生成翻译规范。
+// 界面上“复制给 AI 的说明”拿的就是这段文字。
+const SpecGuide = `你要把一份 MQTT 通讯协议整理成 MsgClient 的“翻译规范”。规范是一个 JSON 文件，格式如下，不要输出 JSON 以外的内容，不要用 Markdown 代码块以外的说明文字。
+
+{
+  "version": 1,
+  "name": "协议的名称",
+  "rules": [
+    {
+      "topic": "主题过滤器，例如 farm/+/status；写法同 MQTT 的主题过滤器（+ 匹配一级，# 只能放在末尾匹配剩下的所有级）；留空字符串表示所有主题",
+      "desc": "这类消息的说明（可以省略）",
+      "fields": {
+        "字段的路径": {
+          "name": "这个字段给人看的名字，例如 设备状态",
+          "desc": "这个字段的说明（可以省略）",
+          "values": { "原值": "含义", "1": "运行", "2": "停机" }
+        }
+      }
+    }
+  ]
+}
+
+字段的路径：从消息内容（JSON）的顶层往下写，每一级用点连接，例如 data.state、data.body.temperature。数组统一写成 []，例如 items[].id 表示 items 数组里每个元素的 id。
+values 是“原值 → 含义”的对照表，只给取值是代码、枚举、缩写这类不好懂的字段写；数值、文本这类本身就能看懂的字段不用写 values，只写 name。
+原值写成消息里出现的样子：数字直接写数字（1，不是 "1" 或者 "01"），字符串不带引号。位域（例如 bit0~bit3 各表示一种状态）请拆成多个字段，
+用路径分别指出每一位所在的字段，并在 name 里写明是哪一位；含义要写清楚，用中文，不要只写代码。
+协议里有的每一种消息都要有一条规则；同一种消息的字段放在同一条规则里，不要拆成多条。
+另外，同一个主题范围里字段很多时，优先保证字段名（name）齐全，values 只给需要翻译的字段写。
+输出前自己检查一遍：JSON 能被解析、没有注释、没有多余的逗号、每个字段都有路径。`
+
+// TopicSpec 是一个主题实际用到的翻译：所有匹配这个主题的规则合并成一张“字段路径 → 翻译”的表。
+// 详情打开某个主题时只取这一份，换主题再取，不用把整份规范发给界面。
+type TopicSpec struct {
+	Topic  string                `json:"topic"`  // 查的是哪个主题
+	Rules  int                   `json:"rules"`  // 有几条规则匹配这个主题
+	Fields map[string]TransField `json:"fields"` // 字段路径 → 这个字段的翻译
+	// Specs 是用到的规范各叫什么（按先后）。同一个字段在几份规范里都有时，排在后面的那份为准
+	Specs []string `json:"specs,omitempty"`
+}
+
+// Absorb 把一份规范里匹配 topic 的规则并进来。name 是这份规范的名字，有用到的规则时记进 Specs。
+// 几条规则都匹配时，字段路径相同的，写在后面的规则为准（所以范围更具体的规则要写在后面）；
+// 几份规范都匹配时也是这样，排在后面的规范为准。
+func (ts *TopicSpec) Absorb(name string, spec TransSpec, topic string) {
+	used := false
+	for _, r := range spec.Rules {
+		if r.Topic != "" && !TopicMatch(r.Topic, topic) {
+			continue
+		}
+		ts.Rules++
+		used = true
+		for path, f := range r.Fields {
+			ts.Fields[path] = f
+		}
+	}
+	if used && name != "" {
+		ts.Specs = append(ts.Specs, name)
+	}
+}
+
+// SpecFor 挑出匹配 topic 的规则并合并。topic 是一条完整主题（不是过滤器）。
+// 没有规则匹配时返回的 Fields 是空表。
+func (s TransSpec) SpecFor(topic string) TopicSpec {
+	out := TopicSpec{Topic: topic, Fields: make(map[string]TransField)}
+	out.Absorb("", s, topic)
+	return out
+}
+
+// MergeMappings 用一组逐条编辑出来的规则（一个字段一条，只含带取值对照表的）替换规范里的那部分：
+// 同一个主题范围、同一个字段的规则换成新的名字和对照表；连接里已经没有的字段去掉；新加的主题范围整条补进去。
+// 规范里只配了字段名、没有对照表的字段是逐条编辑改不到的，连同说明文字（字段的 desc、规则的 desc、规范的名字）原样留着。
+// 一条规则里的字段一个都不剩了，这条规则就不留。rules 为空时返回的规范里一条规则都没有。
+func MergeMappings(spec TransSpec, rules []FieldMapping) TransSpec {
+	byTopic := make(map[string]map[string]FieldMapping)
+	var newTopics []string
+	for _, m := range rules {
+		topic := strings.TrimSpace(m.Topic)
+		if byTopic[topic] == nil {
+			byTopic[topic] = make(map[string]FieldMapping)
+			newTopics = append(newTopics, topic)
+		}
+		byTopic[topic][strings.TrimSpace(m.Field)] = m
+	}
+	merged := TransSpec{Version: SpecVersion, Name: spec.Name}
+	keep := func(topic string, desc string, fields map[string]TransField) {
+		if len(fields) == 0 {
+			return
+		}
+		rule := TransRule{Topic: topic, Desc: desc, Fields: make(map[string]TransField, len(fields))}
+		for path, f := range fields {
+			// 规范里这个字段逐条编辑改不了（只有字段名、没有对照表）时原样留着；能改的换成规则里的新名字和新对照表
+			if m, ok := byTopic[topic][path]; ok {
+				f.Name, f.Values = strings.TrimSpace(m.Name), m.Values
+			} else if len(f.Values) > 0 {
+				continue
+			}
+			rule.Fields[path] = f
+		}
+		for path, m := range byTopic[topic] {
+			if _, ok := rule.Fields[path]; ok {
+				continue
+			}
+			rule.Fields[path] = TransField{Name: strings.TrimSpace(m.Name), Values: m.Values}
+		}
+		if len(rule.Fields) > 0 {
+			merged.Rules = append(merged.Rules, rule)
+		}
+	}
+	// 同一个主题范围在规范里写了两条时并成一条：排在后面的规则里的字段覆盖前面的
+	type combo struct {
+		desc   string
+		fields map[string]TransField
+	}
+	combos := make(map[string]*combo)
+	var order []string
+	for _, r := range spec.Rules {
+		topic := strings.TrimSpace(r.Topic)
+		c := combos[topic]
+		if c == nil {
+			c = &combo{desc: r.Desc, fields: make(map[string]TransField)}
+			combos[topic] = c
+			order = append(order, topic)
+		}
+		for path, f := range r.Fields {
+			c.fields[path] = f
+		}
+	}
+	for _, topic := range order {
+		keep(topic, combos[topic].desc, combos[topic].fields)
+	}
+	for _, topic := range newTopics {
+		if combos[topic] == nil {
+			keep(topic, "", nil)
+		}
+	}
+	return merged
+}
+
+// SpecPath 把内容树里的路径换成规范里的写法：带数组下标的路径（items[0].id）对应规范里的 items[].id。
+// 详情里每一行的路径是带下标的，查表前要用这个函数换成规范里的写法。
+func SpecPath(path string) string {
+	var b strings.Builder
+	for i := 0; i < len(path); {
+		if path[i] == '[' {
+			// 方括号里只能是下标；规范里的写法是 []（walkField 也按这个认）
+			b.WriteString("[]")
+			for i < len(path) && path[i] != ']' {
+				i++
+			}
+			i++
+			continue
+		}
+		b.WriteByte(path[i])
+		i++
+	}
+	return b.String()
+}
+
+// TranslatePayload 按一个主题用到的翻译把一条消息的内容翻一遍，给导出文件和别的需要整条翻译的地方用。
+// 返回的每一项是一个字段：原路径、字段名、原值的文字、翻译后的文字。规范里没有的字段不在结果里。
+func (ts TopicSpec) TranslatePayload(payload []byte) []TranslatedField {
+	if len(ts.Fields) == 0 || len(payload) == 0 {
+		return nil
+	}
+	var root any
+	if json.Unmarshal(payload, &root) != nil {
+		return nil
+	}
+	paths := make([]string, 0, len(ts.Fields))
+	for p := range ts.Fields {
+		paths = append(paths, p)
+	}
+	sort.Strings(paths)
+	var out []TranslatedField
+	for _, p := range paths {
+		f := ts.Fields[p]
+		if texts := fieldTexts(root, splitPath(strings.TrimPrefix(p, "$."))); len(texts) > 0 {
+			out = append(out, TranslatedField{Path: p, Name: f.Name, Raw: strings.Join(texts, transValueGap), Text: f.translate(texts)})
+		}
+	}
+	return out
+}
+
+// TranslatedField 是翻译后的一个字段。
+type TranslatedField struct {
+	Path string `json:"path"` // 字段路径，规范里的写法
+	Name string `json:"name"` // 字段给人看的名字；规范里没起名字时为空
+	Raw  string `json:"raw"`  // 原值的文字
+	Text string `json:"text"` // 翻译后的文字；这个字段没有取值对照时为空
+}
+
+// translate 把一个字段在一组基本值上的文字按对照表翻译，各个值用顿号连起来。
+func (f TransField) translate(texts []string) string {
+	if len(f.Values) == 0 {
+		return ""
+	}
+	out := make([]string, len(texts))
+	for i, t := range texts {
+		if s, ok := f.Values[t]; ok && s != "" {
+			out[i] = s
+			continue
+		}
+		if n := numberForm(t); n != "" {
+			if s, ok := f.Values[n]; ok && s != "" {
+				out[i] = s
+				continue
+			}
+		}
+		out[i] = "?" + t
+	}
+	return strings.Join(out, transValueGap)
+}

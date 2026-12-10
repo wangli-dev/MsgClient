@@ -7,29 +7,8 @@ import (
 	"github.com/wangli-dev/MsgClient/internal/core"
 )
 
-// SaveMappings 保存一个连接的字段翻译规则，立即生效：之后进来的消息按新规则翻译，已经在历史里的消息也补上翻译。
-// rules 是全部规则，按给出的样子替换原来保存的。
-func (a *App) SaveMappings(id string, rules []core.FieldMapping) error {
-	conn, ok := a.store.Get(id)
-	if !ok {
-		return errNoConnection
-	}
-	clean, err := cleanMappings(rules)
-	if err != nil {
-		return err
-	}
-	conn.Mappings = clean
-	if err := a.store.Put(conn); err != nil {
-		return err
-	}
-	if s, err := a.session(id); err == nil {
-		s.pipe.SetMappings(clean)
-		s.log(LogFilter, LogInfo, fmt.Sprintf("字段翻译规则已更新，共 %d 条。历史里的消息也已经按新规则补上翻译", len(clean)))
-	}
-	return nil
-}
-
-// cleanMappings 整理一组翻译规则：去掉首尾空白和空的对照项，写得不完整的报错。第几条是按界面上排列的顺序数的。
+// cleanMappings 整理一组逐条编辑出来的翻译规则：去掉首尾空白和空的对照项，写得不完整的报错。
+// 第几条是按界面上排列的顺序数的。保存一份规范的逐条编辑结果（SaveSpecRules）时用。
 func cleanMappings(rules []core.FieldMapping) ([]core.FieldMapping, error) {
 	out := make([]core.FieldMapping, 0, len(rules))
 	for i, r := range rules {

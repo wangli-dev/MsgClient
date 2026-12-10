@@ -1,6 +1,6 @@
 // 几个通用的小控件。
 import { Children, isValidElement, useEffect, useLayoutEffect, useRef, useState, type ButtonHTMLAttributes, type CSSProperties, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react'
-import { svc } from '../api'
+import { clamp, svc } from '../api'
 import { Icon } from './Icon'
 
 /** CopyButton 是主题后面的“复制”小图标：点一下把 text 放进剪贴板，图标变成对勾一小会儿，表示复制好了。
@@ -182,7 +182,6 @@ export function ContextMenu({ x, y, items, onClose }: { x: number; y: number; it
   )
 }
 
-/** Modal 是居中的对话框，title 是标题，onClose 在点击遮罩、关闭按钮或者按 Esc 时调用。 */
 /** useDraggable 让一个弹框可以用鼠标按住标题栏拖着走。
  *  返回给标题栏用的 onMouseDown 和给弹框用的 style（平移量）。弹框关掉重新打开时回到原位。
  *  按住标题栏上的按钮（关闭、下拉框）不拖。 */
@@ -232,6 +231,112 @@ export function useDraggable() {
       dragged.current = false
     },
   }
+}
+
+/** 弹框记住的大小的存放前缀，后面接各个弹框自己的名字（见 useResizable 的 key）。 */
+const SIZE_KEY = 'msgclient.modalSize.'
+
+interface SavedSize {
+  w: number
+  h: number
+}
+
+/** 取出某个弹框上次拖成的大小。没拖过，或者记下来的大小不对，返回空。 */
+function loadSize(key: string): SavedSize | null {
+  try {
+    const raw = JSON.parse(localStorage.getItem(SIZE_KEY + key) ?? 'null') as SavedSize | null
+    if (!raw || !(raw.w > 0) || !(raw.h > 0)) return null
+    // 记着的大小比现在的窗口还大（换了一块小屏幕）：按现在放得下的来
+    return { w: Math.min(raw.w, window.innerWidth - 40), h: Math.min(raw.h, window.innerHeight - 60) }
+  } catch {
+    return null
+  }
+}
+
+/** 记下某个弹框的大小；传空表示清掉。 */
+function saveSize(key: string, size: SavedSize | null): void {
+  try {
+    if (size) localStorage.setItem(SIZE_KEY + key, JSON.stringify(size))
+    else localStorage.removeItem(SIZE_KEY + key)
+  } catch {
+    // 本机存不下就算了，不影响这次使用
+  }
+}
+
+type ResizeDirs = 'e' | 's' | 'se'
+
+/** useResizable 让一个弹框可以拖着右边、下边或者右下角改大小（2026-12-10 用户：弹框支持调整大小，并且记住）。
+ *  key 说的是哪个弹框：拖过之后大小记在本机，下次打开还是这么大。width 是默认宽度；没拖过时高度跟着内容走，
+ *  拖过之后宽高都用记下来的。返回的 ref 给弹框最外面那一层，style 是它的宽高，start 给三个把手用，
+ *  reset 清掉记下来的大小（双击右下角）。 */
+export function useResizable(key: string, width: number, height?: number) {
+  const [size, setSize] = useState<SavedSize | null>(() => loadSize(key))
+  const ref = useRef<HTMLDivElement>(null)
+  // 正在拖的时候量出来的宽高。拖动途中界面要是重画了，按它来，不会跳回拖之前的大小
+  const live = useRef<SavedSize | null>(null)
+
+  const start = (e: ReactMouseEvent<HTMLElement>, dirs: ResizeDirs) => {
+    const el = ref.current
+    if (!el) return
+    e.preventDefault()
+    e.stopPropagation()
+    const r = el.getBoundingClientRect()
+    const sx = e.clientX
+    const sy = e.clientY
+    // 最窄不低于默认宽度的一半多一点（窄了里面的表单排不开），最宽最矮不出窗口
+    const minW = Math.min(width, 420)
+    const minH = 240
+    const maxW = window.innerWidth - 40
+    const maxH = window.innerHeight - 60
+    const cur: SavedSize = { w: r.width, h: r.height }
+    live.current = cur
+    // 记下在往哪个方向拖：样式表据此把鼠标指针换成对应的箭头，拖动的过程中指针扫过按钮也不会变回手型
+    document.body.dataset.resizing = dirs
+    const move = (ev: MouseEvent) => {
+      if (dirs !== 's') cur.w = clamp(r.width + ev.clientX - sx, minW, maxW)
+      if (dirs !== 'e') cur.h = clamp(r.height + ev.clientY - sy, minH, maxH)
+      el.style.width = `${cur.w}px`
+      el.style.height = `${cur.h}px`
+    }
+    const up = () => {
+      document.removeEventListener('mousemove', move)
+      document.removeEventListener('mouseup', up)
+      delete document.body.dataset.resizing
+      const done = live.current
+      live.current = null
+      if (done) {
+        setSize(done)
+        saveSize(key, done)
+      }
+    }
+    document.addEventListener('mousemove', move)
+    document.addEventListener('mouseup', up)
+  }
+
+  const cur = live.current ?? size
+  const style: CSSProperties = { width: cur?.w ?? width }
+  // 拖过就用拖出来的高度；没拖过时给了默认高度就用它（里面的内容靠它伸缩），否则高度跟着内容走
+  if (cur) style.height = cur.h
+  else if (height) style.height = Math.min(height, window.innerHeight - 60)
+
+  /** 双击右下角：回到默认大小，记下来的也清掉。 */
+  const reset = () => {
+    live.current = null
+    setSize(null)
+    saveSize(key, null)
+  }
+  return { ref, style, start, reset }
+}
+
+/** ResizeGrip 是弹框上的三个改大小的把手：右边缘、下边缘和右下角。右下角那个盖在另外两个的角上，所以排在最后。 */
+function ResizeGrip({ onStart, onReset }: { onStart: (e: ReactMouseEvent<HTMLElement>, dirs: ResizeDirs) => void; onReset: () => void }) {
+  return (
+    <>
+      <i className="rs-handle rs-e" onMouseDown={(e) => onStart(e, 'e')} />
+      <i className="rs-handle rs-s" onMouseDown={(e) => onStart(e, 's')} />
+      <i className="rs-handle rs-se" title="拖动调整大小；双击恢复默认大小" onMouseDown={(e) => onStart(e, 'se')} onDoubleClick={onReset} />
+    </>
+  )
 }
 
 /** SelectOption 是 Select 里的一个选项。 */
@@ -347,7 +452,25 @@ export function Select({
   )
 }
 
-export function Modal({ title, onClose, children, width = 640 }: { title: string; onClose: () => void; children: ReactNode; width?: number }) {
+/** Modal 是居中的对话框，title 是标题，onClose 在点击遮罩、关闭按钮或者按 Esc 时调用。
+ *  拖右边缘、下边缘或者右下角可以改大小，改过的大小记在本机，下次打开还是这么大（见 useResizable）；
+ *  sizeKey 用来说明这是哪个弹框，不填时用标题。 */
+export function Modal({
+  title,
+  onClose,
+  children,
+  width = 640,
+  height,
+  sizeKey,
+}: {
+  title: ReactNode
+  onClose: () => void
+  children: ReactNode
+  width?: number
+  /** 默认高度。不填时高度跟着内容走；填了就是固定的高度，窗口拉大拉小时里面的内容跟着伸缩（清单、编辑区这类要占满窗口的用）。 */
+  height?: number
+  sizeKey?: string
+}) {
   // 按 Esc 关闭，和常见的对话框一样。下拉框展开着的时候 Esc 是给下拉框用的
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
@@ -358,6 +481,7 @@ export function Modal({ title, onClose, children, width = 640 }: { title: string
   }, [onClose])
   // 按住标题栏可以拖着整个弹框走
   const drag = useDraggable()
+  const size = useResizable(sizeKey ?? 'title:' + (typeof title === 'string' ? title : ''), width, height)
 
   return (
     <div
@@ -366,12 +490,13 @@ export function Modal({ title, onClose, children, width = 640 }: { title: string
         if (e.target === e.currentTarget && !drag.wasDragging()) onClose()
       }}
     >
-      <div className="modal" style={{ width, ...drag.style }}>
+      <div className="modal is-resizable" ref={size.ref} style={{ ...size.style, ...drag.style }}>
         <div className="modal-head" onMouseDown={drag.onMouseDown} style={{ cursor: 'move' }}>
           <span>{title}</span>
           <IconButton icon="close" title="关闭" onClick={onClose} />
         </div>
         <div className="modal-body">{children}</div>
+        <ResizeGrip onStart={size.start} onReset={size.reset} />
       </div>
     </div>
   )
@@ -424,8 +549,9 @@ export function SegTabs<T extends string>({
 }
 
 /** Menu 是一个下拉菜单：label 是触发按钮上的文字，不填就只有一个图标，这时 title 用来说明它是什么；icon 是图标，
- * children 是菜单项。点了菜单项或者点了菜单外面，菜单就收起。 */
-export function Menu({ icon, label, title, children }: { icon?: string; label?: string; title?: string; children: ReactNode }) {
+ * children 是菜单项。chip 为真时触发按钮做成胶囊的样子（和会话工具栏上“本地保存”那种一致），后面带一个向下的小箭头。
+ * 点了菜单项或者点了菜单外面，菜单就收起。 */
+export function Menu({ icon, label, title, chip = false, children }: { icon?: string; label?: string; title?: string; chip?: boolean; children: ReactNode }) {
   const ref = useRef<HTMLDetailsElement>(null)
 
   useEffect(() => {
@@ -444,9 +570,10 @@ export function Menu({ icon, label, title, children }: { icon?: string; label?: 
         if ((e.target as HTMLElement).closest('.menu-pop') && ref.current) ref.current.open = false
       }}
     >
-      <summary className={'btn' + (label ? '' : ' icon-btn')} role="button" title={title} onMouseDown={(e) => e.preventDefault()}>
+      <summary className={chip ? 'chip-btn menu-chip' : 'btn' + (label ? '' : ' icon-btn')} role="button" title={title} onMouseDown={(e) => e.preventDefault()}>
         {icon && <Icon name={icon} size={14} />}
         {label}
+        {chip && <Icon name="chevronDown" size={11} />}
       </summary>
       <div className="menu-pop">{children}</div>
     </details>
@@ -629,6 +756,9 @@ interface HoverCardProps {
   children: ReactNode
 }
 
+/** 悬浮卡片放在侧面时最窄到多少。再窄内容就没法看了，宁可压着一点也别再缩。 */
+const SIDE_CARD_MIN = 260
+
 /** HoverCard 是贴着一个元素浮出来的卡片，位置跟着那个元素走。内容的大小变了会重新摆放。 */
 export function HoverCard({ anchor, placement = 'right', onClose, onKeep, width = 420, minLeft = 8, className = '', children }: HoverCardProps) {
   const ref = useRef<HTMLDivElement>(null)
@@ -645,17 +775,26 @@ export function HoverCard({ anchor, placement = 'right', onClose, onKeep, width 
       const h = el.offsetHeight
       let left: number
       let top: number
+      let maxWidth = width
       if (placement === 'bottom') {
         left = Math.max(minLeft, Math.min(r.left, window.innerWidth - w - 8))
         top = r.bottom + 6
         if (top + h > window.innerHeight - 8) top = Math.max(8, r.top - h - 6)
       } else {
-        left = r.right + 8
-        if (left + w > window.innerWidth - 8) left = Math.max(8, r.left - w - 8)
+        // 放在元素的侧面：哪一边空的地方多就放哪一边，卡片跟着那一边的宽度收窄，不压着元素所在的那一块
+        // （元素多半是一张列表里的一行，压上去就把下面的行挡住了：2026-12-10 用户）。两边都窄得放不下时才叠上去，
+        // 这时贴着窗口边放，叠住的部分最少
+        const roomR = window.innerWidth - 16 - r.right
+        const roomL = r.left - 16
+        // 右边放得下一张不算挤的卡片就放右边（看着顺眼，列表在左边时卡片就在它旁边）；两边都窄时哪边宽放哪边
+        const right = roomR >= Math.min(width, 320) || roomR >= roomL
+        maxWidth = Math.max(SIDE_CARD_MIN, Math.min(width, right ? roomR : roomL))
+        // 取整再多让 1 像素：行的边缘常常带着半个像素，外面还有容器的边框，不留这 1 像素卡片就压在边框线上
+        left = right ? Math.min(Math.ceil(r.right) + 9, window.innerWidth - 8 - maxWidth) : Math.max(8, Math.floor(r.left) - 9 - maxWidth)
         top = Math.max(8, Math.min(r.top - 4, window.innerHeight - h - 8))
       }
       setPos((old) =>
-        old.left === left && old.top === top && old.visibility === 'visible' ? old : { left, top, visibility: 'visible', maxWidth: width },
+        old.left === left && old.top === top && old.maxWidth === maxWidth ? old : { left, top, visibility: 'visible', maxWidth },
       )
     }
     place()
@@ -853,9 +992,10 @@ export function ConfirmHost() {
     head?.done(ok)
   }
   const cur = queue[0]
+  // hook 必须写在提前 return 的前面：确认框没弹出时也要调到它，不然弹出时比上次多一个 hook，React 直接报 #310 把界面换成错误页
+  const drag = useDraggable()
   if (!cur) return null
   const close = () => finish(false)
-  const drag = useDraggable()
   return (
     <div
       className="modal-mask"
@@ -885,7 +1025,8 @@ export function ConfirmHost() {
 }
 
 /** SideModal 是一种左边带分类导航的对话框：左边一列是分类，右边是选中的那一类的内容。设置、采集过滤这类项目多的窗口用它，
- *  一屏只看一类，边距也能放宽。nav 是分类，value 是选中的那个，foot 是最下面一行按钮。 */
+ *  一屏只看一类，边距也能放宽。nav 是分类，value 是选中的那个，foot 是最下面一行按钮。
+ *  和 Modal 一样可以拖着改大小，大小记在本机；sizeKey 用来说明这是哪个窗口，不填时用标题。 */
 export function SideModal<T extends string>({
   title,
   nav,
@@ -893,6 +1034,7 @@ export function SideModal<T extends string>({
   onChange,
   onClose,
   width = 820,
+  sizeKey,
   foot,
   children,
 }: {
@@ -902,6 +1044,7 @@ export function SideModal<T extends string>({
   onChange: (v: T) => void
   onClose: () => void
   width?: number
+  sizeKey?: string
   foot?: ReactNode
   children: ReactNode
 }) {
@@ -913,6 +1056,7 @@ export function SideModal<T extends string>({
     return () => document.removeEventListener('keydown', key)
   }, [onClose])
   const drag = useDraggable()
+  const size = useResizable(sizeKey ?? 'title:' + title, width)
 
   return (
     <div
@@ -921,7 +1065,7 @@ export function SideModal<T extends string>({
         if (e.target === e.currentTarget && !drag.wasDragging()) onClose()
       }}
     >
-      <div className="modal side-modal" style={{ width, ...drag.style }}>
+      <div className="modal side-modal is-resizable" ref={size.ref} style={{ ...size.style, ...drag.style }}>
         <div className="modal-head" onMouseDown={drag.onMouseDown} style={{ cursor: 'move' }}>
           <span>{title}</span>
           <IconButton icon="close" title="关闭" onClick={onClose} />
@@ -938,6 +1082,7 @@ export function SideModal<T extends string>({
           <div className="side-content">{children}</div>
         </div>
         {foot && <div className="dialog-foot">{foot}</div>}
+        <ResizeGrip onStart={size.start} onReset={size.reset} />
       </div>
     </div>
   )

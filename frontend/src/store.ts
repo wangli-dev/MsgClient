@@ -3,7 +3,7 @@ import { create } from 'zustand'
 import { dropPayloads, errMsg, onEvent, svc } from './api'
 import { applySyntaxColors } from './palette'
 import { dropTree } from './tree'
-import type { Connection, Layout, ProbeReport, SessionInfo, Settings } from './types'
+import type { Connection, Layout, ProbeReport, SessionInfo, SessionStats, Settings, SpecMeta } from './types'
 
 export type ToastKind = 'error' | 'info'
 
@@ -18,6 +18,20 @@ export interface Toast {
 interface TestEvent {
   connId: string
   report: ProbeReport
+}
+
+/** 翻译规范窗口打开时的参数。规范是全局的，窗口只有一个，这些参数只认打开时的这一次。 */
+export interface SpecDialogState {
+  /** 打开时停在哪个页签：规范库、逐条编辑、给 AI 的规范说明。 */
+  tab: 'library' | 'rules' | 'guide'
+  /** 打开“逐条编辑”时先选中的规范。为空时桌面端按主题挑一份合适的。 */
+  specId?: string
+  /** 从哪条连接的详情里进来的（右键一个值选了“翻译这个字段”）：预先填上主题范围和字段，收集取值时也看这条连接的消息。 */
+  connId?: string
+  topic?: string
+  field?: string
+  /** 每次打开加一：窗口按它重建，上一次留下的编辑状态不会带到下一次。 */
+  nonce: number
 }
 
 /** 右边一列里显示的内容。详情和统计跟着选中的主题走，客户端、录制和日志是针对整条连接的。 */
@@ -44,6 +58,8 @@ export interface StoreState {
   activeTab: string | null
   /** 每个连接的会话状态。 */
   sessionStates: Record<string, SessionInfo>
+  /** 每个打开的连接最近一次运行数据（速率、收到、存储占用）。会话页每秒取一次写进来，底部状态栏读它。 */
+  sessionStats: Record<string, SessionStats>
   /** 每个打开的连接在界面上的状态：哪几列开着。 */
   sessionUi: Record<string, SessionUi>
   /** 每个连接是不是正在录制。录制页和图标栏上的红点都看它。 */
@@ -54,6 +70,14 @@ export interface StoreState {
   testing: Record<string, boolean>
   /** 每个“连接:主题”现在有没有统计结果。统计页签上的小圆点看它。 */
   statsReady: Record<string, boolean>
+  /** 规范库里的全部翻译规范。规范是全局的，按主题匹配，哪条连接用哪几份记在连接的 specs 里。 */
+  specList: SpecMeta[]
+  /** 规范库里有文件读不出来时桌面端给回的说明，没有时为空。规范窗口里显示。 */
+  specProblem: string
+  /** 规范库变过几次（导入、删除、停用、逐条保存都会加一）。详情按它决定要不要重新取这个主题的翻译。 */
+  specStamp: number
+  /** 翻译规范窗口开着时的参数，为空表示没开。 */
+  specDialog: SpecDialogState | null
   /** 正在新建或编辑的连接，为空表示没有打开编辑窗口。 */
   editing: Connection | null
   settingsOpen: boolean
@@ -67,6 +91,14 @@ export interface StoreState {
 
   init: () => Promise<void>
   refreshConnections: () => Promise<void>
+  /** 重新读一遍规范库。 */
+  refreshSpecs: () => Promise<void>
+  /** 规范库变了（或者某几条连接改了用哪几份规范）：重新读一遍规范库，给详情、统计发个信号让它们重新取这个主题的翻译，
+   *  并让打开着的连接把消息列表重新取一遍（历史消息的翻译已经按新规范重算过，列表手里的是旧的）。
+   *  connIds 是受影响的连接；不填表示所有打开着的连接。 */
+  bumpSpec: (connIds?: string[]) => Promise<void>
+  /** 打开（或者关掉）翻译规范窗口。 */
+  setSpecDialog: (next: SpecDialogState | null) => void
   applyTheme: () => void
   /** 设置窗口里选了配色主题、布局密度时先换给用户看，不动保存着的设置 */
   previewLook: (patch: { palette?: string; density?: string; uiFont?: string; uiFontSize?: number }) => void
@@ -127,11 +159,16 @@ export const useStore = create<StoreState>((set, get) => ({
   tabs: [],
   activeTab: null,
   sessionStates: {},
+  sessionStats: {},
   sessionUi: {},
   recording: {},
   clears: {},
   testing: {},
   statsReady: {},
+  specList: [],
+  specProblem: '',
+  specStamp: 0,
+  specDialog: null,
   editing: null,
   settingsOpen: false,
   theme: 'dark',
@@ -146,7 +183,7 @@ export const useStore = create<StoreState>((set, get) => ({
       get().toast(`读取设置失败：${errMsg(e)}`, 'error')
     }
     get().applyTheme()
-    await get().refreshConnections()
+    await Promise.all([get().refreshConnections(), get().refreshSpecs()])
     if (removeListeners.length > 0) return
     // 监听桌面端推来的会话状态和连接测试的开始、结束
     onEvent<SessionInfo>('session:state', (info) =>
@@ -179,6 +216,28 @@ export const useStore = create<StoreState>((set, get) => ({
       get().toast(`读取连接列表失败：${errMsg(e)}`, 'error')
     }
   },
+
+  refreshSpecs: async () => {
+    try {
+      const lib = await svc.ListSpecs()
+      set({ specList: lib?.specs ?? [], specProblem: lib?.problem ?? '' })
+    } catch (e) {
+      get().toast(`读取翻译规范失败：${errMsg(e)}`, 'error')
+    }
+  },
+
+  bumpSpec: async (connIds) => {
+    set((s) => {
+      // 借用“消息被清空”的那个信号让消息列表从头重取；它只在列表和详情里起作用，不会真的清掉消息
+      const affected = connIds ?? s.tabs.filter((t) => s.connections.some((c) => c.id === t))
+      const clears = { ...s.clears }
+      for (const id of affected) clears[id] = (clears[id] ?? 0) + 1
+      return { specStamp: s.specStamp + 1, clears }
+    })
+    await get().refreshSpecs()
+  },
+
+  setSpecDialog: (next) => set({ specDialog: next }),
 
   applyTheme: () => {
     const st = get().settings
@@ -276,7 +335,9 @@ export const useStore = create<StoreState>((set, get) => ({
       delete recording[id]
       const clears = { ...s.clears }
       delete clears[id]
-      return { tabs, sessionUi, recording, clears, activeTab: s.activeTab === id ? (tabs[tabs.length - 1] ?? null) : s.activeTab }
+      const sessionStats = { ...s.sessionStats }
+      delete sessionStats[id]
+      return { tabs, sessionUi, recording, clears, sessionStats, activeTab: s.activeTab === id ? (tabs[tabs.length - 1] ?? null) : s.activeTab }
     })
     if (blank) return
     try {

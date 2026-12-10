@@ -24,13 +24,14 @@ type PipelineStats struct {
 // Pipeline 是一条连接的接入管道：适配器把消息塞进队列，一个后台协程批量取出，
 // 依次做采集过滤、主题树计数和公平存储，录制开着的话再写进录制文件。
 type Pipeline struct {
-	queue        chan *Envelope
-	tree         *Tree
-	store        *Store
-	filter       atomic.Pointer[compiledFilter]
-	ratesOn      atomic.Bool                // 是否计算各主题的频率；关着时每秒不去扫活跃的节点
-	trans        atomic.Pointer[Translator] // 字段翻译规则；没有规则时不算，不解析载荷
-	recorder     atomic.Pointer[Recorder]   // 消息录制器，没在录制时为空
+	queue    chan *Envelope
+	tree     *Tree
+	store    *Store
+	filter   atomic.Pointer[compiledFilter]
+	ratesOn  atomic.Bool                  // 是否计算各主题的频率；关着时每秒不去扫活跃的节点
+	trans    atomic.Pointer[Translator]   // 字段翻译规则；没有规则时不算，不解析载荷
+	recorder atomic.Pointer[Recorder]     // 消息录制器，没在录制时为空
+	history  atomic.Pointer[HistoryStore] // 历史保存器：把收到的消息追加写进本地文件，没开时为空
 
 	mu        sync.RWMutex
 	received  atomic.Uint64
@@ -136,6 +137,13 @@ func (p *Pipeline) process(env *Envelope) {
 			dir = RecordOut
 		}
 		rec.Offer(&RecordItem{Env: env, Seq: seq, Dir: dir})
+	}
+	// 历史保存开着才把消息交给历史存储。它有自己的协程和队列，这里只是放进队列，不等写盘。
+	// 按流水号取刚存进历史的那一条（Add 以后它一定在 bySeq 里；队列满了丢的只是盘上的副本）
+	if h := p.history.Load(); h != nil {
+		if st := p.store.Get(seq); st != nil {
+			h.Offer(st)
+		}
 	}
 }
 
@@ -246,6 +254,12 @@ func (p *Pipeline) SetMappings(rules []FieldMapping) {
 // 旧录制器的收尾由调用方负责，这里只换指针。
 func (p *Pipeline) SetRecorder(rec *Recorder) {
 	p.recorder.Store(rec)
+}
+
+// SetHistory 换上或撤掉历史保存器，h 为空表示停止往文件里存消息。
+// 旧保存器的收尾（排空队列、落盘、关文件）由调用方负责，这里只换指针。
+func (p *Pipeline) SetHistory(h *HistoryStore) {
+	p.history.Store(h)
 }
 
 // SetFilter 更新采集过滤条件，立即生效。

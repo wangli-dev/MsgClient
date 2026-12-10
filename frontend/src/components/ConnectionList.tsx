@@ -4,7 +4,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { errMsg, svc } from '../api'
 import { fmtDateTime } from '../format'
 import { useStore } from '../store'
-import { addressOf, addressText, groupOf, newConnection, type Connection, typeOf } from '../types'
+import { addressOf, addressText, groupOf, newConnection, specTextOf, type Connection, typeOf } from '../types'
 import { ImportDialog, type ImportSource } from './ImportDialog'
 import { Icon } from './Icon'
 import { askConfirm, Button, ConnectionIcon, ContextMenu, HoverCard, IconButton, Menu, StateBadge, useHoverAnchor, type MenuItem } from './ui'
@@ -21,8 +21,6 @@ type Row =
   | { kind: 'conn'; conn: Connection; odd: boolean; group: string }
 
 interface ListProps {
-  /** 是不是摆在抽屉里。抽屉里两边地方多，悬浮卡片放在行的右边；开始页上放在行的下面。 */
-  embedded?: boolean
   /** 从列表里打开了一条连接之后调用。 */
   onOpened?: () => void
   /** 开始打开一条连接之前调用。弹出面板用它先把自己收起来，免得会话页面和连接列表同时渲染。 */
@@ -30,7 +28,7 @@ interface ListProps {
 }
 
 /** ConnectionList 显示全部连接。 */
-export function ConnectionList({ embedded = false, onOpened, onBeforeOpen }: ListProps) {
+export function ConnectionList({ onOpened, onBeforeOpen }: ListProps) {
   const connections = useStore((s) => s.connections)
   const testing = useStore((s) => s.testing)
   const tabs = useStore((s) => s.tabs)
@@ -440,7 +438,6 @@ export function ConnectionList({ embedded = false, onOpened, onBeforeOpen }: Lis
               dragging={drag === row.conn.id}
               over={over === row.conn.id}
               sortable={q === ''}
-              hoverSide={embedded ? 'right' : 'bottom'}
               onSelect={() => setSelected(row.conn.id)}
               onOpen={() => void openConn(row.conn.id)}
               onMenu={(x, y) => setMenu({ x, y, conn: row.conn })}
@@ -482,8 +479,6 @@ interface ConnItemProps {
   over: boolean
   /** 现在能不能拖动排序。筛选着的时候拖动会打乱看不见的连接，所以不让拖。 */
   sortable: boolean
-  /** 悬浮卡片放在行的哪一边：开始页上两边都没有地方，放在下面；抽屉里放在右边。 */
-  hoverSide?: 'right' | 'bottom'
   onSelect: () => void
   onOpen: () => void
   onMenu: (x: number, y: number) => void
@@ -510,7 +505,6 @@ function ConnItem({
   dragging,
   over,
   sortable,
-  hoverSide = 'right',
   onSelect,
   onOpen,
   onMenu,
@@ -578,7 +572,7 @@ function ConnItem({
         ) : null}
       </span>
     </div>
-    <HoverCard anchor={hover.anchor} placement={hoverSide} onClose={hover.close} onKeep={hover.keep} width={hoverSide === 'bottom' ? 460 : 380}>
+    <HoverCard anchor={hover.anchor} placement="right" onClose={hover.close} onKeep={hover.keep} width={380}>
       <ConnHoverCard conn={c} group={group && group !== UNGROUPED ? group : ''} state={state} error={error} testing={testing} />
     </HoverCard>
     </>
@@ -596,6 +590,7 @@ interface HoverProps {
 
 /** ConnHoverCard 是鼠标停在一个连接上时浮出的详情：地址、账号、订阅、上次测试的结果，这些不用打开编辑窗口就能看到。 */
 export function ConnHoverCard({ conn: c, group = '', state, error, testing }: HoverProps) {
+  const specs = useStore((s) => s.specList)
   const subs = c.subscriptions ?? []
   const pins = c.pins ?? []
   const t = c.lastTest
@@ -626,6 +621,7 @@ export function ConnHoverCard({ conn: c, group = '', state, error, testing }: Ho
             </span>
           ))}
         {group && row('分组', group)}
+        {row('翻译规范', <span className="ellipsis">{specTextOf(c, specs)}</span>)}
         {pins.length > 0 && row('收藏的主题', `${pins.length} 个`)}
         {row(
           '订阅',

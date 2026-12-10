@@ -1,19 +1,21 @@
 // 详情：显示一个主题名下最新的一条消息，来了新的就跟着换；用户在消息列表里点了某一条时，就停在那一道上。没有选中主题时这里不放消息。
-// 内容可以按格式化、文本、十六进制、Base64 查看，也能和同主题的上一条对比。
+// 内容可以按格式化、文本、十六进制、Base64 查看，能和同主题的上一条对比，也能左右分栏着看原始内容和按翻译规范翻出来的中文。
 // 格式化视图是一棵可以折起来的内容树：默认展开前几层，能全部展开、全部收起，也能单独折起某一个键；可以显示行号、隔行铺底色，
-// 可以查找（上一个、下一个），还能按自己配的规则把某些文字着色高亮。翻译出来的说明（例如“设备状态: 运行”）显示在内容上面。
-import { createContext, useContext, useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react'
-import { b64ToBytes, bytesToB64, svc } from '../api'
+// 可以查找（上一个、下一个），还能按自己配的规则把某些文字着色高亮。
+// 最上面一行是右边这一列的页签（详情、统计）、这条消息的主题和几项数据、这一列的导出和收起；第二行是查看方式和各种操作
+// （2026-12-10 用户：上边三行功能区合成两行，客户端、录制、日志是连接级的，不放在这里的页签里）。
+import { createContext, useContext, useEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent, type ReactNode, type UIEvent } from 'react'
+import { b64ToBytes, bytesToB64, clamp, svc } from '../api'
 import { decodeText, diffLines, fmtDateTime, fmtTimestampValue, hexDump, prettyJson, tryJson, type DiffLine } from '../format'
 import { useStore } from '../store'
 import { useTree } from '../tree'
-import type { Highlight, MessageDetail, MessageInfo, NodeInfo } from '../types'
+import type { Highlight, MessageDetail as MessageDetailModel, MessageInfo, NodeInfo, TopicSpec, TransField } from '../types'
 import { TopicPath } from './bits'
 import { Icon } from './Icon'
 import { HighlightRules } from './HighlightRules'
-import { Select, ContextMenu, CopyButton, IconButton, Popover, SegTabs, Switch, useDismiss, type MenuItem } from './ui'
+import { Select, ContextMenu, CopyButton, IconButton, Modal, Popover, SegTabs, Switch, useDismiss, type MenuItem } from './ui'
 
-type View = 'pretty' | 'text' | 'hex' | 'b64' | 'diff'
+type View = 'pretty' | 'text' | 'hex' | 'b64' | 'diff' | 'trans'
 type Encoding = 'utf-8' | 'gb18030'
 
 /** 默认展开的层数能调的范围。 */
@@ -24,12 +26,27 @@ const MAX_ITEMS = 300
 /** 格式化视图里一次最多画这么多行。再多的内容只列出前面这些，把展开层数调小一点就都列出来了。 */
 const MAX_ROWS = 20000
 
+/** 翻译页签里左栏占的宽度比例记在本机的这个名字下面（拖中间的分隔条会改它）。 */
+const SPLIT_KEY = 'msgclient.detailSplit'
+const SPLIT_MIN = 0.2
+const SPLIT_MAX = 0.8
+
+/** 取出上次两栏的宽度比例，没记过或者记得不合理时对半分。 */
+function loadSplit(): number {
+  try {
+    const v = Number(localStorage.getItem(SPLIT_KEY))
+    return v >= SPLIT_MIN && v <= SPLIT_MAX ? v : 0.5
+  } catch {
+    return 0.5
+  }
+}
+
 interface Props {
   connId: string
   /** 跟着的主题，为空表示没有选。 */
   node: NodeInfo | null
   /** 这个主题名下最新的一条，由外面定时取回来；名下还没有消息时为空。 */
-  latest: MessageDetail | null
+  latest: MessageDetailModel | null
   /** 用户在消息列表里点了某一条时是它的流水号，详情停在那一道上；0 表示跟着最新的走。 */
   pinnedSeq: number
   /** 是不是暂停了刷新：暂停时来了新消息也不换。 */
@@ -43,14 +60,25 @@ interface Props {
   onReuse: (topic: string, text: string, format: string) => void
   /** 用户要统计某个字段，path 是字段在载荷里的路径。 */
   onStatField: (path: string) => void
-  /** 用户要给某个字段配翻译，path 是字段在载荷里的路径。 */
-  onMapping: (topic: string, field?: string) => void
+  /** 用户要管翻译规范：带着这条消息的主题（右键一个字段选“翻译这个字段”时还带着字段的路径）。 */
+  onSpecs: (topic: string, field?: string) => void
   /** 切到上一条或下一条消息；dir 为 -1 是上一条，1 是下一条。 */
   onPickSeq: (seq: number) => void
+  /** 最上面一行左边的页签（详情、统计），由外面给：页签是右边这一列的，不是详情自己的。 */
+  head?: ReactNode
+  /** 最上面一行右边的操作（导出、收起这一列），由外面给。 */
+  tail?: ReactNode
+}
+
+/** 查找到的一处：在第几行、哪个标记、在哪一栏（翻译页签有原始、翻译两栏，别的视图只有原始栏）。 */
+interface Match {
+  row: number
+  mark: Mark
+  pane: 'raw' | 'trans'
 }
 
 /** MessageDetail 显示一条消息的详情。 */
-export function MessageDetail({ connId, node, latest, pinnedSeq, paused, onTogglePause, onUnpin, onPickTopic, onReuse, onStatField, onMapping, onPickSeq }: Props) {
+export function MessageDetail({ connId, node, latest, pinnedSeq, paused, onTogglePause, onUnpin, onPickTopic, onReuse, onStatField, onSpecs, onPickSeq, head, tail }: Props) {
   const [view, setView] = useState<View>('text')
   const [encoding, setEncoding] = useState<Encoding>('utf-8')
   const [pinned, setPinned] = useState<{ info: MessageInfo; bytes: Uint8Array } | null>(null)
@@ -71,14 +99,17 @@ export function MessageDetail({ connId, node, latest, pinnedSeq, paused, onToggl
   const hideLines = useStore((s) => s.settings?.detailLinesOff ?? false)
   const lineNo = !hideLines
   const zebra = useStore((s) => s.settings?.detailZebra ?? false)
-  // 内容里的时间戳要不要换成年月日时分秒（开关在工具栏上，随设置保存）。只在格式化视图里生效
+  // 内容里的时间戳要不要换成年月日时分秒（开关在工具栏上，随设置保存）。只在格式化和翻译两个视图里生效
   const tsOn = useStore((s) => s.settings?.detailTs ?? false)
-  const fmtTs = tsOn && view === 'pretty'
+  const fmtTs = tsOn && (view === 'pretty' || view === 'trans')
   // 选择器里不写 `?? []`（空时每次返回新数组，组件会不停重渲染），用同一个固定的空数组
   const highlights = useStore((s) => s.settings?.highlights ?? NO_HIGHLIGHTS)
   const saveSettings = useStore((s) => s.saveSettings)
   const findRef = useRef<HTMLInputElement>(null)
   const bodyRef = useRef<HTMLDivElement>(null)
+  // 翻译页签里两栏中间的分隔条和两栏的宽度比例
+  const splitRef = useRef<HTMLDivElement>(null)
+  const [split, setSplit] = useState(loadSplit)
   // 上一次是按哪条消息挑的查看方式
   const lastPick = useRef('')
 
@@ -149,27 +180,122 @@ export function MessageDetail({ connId, node, latest, pinnedSeq, paused, onToggl
   /** 现在生效的高亮规则。总开关关着，或者一条都没配时是空的。 */
   const rules: Highlight[] = hlOn ? highlights : []
 
-  // 内容树的各行：每一行的文字、在哪里着色、有没有查找到的地方
-  const model = useMemo(() => {
-    if (view === 'pretty' && json !== undefined) return buildTree(json as JsonValue, { mode, force, openDepth: depth, showAll }, find, rules, fmtTs)
+  // 翻译用的规范按这条消息自己的主题取（选的是父主题时，这条消息可能来自某个子主题）：换了主题再取，不把整份规范发给界面。
+  // 规范是全局的、按主题匹配，桌面端已经把这条连接用得上的几份合好
+  // 字段对照表的弹框开着没有
+  const [tableOpen, setTableOpen] = useState(false)
+  const [spec, setSpec] = useState<TopicSpec | null>(null)
+  // 规范库变过几次：导入、删除、停用之后加一，这里据此重新取
+  const specStamp = useStore((s) => s.specStamp)
+  // 上一回是按哪个主题、第几版规范库取的，没变就不重取（跟着最新走时消息换得很勤，主题多半不变）
+  const specKey = useRef('')
+  const curSpecKey = `${specStamp}|${topic}`
+  useEffect(() => {
+    if (specKey.current === curSpecKey) return
+    if (!topic) {
+      specKey.current = curSpecKey
+      setSpec(null)
+      return
+    }
+    let cancelled = false
+    svc.TopicSpec(connId, topic)
+      .then((got) => {
+        if (cancelled) return
+        specKey.current = curSpecKey
+        setSpec(got ?? null)
+      })
+      .catch(() => undefined)
+    return () => {
+      cancelled = true
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [connId, curSpecKey])
+  /** 这个主题有没有用得上的翻译规则。 */
+  const hasTrans = !!spec && spec.rules > 0
+  // 规范库是不是空的：是的话右栏提示“去导入”，不是的话提示“这个主题没有匹配的规则”
+  const specListEmpty = useStore((s) => s.specList.length === 0)
+
+  // 内容树的各行：每一行的文字、在哪里着色、有没有查找到的地方。格式化和翻译两个视图共用这一棵树（翻译视图左右两栏是同一批行）。
+  // 对比视图也走这里：每一行对比出来的文字照样算高亮和查找，查找的上一个、下一个、滚动定位在几个视图里是同一套
+  const tree = useMemo(
+    () => (json === undefined ? null : buildTree(json as JsonValue, { mode, force, openDepth: depth, showAll }, find, rules, fmtTs)),
+    [json, mode, force, depth, showAll, find, rules, fmtTs],
+  )
+  const model = useMemo<RowModel>(() => {
+    if (view === 'pretty' || view === 'trans') return tree ?? { rows: [], matches: [], truncated: false }
     if (view === 'text') return buildPlain(text, find, rules)
+    if (view === 'diff') return buildDiff(diff, find, rules)
     return { rows: [], matches: [], truncated: false }
-  }, [view, json, text, mode, force, depth, showAll, find, rules, fmtTs])
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [view, tree, text, diff, find, rules])
+
+  // 翻译栏的各行：和原始栏同一批行，键名换成规范里的中文名、值换成含义，没翻译的照原样
+  const trans = useMemo(() => (view === 'trans' && tree ? buildTrans(tree.rows, spec?.fields ?? null, find) : null), [view, tree, spec, find])
+
+  // 查找到的各处：原始栏和翻译栏合在一起，按行的先后排，同一行里原始栏的在前。别的视图只有原始栏
+  const matches = useMemo<Match[]>(() => {
+    const out: Match[] = model.matches.map((m) => ({ row: m.row, mark: m.mark, pane: 'raw' }))
+    if (trans) {
+      for (const m of trans.matches) out.push({ row: m.row, mark: m.mark, pane: 'trans' })
+      out.sort((a, b) => a.row - b.row || (a.pane === b.pane ? a.mark.start - b.mark.start : a.pane === 'raw' ? -1 : 1))
+    }
+    return out
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [model.matches, trans])
 
   // 查找的文字变了，回到第一处；匹配的处数变了（例如来了新消息），把当前位置限制在范围内
   useEffect(() => {
-    setFindIdx((i) => (model.matches.length === 0 ? 0 : Math.min(i, model.matches.length - 1)))
-  }, [model.matches.length, find])
+    setFindIdx((i) => (matches.length === 0 ? 0 : Math.min(i, matches.length - 1)))
+  }, [matches.length, find])
 
   // 当前这一处滚动到看得见的地方。用户自己滚动去看别处之后就不再跟着拽回来，换到下一处时再跟
-  const cur = model.matches[Math.min(findIdx, model.matches.length - 1)]
+  const cur = matches[Math.min(findIdx, matches.length - 1)]
   const followFind = useRef(true)
   useEffect(() => {
     if (!find || !cur || !followFind.current) return
     followFind.current = false
-    bodyRef.current?.querySelector(`[data-line="${model.rows[cur.row]?.n}"]`)?.scrollIntoView({ block: 'nearest' })
+    bodyRef.current?.querySelector(`[data-pane="${cur.pane}"] [data-line="${model.rows[cur.row]?.n}"]`)?.scrollIntoView({ block: 'nearest' })
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [cur?.row, view])
+  }, [cur?.row, cur?.pane, view])
+
+  // 翻译页签里两栏一起滚：滚动其中一栏，另一栏跟着滚到同一个位置，一行对一行才对得上
+  const syncing = useRef(false)
+  const syncScroll = (e: UIEvent<HTMLDivElement>) => {
+    if (syncing.current) return
+    const from = e.currentTarget
+    const other = from.parentElement?.querySelector<HTMLElement>(`.j-split-pane:not([data-pane="${from.dataset.pane}"])`)
+    if (!other) return
+    syncing.current = true
+    other.scrollTop = from.scrollTop
+    syncing.current = false
+  }
+
+  /** 拖翻译页签中间的分隔条，改两栏的宽度比例。松手后记在本机，下次打开还是这个比例。 */
+  const startSplit = (e: ReactMouseEvent) => {
+    e.preventDefault()
+    const el = splitRef.current
+    if (!el) return
+    const r = el.getBoundingClientRect()
+    let ratio = split
+    document.body.dataset.resizing = 'e'
+    const move = (ev: MouseEvent) => {
+      ratio = clamp((ev.clientX - r.left) / r.width, SPLIT_MIN, SPLIT_MAX)
+      el.style.setProperty('--split', `${(ratio * 100).toFixed(2)}%`)
+    }
+    const up = () => {
+      document.removeEventListener('mousemove', move)
+      document.removeEventListener('mouseup', up)
+      delete document.body.dataset.resizing
+      setSplit(ratio)
+      try {
+        localStorage.setItem(SPLIT_KEY, String(ratio))
+      } catch {
+        // 本机存不下就算了，这次用着没问题
+      }
+    }
+    document.addEventListener('mousemove', move)
+    document.addEventListener('mouseup', up)
+  }
 
   // Ctrl+Shift+F 把焦点送到这里的查找框上（Ctrl+F 是主题树的过滤框）
   useEffect(() => {
@@ -237,8 +363,8 @@ export function MessageDetail({ connId, node, latest, pinnedSeq, paused, onToggl
     {
       label: '翻译这个字段…',
       icon: 'translate',
-      title: '把这个字段的取值换成人看得懂的说明，例如 1 → 运行',
-      onClick: () => onMapping(topic, statPath(path)),
+      title: '在翻译规范里给这个字段配一张对照表，之后“翻译”页签的右栏就能看到它的含义',
+      onClick: () => onSpecs(topic, statPath(path)),
     },
   ]
 
@@ -249,16 +375,45 @@ export function MessageDetail({ connId, node, latest, pinnedSeq, paused, onToggl
     setMenu({ x: e.clientX, y: e.clientY, path, value: JSON.stringify(value) })
   }
 
-  const searchable = view === 'pretty' || view === 'text'
-  const canSearch = searchable && !!info && (view === 'text' || json !== undefined)
+  const searchable = view === 'pretty' || view === 'text' || view === 'diff' || view === 'trans'
+  const canSearch = searchable && !!info && (view === 'text' || view === 'diff' || json !== undefined)
+  // 内容树的展开、查找、高亮这些对格式化和翻译两个视图都管用
+  const treeish = (view === 'pretty' || view === 'trans') && json !== undefined
+
+  // 对比视图里当前查找的是第几行的哪一处：对比的每一行在 model.rows 里按顺序一一对应，
+  // cur.row 是行号（从 0 起），这里换成对比行的下标。其它视图用不到
+  const diffFind = useMemo(() => {
+    if (view !== 'diff' || !cur) return { row: -1, mark: undefined as Mark | undefined }
+    const row = model.rows[cur.row]
+    return { row: row ? row.n - 1 : -1, mark: cur.mark }
+  }, [view, cur, model.rows])
+
+  // 字段对照表：这个主题的规范里配了、这条消息里也确实有的字段，一行一个，原文和含义并排看。
+  // 翻译页签的右栏是整棵翻译后的内容树，这里再给一张表，字段多的时候一眼能看全
+  const specRows = useMemo(() => {
+    if (!spec?.fields || json === undefined) return []
+    const out: { path: string; name: string; raw: string; text: string; unmapped: boolean }[] = []
+    for (const [path, f] of Object.entries(spec.fields)) {
+      if (!f) continue
+      const texts = valuesAt(json as JsonValue, splitSpecPath(path))
+      if (texts.length === 0) continue
+      const t = translateValues(f, texts)
+      out.push({ path, name: f.name?.trim() ?? '', raw: texts.join('、'), text: t.text, unmapped: t.unmapped })
+    }
+    return out.sort((a, b) => a.path.localeCompare(b.path))
+  }, [spec, json])
 
   /** 查找框里按回车找下一处，Shift+回车找上一处。换了位置就把它滚到看得见的地方。 */
   const stepFind = (delta: number) => {
-    const n = model.matches.length
+    const n = matches.length
     if (n === 0) return
     followFind.current = true
     setFindIdx((i) => (i + delta + n) % n)
   }
+
+  /** 当前查找到的那一处在这一栏时的文字标记，和它所在的行（另一栏里只给这一行加标线）。 */
+  const markIn = (pane: Match['pane']) => (cur && cur.pane === pane ? { row: cur.row, mark: cur.mark } : undefined)
+  const curRow = cur?.row
 
   let body: ReactNode
   if (!info || !bytes) {
@@ -277,23 +432,66 @@ export function MessageDetail({ connId, node, latest, pinnedSeq, paused, onToggl
         )}
       </div>
     )
+  } else if (view === 'trans' && tree) {
+    // 翻译：左右分栏，左边原始内容、右边翻译后的，两栏是同一批行，行号一一对应。中间的分隔条可以拖着改两栏的宽度。
+    // 右栏不给右键菜单（复制路径、统计这些是对原文的操作，左栏有）
+    body = (
+      <div className="j-split" ref={splitRef} style={{ '--split': `${(split * 100).toFixed(2)}%` } as CSSProperties}>
+        <div className="j-split-pane" data-pane="raw" onScroll={syncScroll}>
+          <div className="j-split-label">原始内容</div>
+          <TreeRows model={model} view="pretty" lineNo={lineNo} zebra={zebra} cur={markIn('raw')} curRow={curRow} onToggle={toggleKey} onExpand={expandInline} onMenu={openMenu} onStat={(path) => onStatField(statPath(path))} />
+        </div>
+        <i className="j-split-bar" title="拖动调整两栏的宽度" onMouseDown={startSplit} />
+        <div className="j-split-pane" data-pane="trans" onScroll={syncScroll}>
+          <div className="j-split-label">
+            翻译
+            {hasTrans && (
+              <span className="muted small j-split-specs" title={`用到 ${spec?.rules ?? 0} 条规则：${(spec?.specs ?? []).join('、')}`}>
+                · {(spec?.specs ?? []).join('、')}
+              </span>
+            )}
+          </div>
+          {hasTrans ? (
+            <MenuCtx.Provider value={() => undefined}>
+              <TreeRows model={model} view="pretty" lineNo={lineNo} zebra={zebra} trans={trans?.rows} cur={markIn('trans')} curRow={curRow} onToggle={toggleKey} onExpand={expandInline} onMenu={openMenu} onStat={(path) => onStatField(statPath(path))} />
+            </MenuCtx.Provider>
+          ) : (
+            <div className="empty small j-split-empty">
+              <div>{specListEmpty ? '还没有导入翻译规范。' : '这个主题没有匹配的翻译规则。'}</div>
+              <div className="muted">把协议文档交给 AI 生成规范，导入后所有连接都生效。</div>
+              <button type="button" className="btn" onClick={() => onSpecs(topic)}>
+                <Icon name="translate" size={14} />
+                <span className="btn-label">打开翻译规范</span>
+              </button>
+            </div>
+          )}
+        </div>
+      </div>
+    )
   } else if (view === 'pretty' && json === undefined) {
     body = <pre>{text || '(空)'}</pre>
   } else if (view === 'pretty' || view === 'text') {
-    body = <TreeRows model={model} view={view} lineNo={lineNo} zebra={zebra} cur={canSearch ? cur : undefined} onToggle={toggleKey} onExpand={expandInline} onMenu={openMenu} onStat={(path) => onStatField(statPath(path))} />
+    body = <TreeRows model={model} view={view} lineNo={lineNo} zebra={zebra} cur={canSearch ? markIn('raw') : undefined} onToggle={toggleKey} onExpand={expandInline} onMenu={openMenu} onStat={(path) => onStatField(statPath(path))} />
   } else if (view === 'hex') {
     body = <pre>{hexDump(bytes) || '(空)'}</pre>
   } else if (view === 'b64') {
     body = <pre className="wrap">{bytesToB64(bytes) || '(空)'}</pre>
   } else if (diff.length > 0 || bytes.length === 0) {
+    // 对比视图也要着色：高亮规则和查找对每一行照样生效（2026-12-10 用户：对比页面没有高亮）。
+    // 查找命中的处数和格式化、文本视图共用 matches 里的位置——对比视图不建树，这里按行现算
     body = (
       <pre>
-        {diff.map((l, i) => (
-          <div key={i} className={`diff-line diff-${l.kind}`}>
-            {l.kind === 'add' ? '+ ' : l.kind === 'del' ? '- ' : '  '}
-            {l.text}
-          </div>
-        ))}
+        {diff.map((l, i) => {
+          // 标记用 buildDiff 算好的那一份，不要在这里重新算：当前查找到的那一处是按对象认的，重新算出来的对不上
+          const marks = model.rows[i]?.textMarks ?? []
+          const curMark = diffFind.row === i ? diffFind.mark : undefined
+          return (
+            <div key={i} className={`diff-line diff-${l.kind}`} data-line={i + 1}>
+              {l.kind === 'add' ? '+ ' : l.kind === 'del' ? '- ' : '  '}
+              <Marked text={l.text} marks={marks} current={curMark} />
+            </div>
+          )
+        })}
       </pre>
     )
   } else {
@@ -302,8 +500,10 @@ export function MessageDetail({ connId, node, latest, pinnedSeq, paused, onToggl
 
   return (
     <div className="detail-panel">
-      {/* 第一行：显示的是哪个主题、跟不跟着最新走、这条消息的几项数据 */}
+      {/* 第一行：这一列的页签（详情、统计）、显示的是哪个主题、跟不跟着最新走、这条消息的几项数据、这一列的导出和收起。
+          放不下时整体折行：页签和主题在第一行，其余的掉到下一行 */}
       <div className="detail-topic">
+        {head}
         <TopicPicker connId={connId} current={topic} onPick={onPickTopic} />
         <CopyButton text={topic} />
         {pinnedSeq ? (
@@ -340,30 +540,14 @@ export function MessageDetail({ connId, node, latest, pinnedSeq, paused, onToggl
             {info.truncated && <span className="warn-text">载荷超过存储上限，只保留了前一段</span>}
           </span>
         )}
+        {tail}
       </div>
-      {/* 翻译出来的说明：这条消息里的数字取值按规则换成了文字 */}
-      {info && info.trans && (
-        <div className="detail-trans">
-          <span className="detail-trans-label">
-            <Icon name="translate" size={13} />
-            翻译
-          </span>
-          {info.trans.split('  ').map((item, i) => {
-            const c = item.indexOf(': ')
-            const name = c > 0 ? item.slice(0, c) : ''
-            const val = c > 0 ? item.slice(c + 2) : item
-            return (
-              <span key={i} className={'trans-item' + (val.startsWith('?') ? ' is-unmapped' : '')} title={val.startsWith('?') ? '这个取值还没有翻译。在格式化视图里右键这个字段，选“翻译这个字段”可以补上' : undefined}>
-                {name && <span className="trans-name">{name}</span>}
-                {val}
-              </span>
-            )
-          })}
-        </div>
-      )}
+      {/* 翻译出来的说明原来在这里铺一行胶囊（“舱门状态: 关闭”这些）。现在翻译是和格式化同级的查看方式，
+          在“翻译”页签里左右分栏着看（2026-12-10 用户：不要展示在详细信息顶部） */}
       {info && (
         // 东西都排在一行里：查找框打开时铺满这一行，其余的控件先让开。is-pretty 表示带着展开层数那一组控件
-        <div className={'detail-tools' + (finding && canSearch ? ' is-finding' : '') + (view === 'pretty' && json !== undefined ? ' is-pretty' : '')}>
+        <div className={'detail-tools' + (finding && canSearch ? ' is-finding' : '') + (treeish ? ' is-pretty' : '')}>
+          {/* 查看方式：格式化、文本、十六进制、Base64、对比，翻译排在最后（和格式化同级，2026-12-10 用户） */}
           <SegTabs<View>
             value={view}
             onChange={setView}
@@ -373,10 +557,17 @@ export function MessageDetail({ connId, node, latest, pinnedSeq, paused, onToggl
               { value: 'hex', label: 'Hex' },
               { value: 'b64', label: 'Base64' },
               { value: 'diff', label: '对比', title: '和同主题的上一条消息对比' },
+              {
+                value: 'trans',
+                label: '翻译',
+                title: hasTrans
+                  ? `左边是原始内容，右边按翻译规范翻成中文（字段名换成中文名、取值换成含义），一行对一行。用到：${(spec?.specs ?? []).join('、')}`
+                  : '左边是原始内容，右边按翻译规范翻成中文。这个主题还没有匹配的翻译规则',
+              },
             ]}
           />
-          {/* 展开的层数、全部展开和收起，挨着它管的内容树 */}
-          {view === 'pretty' && json !== undefined && (
+          {/* 展开的层数、全部展开和收起、时间戳格式化，挨着它管的内容树 */}
+          {treeish && (
             <>
               <span className="depth-step" title="展开的层数：前几层按层展开、格式化，更深的层收成一行能换行的文字">
                 <IconButton icon="minus" title="少展开一层" disabled={depth <= DEPTH_MIN} onClick={() => void changeDepth(-1)} />
@@ -396,7 +587,7 @@ export function MessageDetail({ connId, node, latest, pinnedSeq, paused, onToggl
                   setMode('none')
                 }}
               />
-              {/* 时间戳格式化和展开那一组挨着：都是管格式化视图里的内容怎么显示的 */}
+              {/* 时间戳格式化和展开那一组挨着：都是管内容怎么显示的 */}
               <IconButton
                 className="tool-strong"
                 icon="timer"
@@ -412,15 +603,13 @@ export function MessageDetail({ connId, node, latest, pinnedSeq, paused, onToggl
             // 查找框收着的样子：还在查找中（有关键字）时亮着
             <IconButton className="tool-strong" icon="search" active={find !== ''} title="查找（Ctrl+Shift+F）" onClick={() => setFinding(true)} />
           )}
-          {/* 字段翻译的规则放在这里：给这个主题（分支）的消息配一张“取值 → 含义”的对照表。这条消息带着翻译出来的说明时亮着 */}
-          <IconButton
-            className="tool-strong"
-            icon="translate"
-            active={!!info.trans}
-            title="字段翻译：给这个主题的消息配一张“取值 → 含义”的对照表，内容里的数字就带着说明显示"
-            disabled={!node}
-            onClick={() => node && onMapping(node.children > 0 ? node.full + '/#' : node.full)}
-          />
+          {/* 字段对照表：规范里配了、这条消息里确实有的字段，一行一个，原文和含义并排看（翻译页签里才有）。
+              表格放在弹框里：详情面板的圆角把超出的部分裁掉，面板窄的时候弹出层放不下 */}
+          {view === 'trans' && specRows.length > 0 && (
+            <IconButton className="tool-strong" icon="list" active={tableOpen} title={`字段对照表：这个主题有 ${specRows.length} 个字段配了翻译`} onClick={() => setTableOpen(true)} />
+          )}
+          {/* 翻译规范是全局的：导入协议规范、管理规范库 */}
+          <IconButton className="tool-strong" icon="gear" title="翻译规范：导入协议规范、管理规范库。规范是全局的，按主题匹配" onClick={() => onSpecs(topic)} />
           {/* 着色高亮挨着查找和翻译：三个都是看内容时常用的，按钮一直带着底色。规则放在它的弹出面板里，随设置保存 */}
           {searchable && (
             <Popover
@@ -459,11 +648,11 @@ export function MessageDetail({ connId, node, latest, pinnedSeq, paused, onToggl
               />
               {find && (
                 <>
-                  <IconButton icon="arrowLeftSm" title="上一处（Shift+回车）" disabled={model.matches.length === 0} onClick={() => stepFind(-1)} />
-                  <span className="j-find-count" title={model.matches.length === 0 ? '没有找到' : '第几处 / 一共几处'}>
-                    {model.matches.length === 0 ? '0' : `${Math.min(findIdx, model.matches.length - 1) + 1}/${model.matches.length}`}
+                  <IconButton icon="arrowLeftSm" title="上一处（Shift+回车）" disabled={matches.length === 0} onClick={() => stepFind(-1)} />
+                  <span className="j-find-count" title={matches.length === 0 ? '没有找到' : '第几处 / 一共几处'}>
+                    {matches.length === 0 ? '0' : `${Math.min(findIdx, matches.length - 1) + 1}/${matches.length}`}
                   </span>
-                  <IconButton icon="arrowRightSm" title="下一处（回车）" disabled={model.matches.length === 0} onClick={() => stepFind(1)} />
+                  <IconButton icon="arrowRightSm" title="下一处（回车）" disabled={matches.length === 0} onClick={() => stepFind(1)} />
                 </>
               )}
               <IconButton icon="close" title="关闭查找" onClick={() => (setFind(''), setFinding(false))} />
@@ -489,12 +678,43 @@ export function MessageDetail({ connId, node, latest, pinnedSeq, paused, onToggl
           <IconButton icon="send" title="用作发送内容：把这条消息的主题和内容填进发布抽屉" onClick={() => onReuse(info.topic, text, info.format === 'json' ? 'json' : 'text')} />
         </div>
       )}
-      <div className="detail-body" ref={bodyRef}>
+      <div className={'detail-body' + (view === 'trans' && info && bytes && tree ? ' is-split' : '')} ref={bodyRef}>
         {info && model.truncated && <div className="j-note">内容太大，只列出了前 {MAX_ROWS} 行。把“展开”的层数调小一点，或者全部收起后再单独展开要看的部分。</div>}
         <MenuCtx.Provider value={openMenu}>{body}</MenuCtx.Provider>
       </div>
 
       {menu && <ContextMenu x={menu.x} y={menu.y} items={keyMenu(menu.path, menu.value)} onClose={() => setMenu(null)} />}
+
+      {/* 字段对照表：这个主题的规范里配了、这条消息里也确实有的字段，一行一个，原文和含义并排看。
+          放在弹框里，不受详情面板宽度的限制 */}
+      {tableOpen && (
+        <Modal title="字段对照表" sizeKey="spec-table" onClose={() => setTableOpen(false)} width={560}>
+          <div className="dialog-page spec-table-page">
+            <div className="muted small">
+              {topic} · {specRows.length} 个字段
+            </div>
+            <div className="spec-table">
+              <div className="spec-table-head">
+                <span>字段</span>
+                <span>原文</span>
+                <span>含义</span>
+              </div>
+              {specRows.map((r) => (
+                <div key={r.path} className="spec-table-row">
+                  <span className="spec-table-name" title={r.path}>
+                    {r.name || r.path}
+                    {r.name && <span className="muted small spec-table-path">{r.path}</span>}
+                  </span>
+                  <span className="spec-table-raw mono" title={r.raw}>
+                    {r.raw}
+                  </span>
+                  <span className={'spec-table-text' + (r.unmapped ? ' is-unmapped' : '')}>{r.text || '—'}</span>
+                </div>
+              ))}
+            </div>
+          </div>
+        </Modal>
+      )}
     </div>
   )
 }
@@ -542,6 +762,107 @@ interface Mark {
   end: number
   cls: string
   find: boolean
+}
+
+/** 把内容树里一行的路径换成翻译规范里的写法：数组的下标换成 []（items[0].state → items[].state）。 */
+function specPath(path: string): string {
+  if (!path.includes('[')) return path
+  return path.replace(/\[\d+\]/g, '[]')
+}
+
+/** 把规范里的字段路径拆成一级一段：data.state → [data, state]，items[].id → [items, id]。 */
+function splitSpecPath(path: string): string[] {
+  return path
+    .replace(/^\$\.?/, '')
+    .replace(/\[\]/g, '')
+    .split('.')
+    .filter((s) => s !== '')
+}
+
+/** 一个基本值在对照表里比对用的文字，和桌面端 valueText 一致：字符串去掉首尾空白，数字按最简写法，对象数组写成一行 JSON。 */
+function specValueText(v: JsonValue): string {
+  if (v === null) return 'null'
+  if (typeof v === 'string') return v.trim()
+  if (typeof v === 'number') return String(Number(v))
+  return JSON.stringify(v)
+}
+
+/** 沿着字段路径找出各个基本值，按出现的先后排列。路径上遇到数组时取全部元素（和桌面端的 walkField 一样）。 */
+function valuesAt(v: JsonValue, segs: string[]): string[] {
+  const out: string[] = []
+  const walk = (x: JsonValue, i: number) => {
+    if (i >= segs.length) {
+      out.push(specValueText(x))
+      return
+    }
+    if (Array.isArray(x)) {
+      for (const it of x) walk(it, i)
+      return
+    }
+    if (x !== null && typeof x === 'object') {
+      const child = (x as { [k: string]: JsonValue })[segs[i]]
+      if (child !== undefined) walk(child, i + 1)
+    }
+  }
+  walk(v, 0)
+  return out
+}
+
+/** 把几个原值按对照表翻成含义，用顿号连起来。有一个对不上就记下来，界面上标成琥珀色。 */
+function translateValues(f: TransField, texts: string[]): { text: string; unmapped: boolean } {
+  const values = f.values
+  if (!values || texts.length === 0) return { text: '', unmapped: false }
+  let unmapped = false
+  const out = texts.map((t) => {
+    const hit = values[t]
+    if (hit !== undefined && hit !== '') return hit
+    // 规范里原值写的是数字、消息里是文本（或者反过来）时也能对上：01、1.0 和 1 当成同一个值
+    if (!Number.isNaN(Number(t))) {
+      const n = String(Number(t))
+      for (const k of Object.keys(values)) {
+        if (k.trim() !== '' && !Number.isNaN(Number(k)) && String(Number(k)) === n && values[k]) return values[k] as string
+      }
+    }
+    unmapped = true
+    return '?' + t
+  })
+  return { text: out.join('、'), unmapped }
+}
+
+/** 一行在翻译规范里的翻译：字段名的中文名和值的含义，没有的就是空串。 */
+interface RowTrans {
+  name: string
+  value: string
+  /** 这个值在规范的对照表里没找到（显示成 ?原值），提醒用户规范还缺这一项。 */
+  unmapped: boolean
+}
+
+/** 按翻译规范算出一个字段名的翻译。路径用规范里的写法（见 specPath）。 */
+function transName(fields: Record<string, TransField | undefined> | null | undefined, specKey: string): string {
+  return fields?.[specKey]?.name?.trim() ?? ''
+}
+
+/** 按翻译规范算出一个值（JSON 基本值）的翻译。原值的写法和后端 valueText 一致：字符串去掉首尾空白，数字用最简写法。 */
+function transValue(fields: Record<string, TransField | undefined> | null | undefined, specKey: string, v: JsonValue): RowTrans {
+  const f = fields?.[specKey]
+  const values = f?.values
+  const name = f?.name?.trim() ?? ''
+  if (!values) return { name, value: '', unmapped: false }
+  const raw = v === null ? 'null' : typeof v === 'object' ? JSON.stringify(v) : typeof v === 'string' ? v.trim() : String(v)
+  if (raw === '') return { name, value: '', unmapped: false }
+  let hit = values[raw]
+  if ((hit === undefined || hit === '') && !Number.isNaN(Number(raw))) {
+    // 规范里原值写的是数字、消息里是文本（或者反过来）时也能对上：01、1.0 和 1 当成同一个值
+    const n = String(Number(raw))
+    for (const k of Object.keys(values)) {
+      if (k.trim() !== '' && !Number.isNaN(Number(k)) && String(Number(k)) === n) {
+        hit = values[k]
+        break
+      }
+    }
+  }
+  if (hit === undefined) return { name, value: '?' + raw, unmapped: true }
+  return { name, value: hit, unmapped: false }
 }
 
 /** DetailRow 是内容里的一行（格式化视图的、文本视图的都算）。 */
@@ -690,6 +1011,18 @@ function buildPlain(text: string, find: string, rules: Highlight[]): RowModel {
   return { rows, matches, truncated }
 }
 
+/** buildDiff 把对比出来的各行当成文本视图的行：每一行照样算高亮规则和查找，查找到的处数接进同一套上一个、下一个。
+ *  行号就是对比里的第几行（从 1 起），对比视图渲染时用 n-1 取对应的那一行。 */
+function buildDiff(diff: DiffLine[], find: string, rules: Highlight[]): RowModel {
+  const rows: DetailRow[] = diff.map((l, i) => ({
+    n: i + 1, path: '', depth: 0, label: '', kind: 'plain' as const, text: l.text,
+    labelMarks: [], textMarks: collectMarks(l.text, find, rules),
+  }))
+  const matches: { row: number; mark: Mark }[] = []
+  rows.forEach((r, i) => r.textMarks.forEach((m) => m.find && matches.push({ row: i, mark: m })))
+  return { rows, matches, truncated: false }
+}
+
 /** Marked 把一段文字按着色标记切成几截，要着色的地方包成 <mark>。 */
 function Marked({ text, marks, current }: { text: string; marks: Mark[]; current?: Mark }) {
   if (marks.length === 0) return <>{text}</>
@@ -708,39 +1041,110 @@ function Marked({ text, marks, current }: { text: string; marks: Mark[]; current
   return <>{out}</>
 }
 
+/** TransRow 是翻译栏里的一行：键名换成规范里的中文名，值换成含义；规范里没有的照原样。和原始栏的行一一对应。 */
+interface TransRow {
+  /** 键名显示成的文字（不带引号）：规范里的中文名，没有时是原字段名。数组元素、收尾的括号这些没有键名的行是空串。 */
+  key: string
+  /** 这个键在规范里没有中文名，显示的是原字段名。 */
+  keyRaw: boolean
+  /** 基本值的含义；这个字段没有取值对照表时是空串（值照原样显示）。对不上对照表时是“?原值”。 */
+  value: string
+  /** 这个取值在规范的对照表里没找到（显示成 ?原值），提醒用户规范还缺这一项。 */
+  unmapped: boolean
+  labelMarks: Mark[]
+  textMarks: Mark[]
+}
+
+/** buildTrans 给内容树的每一行算出翻译栏里显示的文字，并且找出其中的查找命中处（在翻译栏里也能按中文名、含义查找）。
+ *  只管键名和基本值：收起来的内容、空容器照原样。 */
+function buildTrans(rows: DetailRow[], fields: Record<string, TransField | undefined> | null | undefined, find: string): { rows: TransRow[]; matches: { row: number; mark: Mark }[] } {
+  const out: TransRow[] = []
+  const matches: { row: number; mark: Mark }[] = []
+  for (let i = 0; i < rows.length; i++) {
+    const r = rows[i]
+    const key = r.path !== '' && r.kind !== 'plain' && r.kind !== 'close' ? specPath(r.path) : ''
+    const name = key ? transName(fields, key) : ''
+    const tv = key && r.kind === 'leaf' ? transValue(fields, key, r.value as JsonValue) : null
+    const row: TransRow = {
+      key: r.label === '' ? '' : name || r.label.slice(1, -1),
+      keyRaw: r.label !== '' && name === '',
+      value: tv?.value ?? '',
+      unmapped: !!tv?.unmapped,
+      labelMarks: [],
+      textMarks: [],
+    }
+    row.labelMarks = collectMarks(row.key, find, NO_HIGHLIGHTS)
+    row.textMarks = collectMarks(row.value, find, NO_HIGHLIGHTS)
+    for (const m of row.labelMarks) if (m.find) matches.push({ row: i, mark: m })
+    for (const m of row.textMarks) if (m.find) matches.push({ row: i, mark: m })
+    out.push(row)
+  }
+  return { rows: out, matches }
+}
+
 interface RowsProps {
   model: RowModel
   view: View
   lineNo: boolean
   zebra: boolean
-  /** 当前查找到的那一处，没有时为空。 */
+  /** 翻译栏里每一行的中文名和含义，和 model.rows 一一对应。原始栏（格式化、文本视图和翻译页签的左栏）不传。 */
+  trans?: TransRow[]
+  /** 当前查找到的那一处：文字上的标记和整行的标线。这一处不在这一栏时为空。 */
   cur?: { row: number; mark: Mark }
+  /** 当前查找到的那一行（那一处在另一栏里）：这一行只加标线。 */
+  curRow?: number
   onToggle: (path: string, open: boolean) => void
   onExpand: (r: DetailRow) => void
   onMenu: (e: ReactMouseEvent, path: string, value: JsonValue) => void
   onStat: (path: string) => void
 }
 
-/** TreeRows 画出内容树的各行（文本视图的各行也走这里）。隔行铺底色；最左边一栏是加入统计、行号和展开的箭头，
- * 后面每一层一条竖向的层级线，再后面才是内容，排出来像编辑器里格式化过的 JSON。 */
-function TreeRows({ model, view, lineNo, zebra, cur, onToggle, onExpand, onMenu, onStat }: RowsProps) {
+/** TreeRows 画出内容树的各行（文本视图的各行、翻译页签右栏的各行也走这里）。隔行铺底色；最左边一栏是加入统计、行号和展开的箭头，
+ * 后面每一层一条竖向的层级线，再后面才是内容，排出来像编辑器里格式化过的 JSON。
+ *  传了 trans 就是翻译栏：键名换成中文名、值换成含义，没有加入统计的按钮，也不给右键菜单（外面的上下文给的是空的）。 */
+function TreeRows({ model, view, lineNo, zebra, trans, cur, curRow, onToggle, onExpand, onMenu, onStat }: RowsProps) {
   const plain = view === 'text'
   // 左边那一栏的宽度：加入统计、展开的箭头，显示行号时再多一栏行号。和样式表里 .j-line 的 padding-left 是同一个数
   const pad = lineNo ? 60 : 35
   return (
-    <div className={'j-tree' + (lineNo ? ' has-line-no' : '')}>
+    <div className={'j-tree' + (lineNo ? ' has-line-no' : '') + (trans ? ' is-trans' : '')}>
       {model.rows.map((r, i) => {
-        const isCur = !!cur && cur.row === i
-        // 文本视图里保留系统自己的右键菜单，选中的文字可以直接复制
+        const hit = !!cur && cur.row === i
+        const isCur = hit || curRow === i
+        // 文本视图里保留系统自己的右键菜单，选中的文字可以直接复制；翻译栏不给右键菜单
         const ctx = (e: ReactMouseEvent) => {
-          if (!plain) onMenu(e, r.path, r.value as JsonValue)
+          if (!plain && !trans) onMenu(e, r.path, r.value as JsonValue)
         }
-        // 值和容器能拿去统计；收尾的括号、文本视图的行不行
-        const canStat = r.path !== '' && r.kind !== 'plain' && r.kind !== 'close'
+        // 值和容器能拿去统计；收尾的括号、文本视图的行不行。翻译栏里不放这个按钮，位置照留，两栏的内容才对得齐
+        const canStat = !trans && r.path !== '' && r.kind !== 'plain' && r.kind !== 'close'
+        const t = trans?.[i]
+        // 键名：原始栏是带引号的原字段名，点一下复制路径、右键有菜单；翻译栏是规范里的中文名（没配的写原字段名，淡一些）
+        const keyNode =
+          r.label === ''
+            ? null
+            : trans ? (
+                <span className={'j-key' + (t && t.keyRaw ? ' is-raw' : '')} title={r.path} onClick={() => void svc.ClipboardSetText(r.path)}>
+                  <Marked text={t ? t.key : r.label} marks={t?.labelMarks ?? []} current={hit ? cur.mark : undefined} />
+                </span>
+              ) : (
+                <Key path={r.path} label={r.label} value={r.value as JsonValue} marks={r.labelMarks} current={hit ? cur.mark : undefined} />
+              )
+        // 基本值：原始栏照原样；翻译栏里有含义的写含义，没有的照原样
+        const leaf =
+          trans && t && t.value !== '' ? (
+            <span
+              className={'j-tval' + (t.unmapped ? ' is-unmapped' : '')}
+              title={t.unmapped ? '这个取值在翻译规范里还没有对应的含义。右键左栏的原值，选“翻译这个字段…”可以补上' : `原值 ${r.text}`}
+            >
+              <Marked text={t.value} marks={t.textMarks} current={hit ? cur.mark : undefined} />
+            </span>
+          ) : (
+            <Primitive value={r.value as JsonValue} text={r.text} time={!!r.time} path={r.path} marks={trans ? [] : r.textMarks} current={hit && !trans ? cur?.mark : undefined} />
+          )
         // 键名后面的那一段：值、开括号和项数、收成一行的内容
         const valuePart = (
           <>
-            {r.kind === 'leaf' && <Primitive value={r.value as JsonValue} text={r.text} time={!!r.time} path={r.path} marks={r.textMarks} current={isCur ? cur?.mark : undefined} />}
+            {r.kind === 'leaf' && leaf}
             {r.kind === 'empty' && <span className="j-punct">{r.text}</span>}
             {r.kind === 'head' && (
               <>
@@ -750,7 +1154,7 @@ function TreeRows({ model, view, lineNo, zebra, cur, onToggle, onExpand, onMenu,
             )}
             {/* 收成一行的对象、数组。前面没有键名的（数组里的一项）是一整块：最多占到这一行的末尾、给前面的缩进留出地方。
                 不留的话内容一长它就放不进第一行，整个掉到下一行顶格显示，行号那一行成了空的，看起来就是收起以后缩进不管用。
-                前面有键名的是行内文字（is-flow），跟着键名往后排、到了行尾自然换行 */}
+                前面有键名的是行内文字（is-flow），跟着键名往后排、到了行尾自然换行。收起来的内容里不翻译，两栏写的一样 */}
             {r.kind === 'inline' && (
               <span
                 className={'j-inline' + (r.big ? ' is-big' : '') + (r.label !== '' ? ' is-flow' : '')}
@@ -758,13 +1162,13 @@ function TreeRows({ model, view, lineNo, zebra, cur, onToggle, onExpand, onMenu,
                 title={r.big ? `${r.count} 项。点一下全部列出` : `${r.count} 项。点一下展开`}
                 onClick={() => onExpand(r)}
               >
-                <Marked text={r.text} marks={r.textMarks} current={isCur ? cur?.mark : undefined} />
+                <Marked text={r.text} marks={trans ? [] : r.textMarks} current={hit && !trans ? cur?.mark : undefined} />
               </span>
             )}
           </>
         )
-        // 悬挂缩进有多少个字符宽：有键名的行按键名加冒号算，没有键名的行是 0
-        const hang = r.label !== '' && r.kind !== 'plain' ? labelCh(r.label) : 0
+        // 悬挂缩进有多少个字符宽：有键名的行按键名加冒号算，没有键名的行是 0。翻译栏按中文名的宽度算
+        const hang = r.label !== '' && r.kind !== 'plain' ? (trans ? textCh(t ? t.key : r.label) + 2 : labelCh(r.label)) : 0
         return (
           <div
             key={r.n}
@@ -814,21 +1218,30 @@ function TreeRows({ model, view, lineNo, zebra, cur, onToggle, onExpand, onMenu,
             {r.depth > 1 && <i className="j-guides" style={{ left: pad + 21, width: (r.depth - 2) * 14 + 1 }} />}
             {/* 收尾的括号自己占一行，和开括号缩进相同 */}
             {r.kind === 'close' && <span className="j-brace">{r.text}</span>}
+            {/* 没有键名的行：最外面一层的括号、数组里的一项。只有括号、值，或者收成一行的内容 */}
             {r.kind !== 'close' && r.kind !== 'plain' && r.label === '' && valuePart}
             {/* 有键名的行：键名、冒号、后面的内容，都是行内元素。换行以后的文字靠这一行的左内边距对齐到值的开头 */}
             {r.kind !== 'close' && r.kind !== 'plain' && r.label !== '' && (
               <>
-                <Key path={r.path} label={r.label} value={r.value as JsonValue} marks={r.labelMarks} current={isCur ? cur?.mark : undefined} />
+                {keyNode}
                 <span className="j-punct">: </span>
                 {valuePart}
               </>
             )}
-            {r.kind === 'plain' && <Marked text={r.text} marks={r.textMarks} current={isCur ? cur?.mark : undefined} />}
+            {r.kind === 'plain' && <Marked text={r.text} marks={r.textMarks} current={hit ? cur.mark : undefined} />}
           </div>
         )
       })}
     </div>
   )
+}
+
+/** textCh 算一段文字在等宽字体下占多少个字符宽（不带引号）。汉字这类全角字符在一个等宽字符格里放不下，按 1.67 个算。
+ *  翻译栏里键名显示的是中文名，悬挂缩进要按它的宽度算 */
+function textCh(text: string): number {
+  let n = 0
+  for (const ch of text) n += ch.codePointAt(0)! > 0x2e7f ? 1.67 : 1
+  return n
 }
 
 /** fmtCount 把项数写成简短的文字。 */

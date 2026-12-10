@@ -107,10 +107,11 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
       value={page}
       onChange={setPage}
       onClose={close}
-      width={880}
+      width={920}
+      sizeKey="settings"
       foot={
         <>
-          <span className="muted small">“保存”记下设置并保持窗口开着，接着改接着存；“保存并关闭”记下后关掉窗口。主题树、消息列表和消息详情里同样的开关，在那几个抽屉里改是立刻生效的。</span>
+          <span className="muted small">“保存”记下设置并保持窗口开着；“保存并关闭”记下后关掉窗口。</span>
           <span className="spacer" />
           <Button onClick={close}>取消</Button>
           <Button kind="primary" onClick={() => void doSave(true)}>
@@ -139,6 +140,9 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
               <Select value={FONT_PRESETS.some((p) => p.value === (draft.uiFont || 'default')) ? (draft.uiFont || 'default') : 'custom'} onChange={(v) => { if (v !== 'custom') { setCustomFont(''); pick({ uiFont: v }) } }}>
                 {FONT_PRESETS.map((p) => (
                   <option key={p.value} value={p.value}>
+                    <span className="font-opt-preview" data-font={p.value}>
+                      Aa 示例
+                    </span>
                     {p.label}
                   </option>
                 ))}

@@ -70,6 +70,21 @@ export function fmtTime(ms: number, withMs = false): string {
   return withMs ? `${base}.${p(d.getMilliseconds(), 3)}` : base
 }
 
+/** 消息列表里的时刻：当天的只写时分秒（可带毫秒），不是当天的前面补上日期，跨年的再补上年份。
+ *  这样一屏里今天的消息不被冗长的日期占地方，隔夜的又能一眼看出是哪天。 */
+export function fmtClock(ms: number, withMs = false): string {
+  if (!ms) return '-'
+  const d = new Date(ms)
+  const now = new Date()
+  const p = (n: number, w = 2) => String(n).padStart(w, '0')
+  const base = `${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`
+  const clock = withMs ? `${base}.${p(d.getMilliseconds(), 3)}` : base
+  const sameDay = d.getFullYear() === now.getFullYear() && d.getMonth() === now.getMonth() && d.getDate() === now.getDate()
+  if (sameDay) return clock
+  const day = `${p(d.getMonth() + 1)}-${p(d.getDate())}`
+  return d.getFullYear() === now.getFullYear() ? `${day} ${clock}` : `${d.getFullYear()}-${day} ${clock}`
+}
+
 /** 毫秒时间戳转本地日期时间，用在连接列表上。 */
 export function fmtDateTime(ms: number): string {
   if (!ms) return '-'

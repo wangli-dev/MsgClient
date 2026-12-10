@@ -156,7 +156,7 @@ export function ImportDialog({ source, onClose }: Props) {
   const action = existing > 0 ? `导入 ${fresh} 个，同步 ${existing} 个的订阅` : `导入选中的 ${chosen.length} 个`
 
   return (
-    <Modal title={t.title} onClose={onClose} width={800}>
+    <Modal title={t.title} onClose={onClose} width={800} sizeKey="import">
       <div className="muted small">{t.intro}</div>
       {error && <div className="err-text">{error}</div>}
       {items && items.length > 0 && (

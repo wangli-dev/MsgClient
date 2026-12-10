@@ -197,7 +197,7 @@ func (a *App) ListenClientEvents(id string, on bool) error {
 		s.setClientEvents(false)
 		if sess, ok := s.get(); ok {
 			conn, _ := a.store.Get(id)
-			changes, _ := s.syncSubs(sess, conn.Subscriptions, false)
+			changes, _, _ := s.syncSubs(sess, conn.Subscriptions, false)
 			for _, ch := range changes {
 				if isClientEventFilter(ch.Filter) {
 					s.logTopic(LogClient, LogInfo, ch.Filter, ch.describe())
@@ -212,10 +212,10 @@ func (a *App) ListenClientEvents(id string, on bool) error {
 		return fmt.Errorf("连接还没有建立")
 	}
 	conn, _ := a.store.Get(id)
-	changes, err := s.syncSubs(sess, conn.Subscriptions, true)
+	changes, _, err := s.syncSubs(sess, conn.Subscriptions, true)
 	if err != nil {
 		// 订不上：把刚替用户订上的那两个主题退掉，不留下一份不完整的监听
-		_, _ = s.syncSubs(sess, conn.Subscriptions, false)
+		_, _, _ = s.syncSubs(sess, conn.Subscriptions, false)
 		s.log(LogClient, LogFault, "监听客户端上下线事件失败："+err.Error())
 		return fmt.Errorf("Broker 不支持订阅客户端上下线事件: %w", err)
 	}

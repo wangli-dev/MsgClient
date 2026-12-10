@@ -327,6 +327,11 @@ func normalize(c *Connection) {
 	if c.MQTT.Version == "" {
 		c.MQTT.Version = "3.1.1"
 	}
+	if c.KeepHistory == nil {
+		// 旧配置里没有这个字段：历史保存到本地默认开着，第一次保存配置后字段就落盘了
+		on := true
+		c.KeepHistory = &on
+	}
 	if c.MQTT.KeepAlive == 0 {
 		c.MQTT.KeepAlive = 30
 	}

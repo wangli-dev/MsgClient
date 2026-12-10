@@ -7,12 +7,14 @@ import { ConnPopover } from './components/ConnPopover'
 import { HomeView } from './components/HomeView'
 import { SettingsDialog } from './components/SettingsDialog'
 import { SessionView } from './components/SessionView'
+import { SpecDialog } from './components/SpecDialog'
 import { ConnHoverCard } from './components/ConnectionList'
 import { Icon } from './components/Icon'
 import { ConfirmHost, HoverCard, IconButton, useHoverAnchor } from './components/ui'
+import { fmtBytes, fmtNum, fmtRate } from './format'
 import { focusSearch } from './search'
 import { useStore } from './store'
-import type { Layout } from './types'
+import type { Connection, Layout } from './types'
 
 /** App 是整个界面。 */
 export default function App() {
@@ -24,6 +26,7 @@ export default function App() {
   const settingsOpen = useStore((s) => s.settingsOpen)
   const theme = useStore((s) => s.theme)
   const toasts = useStore((s) => s.toasts)
+  const specDialog = useStore((s) => s.specDialog)
   const setActiveTab = useStore((s) => s.setActiveTab)
   const closeTab = useStore((s) => s.closeTab)
   const newTab = useStore((s) => s.newTab)
@@ -31,6 +34,7 @@ export default function App() {
   const saveLayout = useStore((s) => s.saveLayout)
   const setEditing = useStore((s) => s.setEditing)
   const setSettingsOpen = useStore((s) => s.setSettingsOpen)
+  const setSpecDialog = useStore((s) => s.setSpecDialog)
 
   useEffect(() => {
     void init()
@@ -121,8 +125,11 @@ export default function App() {
             </button>
           </div>
         )}
+        {/* 页签栏右边原来有一小块“连接 几条连着/总数、页签几个”的概况：数字对使用没有帮助，去掉了（用户 2026-12-10） */}
         {tabs.length === 0 && <span className="spacer" />}
         {/* 新建连接的加号在会话页面最左边的图标栏上（连接图标下面）；一个页签都没打开时，连接列表自己的工具栏上有“新建连接” */}
+        {/* 翻译规范是全局的（按主题匹配），入口放在顶栏：导入协议规范、管理规范库 */}
+        <IconButton icon="translate" title="翻译规范：导入协议规范、管理规范库（按主题匹配，所有连接都生效）" onClick={() => setSpecDialog({ tab: 'library', nonce: Date.now() })} />
         <IconButton
           icon={theme === 'dark' ? 'sun' : 'moon'}
           title={theme === 'dark' ? '切换到浅色' : '切换到深色'}
@@ -141,8 +148,10 @@ export default function App() {
         )}
       </div>
 
+      <StatusBar />
       {editing && <ConnectionDialog key={editing.id || 'new'} conn={editing} onClose={() => setEditing(null)} />}
       {settingsOpen && <SettingsDialog onClose={() => setSettingsOpen(false)} />}
+      {specDialog && <SpecDialog key={specDialog.nonce} initial={specDialog} onClose={() => setSpecDialog(null)} />}
       {/* 各处的确认框都由它来弹 */}
       <ConfirmHost />
 
@@ -175,6 +184,8 @@ function Tab({ id, name, icon, color, active, onPick, onClose }: TabProps) {
   return (
     <>
       <div className={'tab' + (active ? ' is-active' : '') + ` tab-${state}`} onClick={onPick} {...hover.bind}>
+        {/* 红绿灯：绿=连着，黄=连接中/重连中，红=断开或出错。空白页签没有连接，不点灯 */}
+        {conn && <i className={'tab-dot tab-dot-' + state} title={state === 'connected' ? '已连接' : state === 'connecting' ? '连接中' : state === 'reconnecting' ? '重连中' : '已断开'} />}
         <span className="tab-name ellipsis">{name}</span>
         <button
           type="button"
@@ -195,5 +206,75 @@ function Tab({ id, name, icon, color, active, onPick, onClose }: TabProps) {
         </HoverCard>
       )}
     </>
+  )
+}
+
+
+/** 连接的接入点地址，按协议取第一个能写的字段，放在状态栏里一眼看到连的是哪。 */
+function connAddr(c: Connection): string {
+  switch (c.protocol) {
+    case 'mqtt':
+      return c.mqtt?.broker ?? ''
+    case 'ws':
+      return c.ws?.url ?? ''
+    case 'kafka':
+      return (c.kafka?.brokers ?? []).join(',')
+    case 'redis':
+      return c.redis?.address ?? ''
+    case 'rabbitmq':
+      return c.rabbitmq?.url ?? ''
+    case 'rocketmq':
+      return (c.rocketmq?.namesrv ?? []).join(',')
+    case 'serial':
+      return c.serial?.port ?? ''
+    case 'modbus':
+      return c.modbus?.address || c.modbus?.serial?.port || ''
+    default:
+      return ''
+  }
+}
+
+/** StatusBar 是窗口底部的状态栏：当前页签的状态、接入点、订阅数、运行数据和错误信息。
+ *  最左边原来还有“连接几条 · 在线几条”：这两个数对使用没有帮助，去掉了（用户 2026-12-10）。 */
+function StatusBar() {
+  const connections = useStore((s) => s.connections)
+  const activeTab = useStore((s) => s.activeTab)
+  const states = useStore((s) => s.sessionStates)
+  const stats = useStore((s) => (activeTab ? s.sessionStats[activeTab] : undefined))
+  const active = connections.find((c) => c.id === activeTab) ?? null
+  const info = active ? states[active.id] : undefined
+  const st = stats?.store
+  const historyPct = st ? Math.max(st.budgetMsgs > 0 ? (st.usedMsgs / st.budgetMsgs) * 100 : 0, st.maxBytes > 0 ? (st.usedBytes / st.maxBytes) * 100 : 0) : 0
+  const stateText = info?.state === 'connected' ? '已连接' : info?.state === 'connecting' ? '连接中' : info?.state === 'reconnecting' ? '重连中' : '已断开'
+  return (
+    <div className="statusbar">
+      {active && (
+        <>
+          <span className="statusbar-item ellipsis" title={active.name}>
+            {active.name}
+          </span>
+          <span className={'statusbar-item statusbar-state is-' + (info?.state ?? 'connecting')}>{stateText}</span>
+          <span className="statusbar-sep" />
+          <span className="statusbar-item mono ellipsis" title={`协议 ${active.protocol}，接入点 ${connAddr(active)}`}>
+            {active.protocol} {connAddr(active)}
+          </span>
+          <span className="statusbar-item" title="这条连接保存的订阅数">订阅 {active.subscriptions?.length ?? 0}</span>
+          {stats && (
+            <>
+              <span className="statusbar-item" title="最近一秒收到的消息数">速率 {fmtRate(stats.pipe?.rate ?? 0)}</span>
+              <span className="statusbar-item" title="这条连接一共收到的消息数">收到 {fmtNum(stats.total ?? 0)}</span>
+              <span className="statusbar-item" title="收到过消息的主题数">主题 {fmtNum(stats.leaves ?? 0)}</span>
+              <span className="statusbar-item" title={`历史里存着 ${fmtNum(st?.usedMsgs ?? 0)} 条、${fmtBytes(st?.usedBytes ?? 0)}`}>历史 {Math.round(Math.min(100, historyPct))}%</span>
+            </>
+          )}
+        </>
+      )}
+      <span className="spacer" />
+      {info?.error && (
+        <span className="statusbar-error ellipsis" title={info.error}>
+          {info.error}
+        </span>
+      )}
+    </div>
   )
 }
