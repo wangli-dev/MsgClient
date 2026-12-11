@@ -10,7 +10,7 @@ import { useStore } from '../store'
 import { type FieldInfo, type FieldPoint, type FieldStat, type NodeInfo, type TopicSpec, type TopicStats, type TransField } from '../types'
 import { Icon } from './Icon'
 import { TrendChart } from './TrendChart'
-import { Button, IconButton, SegTabs } from './ui'
+import { Button, IconButton, SegTabs, Select } from './ui'
 
 interface Props {
   connId: string
@@ -169,22 +169,72 @@ function buildFieldTree(list: FieldInfo[]): FieldNode {
   return root
 }
 
-/** VRow 是画出来的一行：树上的哪个节点、在第几层、属于第几个顶层分组。 */
+/** 字段名的排序（2026-12-11 用户：统计支持按字段名称排序）：default 是清单本来的顺序（按路径），az、za 是按名称升序、降序。 */
+type FieldSort = 'default' | 'az' | 'za'
+
+/** 比较两个字段名：不分大小写，数字按数值比（item2 排在 item10 前面）；读起来一样时按原文字节序，保证结果稳定。 */
+function compareNames(a: string, b: string): number {
+  const c = a.localeCompare(b, 'en', { numeric: true, sensitivity: 'base' })
+  return c !== 0 ? c : a < b ? -1 : a > b ? 1 : 0
+}
+
+/** sortTree 把每一层里的字段按名称排好：只换同一层里的先后，层级不变。 */
+function sortTree(root: FieldNode, sort: FieldSort): FieldNode {
+  if (sort === 'default') return root
+  const walk = (n: FieldNode): FieldNode => ({ ...n, kids: n.kids.map(walk).sort((a, b) => (sort === 'za' ? -compareNames(a.name, b.name) : compareNames(a.name, b.name))) })
+  return walk(root)
+}
+
+/** VRow 是画出来的一行：树上的哪个节点、在第几层、属于第几个顶层分组。
+ *  chips 是同行展示时排在这一行里的叶子字段（这个节点的子字段里没有下级的那些）；bare 为真时这一行只有横排、不写名字（根那一行）。 */
 interface VRow {
   node: FieldNode
   depth: number
   top: number
+  chips?: FieldNode[]
+  bare?: boolean
+  /** 逐行模式里对象/数组的收尾那一行（照格式化视图的样子） */
+  close?: boolean
 }
 
-/** flattenTree 按展开的状态把树摊成一行一行。open 为真时不管收没收起全部列出来（过滤字段的时候用）。 */
-function flattenTree(root: FieldNode, closed: Set<string>, open: boolean): VRow[] {
+/** flattenTree 按展开的状态把树摊成一行一行。open 为真时不管收没收起全部列出来（过滤字段的时候用）。
+ *  flat 为真时同行展示：一个节点的叶子字段排在它自己那一行的横排里（见 VRow.chips），只有还带下级的子节点各自成行。
+ *  flat 为假时逐行展示，照详情“格式化”视图的样子：最外面一层也画出来（{ 或 [ 开头、} 或 ] 收尾），
+ *  每一级每个字段各占一行——叶子字段也要有自己的行，不然第二级展不开（2026-12-11 用户）。 */
+function flattenTree(root: FieldNode, closed: Set<string>, open: boolean, flat: boolean): VRow[] {
   const out: VRow[] = []
-  if (root.leaf || root.array) out.push({ node: root, depth: 0, top: 0 })
+  // 一个节点名下的叶子字段。收起了的节点连横排一起收；只有叶子字段的节点没有可点的箭头，横排就一直留着
+  const chipsOf = (n: FieldNode): FieldNode[] => {
+    if (!flat) return []
+    const hasBranch = n.kids.some((k) => k.kids.length > 0)
+    if (hasBranch && !open && closed.has(n.path)) return []
+    return n.kids.filter((k) => k.kids.length === 0)
+  }
+  if (flat) {
+    const base = root.leaf || root.array ? 1 : 0
+    if (root.leaf || root.array) out.push({ node: root, depth: 0, top: 0, chips: chipsOf(root) })
+    else if (chipsOf(root).length > 0) out.push({ node: root, depth: 0, top: 0, chips: chipsOf(root), bare: true })
+    const walk = (n: FieldNode, depth: number, top: number) => {
+      out.push({ node: n, depth, top, chips: chipsOf(n) })
+      if (!(open || !closed.has(n.path))) return
+      for (const k of n.kids) if (k.kids.length > 0) walk(k, depth + 1, top)
+    }
+    root.kids.forEach((k, i) => {
+      if (k.kids.length === 0) return
+      walk(k, base, base + i)
+    })
+    return out
+  }
+  // 逐行：最外面一层一行，子字段各一行，收尾一行
+  out.push({ node: root, depth: 0, top: 0 })
   const walk = (n: FieldNode, depth: number, top: number) => {
     out.push({ node: n, depth, top })
-    if (open || !closed.has(n.path)) n.kids.forEach((k) => walk(k, depth + 1, top))
+    if (!(open || !closed.has(n.path))) return
+    n.kids.forEach((k) => walk(k, depth + 1, top))
+    if (n.kids.length > 0) out.push({ node: n, depth, top, close: true })
   }
-  root.kids.forEach((k, i) => walk(k, root.leaf || root.array ? 1 : 0, (root.leaf || root.array ? 1 : 0) + i))
+  root.kids.forEach((k, i) => walk(k, 1, 1 + i))
+  if (root.kids.length > 0) out.push({ node: root, depth: 0, top: 0, close: true })
   return out
 }
 
@@ -207,6 +257,20 @@ function ancestorsOf(path: string): string[] {
   }
   out.pop()
   return out
+}
+
+/** JsonValue 照格式化视图的样子写一个字段的最新值：字符串带引号、按类型着色，太长的截短（完整值在提示里）。 */
+function JsonValue({ info }: { info: FieldInfo }) {
+  const t = (info.types ?? [])[0]
+  const cls = t === 'number' ? 'j-number' : t === 'bool' ? 'j-bool' : t === 'null' ? 'j-null' : 'j-string'
+  let text = info.sample ?? ''
+  if (t === 'string') text = '"' + text + '"'
+  if (text.length > 60) text = text.slice(0, 60) + '…'
+  return (
+    <span className={cls + ' frow-json-val'} title={info.sample || '(空)'}>
+      {text === '' ? '(空)' : text}
+    </span>
+  )
 }
 
 /** 类型徽标：一个字母（number→N、string→S），title 里有全称。 */
@@ -248,10 +312,25 @@ export function StatsPanel({ connId, node, want, head, tail }: Props) {
   const [closed, setClosed] = useState<Set<string>>(() => new Set())
   // 鼠标正停在哪个分组上（它的路径）：名下的字段整组高亮
   const [hover, setHover] = useState('')
-  // 同一个对象里的字段同行展示（2026-12-11 用户）：开着时树枝节点名下只有叶子字段的不再展开一层，叶子排成一横排
-  const [flat, setFlat] = useState(() => localStorage.getItem('msgclient.statsFlat') === '1')
+  // 同一个对象里的字段一行展示多个（2026-12-11 用户）：开着时树枝节点名下只有叶子字段的不再一层一个，
+  // 叶子排成一横排、放不下折行。默认开着，不要的可以关
+  const [flat, setFlat] = useState(() => localStorage.getItem('msgclient.statsFlat') !== '0')
   // 字段名的中文翻译显不显示（2026-12-11 用户）。默认显示
   const [showTrans, setShowTrans] = useState(() => localStorage.getItem('msgclient.statsTrans') !== '0')
+  // 字段名怎么排（2026-12-11 用户）：清单本来的顺序、按名称升序、降序。记在本机
+  const [sort, setSort] = useState<FieldSort>(() => {
+    const v = localStorage.getItem('msgclient.statsSort')
+    return v === 'az' || v === 'za' ? v : 'default'
+  })
+  const pickSort = (v: string) => {
+    const next = v === 'az' || v === 'za' ? v : 'default'
+    setSort(next)
+    try {
+      localStorage.setItem('msgclient.statsSort', next)
+    } catch {
+      // 存不下就算了
+    }
+  }
   // 这个主题名下的字段在翻译规范里的中文名和取值对照
   const [spec, setSpec] = useState<TopicSpec | null>(null)
   // 图表显示与否。收起图表可以把高度让给下面的字段清单
@@ -485,8 +564,8 @@ export function StatsPanel({ connId, node, want, head, tail }: Props) {
     [all, q, names],
   )
   // 字段树
-  const tree = useMemo(() => buildFieldTree(q === '' ? all : shownFields), [all, shownFields, q])
-  const rows = useMemo(() => flattenTree(tree, closed, q !== ''), [tree, closed, q])
+  const tree = useMemo(() => sortTree(buildFieldTree(q === '' ? all : shownFields), sort), [all, shownFields, q, sort])
+  const rows = useMemo(() => flattenTree(tree, closed, q !== '', flat), [tree, closed, q, flat])
   const pickedSet = useMemo(() => new Set(picked), [picked])
   const numericCount = fields.filter((f) => f.isNum && (f.points?.length ?? 0)).length
 
@@ -593,12 +672,25 @@ export function StatsPanel({ connId, node, want, head, tail }: Props) {
             <Button onClick={() => setMany(all.filter((f) => (f.types ?? []).includes('number')).map((f) => f.path), true)}>数值字段</Button>
             <Button onClick={() => setMany(all.map((f) => f.path), true)}>全部字段</Button>
             <IconButton icon="broom" title="清空勾选" disabled={picked.length === 0} onClick={() => setPicked([])} />
-            <span className="spacer" />
-            <div className="inline-filter">
-              <Icon name="search" size={13} />
-              <input className="input" placeholder="过滤字段或中文名…" value={query} onChange={(e) => setQuery(e.target.value)} />
-              {query && <IconButton icon="close" title="清除" onClick={() => setQuery('')} />}
-            </div>
+            <i className="pick-sep" />
+            {/* 显示方式的一组挨在一起（2026-12-11 用户：换行展示的按钮要在一起，不要两边对齐）：
+                逐行/同行做成带字的切换，翻译也是带字的开关，后面跟着全部展开、收起、重新列 */}
+            <SegTabs<'row' | 'flat'>
+              value={flat ? 'flat' : 'row'}
+              onChange={(v) => setFlatPref(v === 'flat')}
+              items={[
+                { value: 'row', label: '逐行', title: '一个字段一行，按层级缩进（上一版的样式）' },
+                { value: 'flat', label: '同行', title: '同一个对象下的字段一行排多个，放不下折行' },
+              ]}
+            />
+            <Button icon="translate" active={showTrans} title="显示字段名的中文翻译（来自翻译规范）" onClick={() => setShowTransPref(!showTrans)}>
+              翻译
+            </Button>
+            <Select className="input input-sm stats-sort" title="字段名排序：按清单本来的顺序，或者按名称升序、降序。只换同一层里字段的先后" value={sort} onChange={pickSort}>
+              <option value="default">不排序</option>
+              <option value="az">A→Z</option>
+              <option value="za">Z→A</option>
+            </Select>
             {q === '' && (
               <>
                 <IconButton icon="unfold" title="全部展开" onClick={() => setAllOpen(true)} />
@@ -606,9 +698,11 @@ export function StatsPanel({ connId, node, want, head, tail }: Props) {
               </>
             )}
             <IconButton icon="refresh" title="用现在的消息重新列一遍字段" disabled={loadingSchema} onClick={() => void loadSchema()} />
-            {/* 同行展示和字段名翻译（2026-12-11 用户）：两个显示开关，选择记在本机 */}
-            <IconButton icon="layers" active={flat} title="同行展示：同一个对象里全是叶子字段时排成一横排，不再一层占一行。点一下切换" onClick={() => setFlatPref(!flat)} />
-            <IconButton icon="translate" active={showTrans} title="显示字段名的中文翻译（来自翻译规范）。点一下切换" onClick={() => setShowTransPref(!showTrans)} />
+            <div className="inline-filter">
+              <Icon name="search" size={13} />
+              <input className="input" placeholder="过滤字段或中文名…" value={query} onChange={(e) => setQuery(e.target.value)} />
+              {query && <IconButton icon="close" title="清除" onClick={() => setQuery('')} />}
+            </div>
           </div>
           <div className="stats-body">
             {note && <div className="empty small stats-pad">{note}</div>}
@@ -622,103 +716,137 @@ export function StatsPanel({ connId, node, want, head, tail }: Props) {
             )}
             {!note && (
               <div className="ftree" onMouseLeave={leaveHover}>
-                {rows.map(({ node: n, depth, top }, i) => {
-                  // 同行展示（2026-12-11 用户）：这个节点名下全是叶子字段（没有更深一层、没有数组）时，
-                  // 不再单独占一行下面挂一行行，而是它自己名字在前面、叶子字段排成一横排，放不下折行
-                  const flatHere = flat && n.kids.length > 0 && !n.array && n.kids.every((k) => k.kids.length === 0 && !k.array && k.leaf)
-                  // 这一行是不是正停在的那个分组的成员：是的话整行高亮，它到分组之间的缩进线也换成强调色
+                {rows.map(({ node: n, depth, top, chips = [], bare, close }, i) => {
+                  // 同行展示：这个节点的叶子字段排在它这一行的横排里（chips）；bare 的那一行只有横排（根名下的顶层字段）
+                  const flatHere = chips.length > 0
+                  const branches = flat ? n.kids.filter((k) => k.kids.length > 0) : n.kids
                   const kin = inHover(n.path)
                   const kinHead = kin && n.path === hover
                   const mine = n.leaf ? pickedSet.has(n.leaf.path) : false
                   const mineCount = leafPaths(n).filter((p) => pickedSet.has(p)).length
                   const on = mineCount > 0
-                  // 中文名：叶子字段按它的路径查；中间的节点按“路径[]”查（规范里数组就是这样写的）
                   const tname = n.leaf ? names?.[n.leaf.path]?.name : names?.[n.path + (n.array ? '[]' : '')]?.name
-                  const closedHere = n.kids.length > 0 && closed.has(n.path)
+                  const closedHere = branches.length > 0 && closed.has(n.path)
+                  const branchTotal = branches.reduce((sum, k) => sum + k.total, 0)
+                  const isRoot = n.path === ''
+                  const topDepth = flat ? (tree.leaf || tree.array ? 1 : 0) : 1
                   return (
-                    <Fragment key={n.path || '$'}>
+                    <Fragment key={(close ? 'c:' : '') + (n.path || '$')}>
                       <div
                         className={
                           'frow' +
-                          (i % 2 === 1 ? ' is-odd' : '') +
+                          (i % 2 === 1 && !flatHere ? ' is-odd' : '') +
                           (on ? ' is-on' : '') +
                           (kin ? ' is-kin' : '') +
                           (kinHead ? ' is-kin-head' : '') +
-                          (top > 0 && depth === (tree.leaf || tree.array ? 1 : 0) ? ' is-top' : '') +
+                          (top > 0 && depth === topDepth ? ' is-top' : '') +
                           (n.leaf && detail === n.leaf.path ? ' is-detail' : '') +
-                          (flatHere ? ' is-flat' : '')
+                          (flatHere ? ' is-flat' : '') +
+                          (!flat ? ' is-json' : '') +
+                          (close ? ' is-brace' : '')
                         }
                         style={{ '--depth': depth } as CSSProperties}
                         data-path={n.leaf ? n.leaf.path : n.path}
-                        title={n.leaf ? `${n.leaf.path}\n最近的消息里出现 ${fmtNum(n.leaf.count)} 次，最新一次的值：${n.leaf.sample || '(空)'}\n点字段名看明细` : n.path}
+                        title={close || bare ? undefined : n.leaf ? `${n.leaf.path}\n最近的消息里出现 ${fmtNum(n.leaf.count)} 次，最新一次的值：${n.leaf.sample || '(空)'}\n点字段名看明细` : n.path}
                         onMouseEnter={() => {
-                          // 停在带下级的行上：它名下的字段整组高亮。移到别的分组的字段上时，上一组的高亮收掉
+                          if (bare || close) return
                           if (n.kids.length > 0) setHover(n.path)
                           else if (!inHover(n.path)) setHover('')
                         }}
                       >
-                        {/* 缩进线：每深一层一条，竖着贯穿这一行，上下行连起来。正停在的分组那一条用强调色 */}
-                        <span className="frow-guides" aria-hidden="true">
-                          {Array.from({ length: depth }, (_, d) => (
-                            <i key={d} className={kin && d + 1 === hover.split('.').length ? 'is-group' : ''} style={{ left: 16 + d * 16 }} />
-                          ))}
-                        </span>
-                        {!flatHere && (
-                          <button
-                            type="button"
-                            className={'frow-twisty' + (n.kids.length === 0 ? ' is-empty' : '')}
-                            title={n.kids.length === 0 ? undefined : closedHere ? '展开' : '收起'}
-                            tabIndex={-1}
-                            onClick={(e) => {
-                              e.stopPropagation()
-                              if (n.kids.length > 0) toggleOpen(n.path)
-                            }}
-                          >
-                            {n.kids.length > 0 && <Icon name={closedHere ? 'chevronRight' : 'chevronDown'} size={12} />}
-                          </button>
+                        {!bare && (
+                          <>
+                            {/* 缩进线：每深一层一条，竖着贯穿这一行，上下行连起来。正停在的分组那一条用强调色 */}
+                            <span className="frow-guides" aria-hidden="true">
+                              {Array.from({ length: depth }, (_, d) => (
+                                <i key={d} className={kin && d + 1 === hover.split('.').length ? 'is-group' : ''} style={{ left: 16 + d * 24 }} />
+                              ))}
+                            </span>
+                            {!close && (
+                              <>
+                                <button
+                                  type="button"
+                                  className={'frow-twisty' + (branches.length === 0 ? ' is-empty' : '')}
+                                  title={branches.length === 0 ? undefined : closedHere ? '展开' : '收起'}
+                                  tabIndex={-1}
+                                  onClick={(e) => {
+                                    e.stopPropagation()
+                                    if (branches.length > 0) toggleOpen(n.path)
+                                  }}
+                                >
+                                  {branches.length > 0 && <Icon name={closedHere ? 'chevronRight' : 'chevronDown'} size={12} />}
+                                </button>
+                                <input
+                                  type="checkbox"
+                                  checked={n.leaf ? mine : mineCount === n.total && mineCount > 0}
+                                  ref={(el) => {
+                                    if (el) el.indeterminate = mineCount > 0 && mineCount < n.total
+                                  }}
+                                  onClick={(e) => e.stopPropagation()}
+                                  onChange={(e) => toggleNode(n, e.target.checked)}
+                                />
+                              </>
+                            )}
+                            {close ? (
+                              <span className="j-punct frow-json-brace">{n.array ? ']' : '}'}</span>
+                            ) : !flat ? (
+                              /* 逐行：照格式化视图的样子写 "键": 值，只是前面多一个勾选框（2026-12-11 用户） */
+                              <span className="frow-json">
+                                {isRoot ? (
+                                  tree.leaf ? <span className="j-punct">$: </span> : <span className="j-punct">{tree.array ? '[' : '{'}</span>
+                                ) : (
+                                  <>
+                                    <span
+                                      className="j-key frow-json-key"
+                                      title={n.leaf ? n.leaf.path : n.path}
+                                      onClick={(e) => {
+                                        e.preventDefault()
+                                        if (n.leaf) toggleDetail(n.leaf.path)
+                                        if (branches.length > 0) toggleOpen(n.path)
+                                      }}
+                                    >
+                                      "{n.name}"
+                                    </span>
+                                    <span className="j-punct">: </span>
+                                    {n.leaf ? <JsonValue info={n.leaf} /> : <span className="j-punct">{n.array ? '[' : '{'}</span>}
+                                  </>
+                                )}
+                                {isRoot && tree.leaf && <JsonValue info={tree.leaf} />}
+                              </span>
+                            ) : (
+                              <span
+                                className={'frow-name' + (n.kids.length === 0 ? ' mono' : '') + (tname ? ' has-name' : '')}
+                                title={n.leaf ? n.leaf.path : n.path}
+                                onClick={(e) => {
+                                  e.preventDefault()
+                                  if (n.leaf) toggleDetail(n.leaf.path)
+                                  if (branches.length > 0) toggleOpen(n.path)
+                                }}
+                              >
+                                {isRoot ? (tree.array ? '(数组元素)' : '(载荷本身)') : n.name}
+                              </span>
+                            )}
+                            {!close && showTrans && tname && <span className="frow-tname">{tname}</span>}
+                            {!close && flat && n.array && <span className="frow-array" title="数组：每个元素里都有下面的字段，统计时所有元素合在一起">数组</span>}
+                            {!close && !flat && n.leaf && <TypeTags types={n.leaf.types} />}
+                            {!close && branches.length > 0 && <span className="muted small frow-count">{flat ? branchTotal : n.total} 项</span>}
+                          </>
                         )}
-                        <input
-                          type="checkbox"
-                          checked={n.leaf ? mine : mineCount === n.total && mineCount > 0}
-                          ref={(el) => {
-                            if (el) el.indeterminate = mineCount > 0 && mineCount < n.total
-                          }}
-                          onClick={(e) => e.stopPropagation()}
-                          onChange={(e) => toggleNode(n, e.target.checked)}
-                        />
-                        <span
-                          className={'frow-name' + (n.kids.length === 0 && !flatHere ? ' mono' : '') + (tname ? ' has-name' : '')}
-                          title={n.leaf ? n.leaf.path : n.path}
-                          onClick={(e) => {
-                            // 点名字：是字段就看明细（不勾选，勾选用前面的框）；带下级的展开或收起
-                            e.preventDefault()
-                            if (n.leaf) toggleDetail(n.leaf.path)
-                            if (n.kids.length > 0) toggleOpen(n.path)
-                          }}
-                        >
-                          {n.path === '' ? (tree.array ? '(数组元素)' : '(载荷本身)') : n.name}
-                        </span>
-                        {showTrans && tname && <span className="frow-tname">{tname}</span>}
-                        {n.array && <span className="frow-array" title="数组：每个元素里都有下面的字段，统计时所有元素合在一起">数组</span>}
-                        {!flatHere && n.leaf && <TypeTags types={n.leaf.types} />}
-                        {n.kids.length > 0 && !flatHere && <span className="muted small frow-count">{n.total} 项</span>}
-                        {/* 同行展示：叶子字段排成一横排，勾选框和名字各是一组，放不下折行 */}
+                        {/* 同行展示：这个对象的字段块在下面，缩进一层、带自己的缩进线 */}
                         {flatHere && (
-                          <span className="frow-flat">
-                            {n.kids.map((k) => {
+                          <span className={'frow-flat' + (bare ? ' is-root' : '')}>
+                            {chips.map((k) => {
                               const kt = k.leaf ? names?.[k.leaf.path]?.name : undefined
                               const kOn = pickedSet.has(k.leaf?.path ?? '')
+                              const kDetail = !!k.leaf && detail === k.leaf.path
                               return (
-                                <label key={k.name} className={'frow-flat-item' + (kOn ? ' is-on' : '')} title={`${k.leaf?.path ?? k.name}\n${kt ?? ''}`}>
-                                  <input
-                                    type="checkbox"
-                                    checked={kOn}
-                                    onChange={(e) => toggleNode(k, e.target.checked)}
-                                  />
+                                <label key={k.name} className={'frow-flat-item' + (kOn ? ' is-on' : '') + (kDetail ? ' is-detail' : '')} title={`${k.leaf?.path ?? k.name}\n最近的消息里出现 ${fmtNum(k.leaf?.count ?? 0)} 次，最新一次的值：${k.leaf?.sample || '(空)'}\n点字段名看明细`}>
+                                  <input type="checkbox" checked={kOn} onChange={(e) => toggleNode(k, e.target.checked)} />
                                   <span className="mono frow-flat-name" onClick={() => k.leaf && toggleDetail(k.leaf.path)}>
                                     {k.name}
                                   </span>
                                   {showTrans && kt && <span className="frow-tname">{kt}</span>}
+                                  {k.array && <span className="frow-array">数组</span>}
                                   <TypeTags types={k.leaf?.types} />
                                 </label>
                               )
@@ -726,7 +854,8 @@ export function StatsPanel({ connId, node, want, head, tail }: Props) {
                           </span>
                         )}
                       </div>
-                      {n.leaf && detail === n.leaf.path && <div className="stat-detail" style={{ '--depth': depth } as CSSProperties}>{detailOf(n.leaf.path)}</div>}
+                      {n.leaf && !bare && !close && detail === n.leaf.path && <div className="stat-detail" style={{ '--depth': depth } as CSSProperties}>{detailOf(n.leaf.path)}</div>}
+                      {flatHere && chips.map((k) => (k.leaf && detail === k.leaf.path ? <div key={k.leaf.path} className="stat-detail" style={{ '--depth': depth } as CSSProperties}>{detailOf(k.leaf.path)}</div> : null))}
                     </Fragment>
                   )
                 })}

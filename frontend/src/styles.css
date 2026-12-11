@@ -25,6 +25,8 @@
   --ok: #22c55e;
   --warn: #f59e0b;
   --err: #ef4444;
+  /* 报错文字：比 --err 柔和一档，状态栏和工具栏上的说明用它，不刺眼（2026-12-11 用户） */
+  --err-text: #d99a9a;
   --j-key: #7ea9da;
   --j-string: #60ad7c;
   --j-number: #be9f38;
@@ -63,6 +65,7 @@
   --ok: #16a34a;
   --warn: #d97706;
   --err: #dc2626;
+  --err-text: #a8443a;
   --j-key: #1d4ed8;
   --j-string: #15803d;
   --j-number: #b45309;
@@ -345,7 +348,7 @@ pre {
 .statusbar-error {
   flex: 0 1 auto;
   min-width: 0;
-  color: var(--err);
+  color: var(--err-text);
 }
 
 /* 状态栏里当前连接的状态字：和页签红绿灯同一套颜色 */
@@ -392,30 +395,49 @@ pre {
   padding-left: 80px;
 }
 
-/* 右上角的窗口按钮：最小化、最大化或还原、关闭，贴着窗口的边 */
+/* 右上角的窗口按钮：最小化、最大化或还原、关闭，贴着窗口的边。
+   2026-12-11 用户先说 46 宽、通到顶栏上下边的太大，32×26 又说太小，40×30/图标 11 说“没有模块的关闭按钮大”：现在是 38×28、图标 16 */
 .caption {
   display: flex;
-  align-self: stretch;
-  margin-right: -10px;
+  align-items: center;
+  align-self: center;
+  gap: 1px;
+  margin-right: -8px;
 }
 
+/* 38×28、图标 16：比各个面板上的关闭按钮（26×26、图标 15）都大一号（2026-12-11 用户：
+   窗口三按钮没有模块的关闭按钮大，很奇怪）。按钮的方块不至于像系统默认的 46×通高那样一大块，图标是看得清的 */
 .caption-btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 46px;
+  width: 38px;
+  height: 28px;
+  padding: 0;
   border: 0;
-  border-radius: 0;
+  border-radius: 7px;
   background: transparent;
-  color: var(--fg);
+  color: var(--fg-1);
   cursor: default;
 }
 
 .caption-btn:hover {
-  background: rgba(128, 128, 128, 0.2);
+  background: var(--bg-3);
+  color: var(--fg);
 }
 
-.caption-btn.is-close:hover {
+/* 关闭那个平时就是红色：和各个面板上的收起、弹框上的关闭一个颜色 */
+.caption-btn.is-close {
+  color: #e5484d;
+}
+
+:root[data-theme='light'] .caption-btn.is-close {
+  color: #c42b1c;
+}
+
+/* 悬浮时红底白叉（写在浅色那条的后面：不然浅色主题下叉被改回红色，红底红叉看不见） */
+.caption-btn.is-close:hover,
+:root[data-theme='light'] .caption-btn.is-close:hover {
   background: #c42b1c;
   color: #ffffff;
 }
@@ -534,6 +556,26 @@ summary.btn {
 .icon-btn.is-active {
   color: var(--accent);
   background: var(--accent-soft);
+}
+
+/* 关闭和收起（面板右上角的叉、弹框右上角的叉）平时是红色（2026-12-11 用户）：一眼看得出是关掉东西的，
+   和窗口右上角的关闭一个颜色。悬浮时铺一层淡红，不铺实底 */
+.icon-btn.is-close {
+  color: #e5484d;
+}
+
+.icon-btn.is-close:hover {
+  background: rgba(229, 72, 77, 0.14);
+  color: #ff6b6f;
+}
+
+:root[data-theme='light'] .icon-btn.is-close {
+  color: #c42b1c;
+}
+
+:root[data-theme='light'] .icon-btn.is-close:hover {
+  background: rgba(196, 43, 28, 0.12);
+  color: #a81f12;
 }
 
 /* 主题后面的“复制”小图标：平时是次要文字的颜色，看得出在那儿，又不抢主题；停下来变亮，复制好了变成绿色的对勾 */
@@ -1192,9 +1234,17 @@ select.input:focus {
   flex: none;
   display: flex;
   justify-content: flex-end;
+  flex-wrap: wrap;
   gap: 8px;
   padding: 12px 20px;
   border-top: 1px solid var(--line);
+}
+
+/* 弹框窄了放不下时：左边那句说明自己占一行（放不下就截短），按钮整体靠右折到下一行，不会伸出去（2026-12-11 用户） */
+.dialog-foot > .muted.small {
+  flex: 1 1 200px;
+  min-width: 0;
+  align-self: center;
 }
 
 .icon-row {

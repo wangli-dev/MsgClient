@@ -339,6 +339,95 @@ function ResizeGrip({ onStart, onReset }: { onStart: (e: ReactMouseEvent<HTMLEle
   )
 }
 
+/** 分栏记住的左栏宽度的存放前缀，后面接各个分栏自己的名字（见 useSplit 的 key）。 */
+const SPLIT_KEY = 'msgclient.split.'
+
+/** 取出某个分栏上次拖出来的左栏宽度。没拖过，或者记下来的不是个正数，返回空。
+ *  legacy 是这个分栏以前用的存放键：新的键下还没有记录时读它，读到就挪到新的键下（升级后不用再拖一次）。 */
+function loadSplit(key: string, legacy?: string): number | null {
+  try {
+    const cur = Number(localStorage.getItem(SPLIT_KEY + key))
+    if (Number.isFinite(cur) && cur > 0) return cur
+    if (legacy) {
+      const old = Number(localStorage.getItem(legacy))
+      if (Number.isFinite(old) && old > 0) {
+        localStorage.setItem(SPLIT_KEY + key, String(old))
+        localStorage.removeItem(legacy)
+        return old
+      }
+    }
+    return null
+  } catch {
+    return null
+  }
+}
+
+/** 记下某个分栏的左栏宽度；传空表示清掉（回到默认宽度）。 */
+function saveSplit(key: string, width: number | null): void {
+  try {
+    if (width) localStorage.setItem(SPLIT_KEY + key, String(Math.round(width)))
+    else localStorage.removeItem(SPLIT_KEY + key)
+  } catch {
+    // 本机存不下就算了，不影响这次使用
+  }
+}
+
+/** useSplit 让弹框里左右两栏之间的边界可以拖着改（2026-12-11 用户：弹出框内的分栏的左右边界也要能修改）。
+ *  key 说的是哪个分栏；width 是左栏的默认宽度；min、max 是左栏最窄、最宽；right 是右栏至少留多少（左栏再宽也不能把它挤没，
+ *  弹框被拖窄时样式也按它给左栏封顶）。拖过之后宽度记在本机，下次打开还是这么宽。
+ *  返回的 style 给左栏，start、reset 给紧跟在左栏后面的 SplitHandle：分隔条靠“前一个元素”找左栏，两样必须紧挨着。
+ *  拖动的过程中直接改左栏的宽度，不经界面重画（清单里几百条规则时重画跟不上鼠标）。 */
+export function useSplit(key: string, width: number, min: number, max: number, right: number, legacy?: string) {
+  const [saved, setSaved] = useState<number | null>(() => loadSplit(key, legacy))
+  // 正在拖的时候量出来的宽度。拖动途中界面要是重画了，按它来，不会跳回拖之前的样子
+  const live = useRef<number | null>(null)
+
+  const start = (e: ReactMouseEvent<HTMLElement>) => {
+    const left = e.currentTarget.previousElementSibling as HTMLElement | null
+    const box = left?.parentElement
+    if (!left || !box) return
+    e.preventDefault()
+    // 以左栏的左缘为基准：光标的横坐标减去它就是新的宽度
+    const origin = left.getBoundingClientRect().left
+    // 上限：规定的最大宽度，同时不给右栏少于 right
+    const limit = Math.max(min, Math.min(max, box.clientWidth - right))
+    document.body.dataset.splitting = '1'
+    const move = (ev: MouseEvent) => {
+      live.current = clamp(ev.clientX - origin, min, limit)
+      left.style.width = `${live.current}px`
+    }
+    const up = () => {
+      document.removeEventListener('mousemove', move)
+      document.removeEventListener('mouseup', up)
+      delete document.body.dataset.splitting
+      const done = live.current
+      live.current = null
+      if (done !== null) {
+        setSaved(done)
+        saveSplit(key, done)
+      }
+    }
+    document.addEventListener('mousemove', move)
+    document.addEventListener('mouseup', up)
+  }
+
+  /** 双击分隔条：回到默认宽度，记下来的也清掉。 */
+  const reset = () => {
+    live.current = null
+    setSaved(null)
+    saveSplit(key, null)
+  }
+
+  const style: CSSProperties = { width: live.current ?? saved ?? width, maxWidth: `calc(100% - ${right}px)` }
+  return { style, start, reset }
+}
+
+/** SplitHandle 是弹框里左右两栏之间的分隔条，必须紧跟在左栏后面（见 useSplit）。
+ *  按住往左右拖改左栏的宽度，双击回到默认宽度。 */
+export function SplitHandle({ onStart, onReset, title }: { onStart: (e: ReactMouseEvent<HTMLElement>) => void; onReset: () => void; title?: string }) {
+  return <i className="split-handle" title={title ?? '拖动调整左右两栏的宽度；双击恢复默认'} onMouseDown={onStart} onDoubleClick={onReset} />
+}
+
 /** SelectOption 是 Select 里的一个选项。 */
 export interface SelectOption {
   value: string | number
@@ -438,7 +527,11 @@ export function Select({
             e.preventDefault()
             pick(shown[active])
           }
-          if (e.key === 'Escape') setOpen(false)
+          if (e.key === 'Escape') {
+            // 只收起列表：不让这一下 Esc 传到弹框上去把整个弹框关掉
+            e.stopPropagation()
+            setOpen(false)
+          }
         }}
       >
         <span className="select-value ellipsis">{current?.label}</span>
@@ -465,10 +558,11 @@ export function Select({
                     e.stopPropagation()
                     pick(shown[active])
                   }
-                  // Esc 给搜索框自己：先清词，再按一次才收起列表
-                  if (e.key === 'Escape' && query !== '') {
+                  // Esc 给搜索框自己：先清词，再按一次才收起列表；不管哪种都不传到弹框上去关弹框
+                  if (e.key === 'Escape') {
                     e.stopPropagation()
-                    setQuery('')
+                    if (query !== '') setQuery('')
+                    else setOpen(false)
                   }
                 }}
               />
@@ -519,7 +613,8 @@ export function Modal({
   // 按 Esc 关闭，和常见的对话框一样。下拉框展开着的时候 Esc 是给下拉框用的
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && (e.target as HTMLElement).tagName !== 'SELECT') onClose()
+      // 下拉列表开着的时候 Esc 是给下拉框的（收起列表），不要顺手把弹框也关掉
+      if (e.key === 'Escape' && !document.querySelector('.select.is-open') && (e.target as HTMLElement).tagName !== 'SELECT') onClose()
     }
     document.addEventListener('keydown', key)
     return () => document.removeEventListener('keydown', key)
@@ -538,7 +633,7 @@ export function Modal({
       <div className="modal is-resizable" ref={size.ref} style={{ ...size.style, ...drag.style }}>
         <div className="modal-head" onMouseDown={drag.onMouseDown} style={{ cursor: 'move' }}>
           <span>{title}</span>
-          <IconButton icon="close" title="关闭" onClick={onClose} />
+          <IconButton className="is-close" icon="close" title="关闭" onClick={onClose} />
         </div>
         <div className="modal-body">{children}</div>
         <ResizeGrip onStart={size.start} onReset={size.reset} />
@@ -1095,13 +1190,16 @@ export function SideModal<T extends string>({
 }) {
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && (e.target as HTMLElement).tagName !== 'SELECT') onClose()
+      // 下拉列表开着的时候 Esc 是给下拉框的（收起列表），不要顺手把弹框也关掉
+      if (e.key === 'Escape' && !document.querySelector('.select.is-open') && (e.target as HTMLElement).tagName !== 'SELECT') onClose()
     }
     document.addEventListener('keydown', key)
     return () => document.removeEventListener('keydown', key)
   }, [onClose])
   const drag = useDraggable()
   const size = useResizable(sizeKey ?? 'title:' + title, width)
+  // 左边导航列的宽度能拖（2026-12-11 用户：弹出框内的分栏的左右边界也要能修改），每个窗口各记各的
+  const split = useSplit('sideNav:' + (sizeKey ?? title), 150, 110, 320, 420)
 
   return (
     <div
@@ -1113,10 +1211,10 @@ export function SideModal<T extends string>({
       <div className="modal side-modal is-resizable" ref={size.ref} style={{ ...size.style, ...drag.style }}>
         <div className="modal-head" onMouseDown={drag.onMouseDown} style={{ cursor: 'move' }}>
           <span>{title}</span>
-          <IconButton icon="close" title="关闭" onClick={onClose} />
+          <IconButton className="is-close" icon="close" title="关闭" onClick={onClose} />
         </div>
         <div className="side-body">
-          <nav className="side-nav">
+          <nav className="side-nav" style={split.style}>
             {nav.map((n) => (
               <button key={n.value} type="button" className={'side-nav-item' + (n.value === value ? ' is-active' : '')} onClick={() => onChange(n.value)}>
                 {n.icon && <Icon name={n.icon} size={15} />}
@@ -1124,6 +1222,7 @@ export function SideModal<T extends string>({
               </button>
             ))}
           </nav>
+          <SplitHandle onStart={split.start} onReset={split.reset} />
           <div className="side-content">{children}</div>
         </div>
         {foot && <div className="dialog-foot">{foot}</div>}

@@ -22,13 +22,13 @@ export function CaptionButtons() {
   return (
     <div className="caption">
       <button type="button" className="caption-btn" title="最小化" onClick={() => void Window.Minimise()}>
-        <Icon name="minimise" size={8} />
+        <Icon name="minimise" size={16} />
       </button>
       <button type="button" className="caption-btn" title={maximised ? '向下还原' : '最大化'} onClick={() => void Window.ToggleMaximise()}>
-        <Icon name={maximised ? 'restore' : 'maximise'} size={8} />
+        <Icon name={maximised ? 'restore' : 'maximise'} size={16} />
       </button>
       <button type="button" className="caption-btn is-close" title="关闭" onClick={() => void Window.Close()}>
-        <Icon name="close" size={8} />
+        <Icon name="close" size={16} />
       </button>
     </div>
   )

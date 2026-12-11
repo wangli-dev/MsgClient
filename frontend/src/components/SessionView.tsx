@@ -401,18 +401,22 @@ export function SessionView({ connId }: { connId: string }) {
     }
     try {
       await svc.Subscribe(connId, f, qos)
-      await refresh()
     } catch (e) {
       toast(errMsg(e), 'error')
+    } finally {
+      // 订不上也要刷新：桌面端会把刚加的这条从保存的列表里撤掉，列表要跟着变
+      await refresh()
     }
   }
 
   const unsubscribe = async (filter: string) => {
     try {
       await svc.Unsubscribe(connId, filter)
-      await refresh()
     } catch (e) {
       toast(errMsg(e), 'error')
+    } finally {
+      // 退订报错也刷新：保存的列表里这条已经去掉了，芯片要跟着消失（2026-12-11 用户：订阅报错后删除不掉）
+      await refresh()
     }
   }
 
@@ -628,8 +632,9 @@ export function SessionView({ connId }: { connId: string }) {
       {!topicPane && <span className="main-pane-title">{CONN_PANE_LABEL[ui.pane] ?? ''}</span>}
     </>
   )
+  // 导出和收起包成一组：第一行放不下、要折行时两个一起折到下一行，不会把收起的叉单独甩出去（2026-12-11 用户：注意所有面板的换行问题）
   const tail: ReactNode = (
-    <>
+    <span className="topic-tail">
       {topicPane && (
         <Menu icon="download" title="导出消息">
           {selected && (
@@ -642,8 +647,8 @@ export function SessionView({ connId }: { connId: string }) {
           </button>
         </Menu>
       )}
-      <IconButton icon="close" title="收起这一列，改看概览" onClick={() => setUi(connId, { main: false })} />
-    </>
+      <IconButton className="is-close" icon="close" title="收起这一列，改看概览" onClick={() => setUi(connId, { main: false })} />
+    </span>
   )
 
   return (
@@ -749,7 +754,7 @@ export function SessionView({ connId }: { connId: string }) {
             disabled={state === 'connecting'}
             onClick={() => void toggleConnect()}
           >
-            <Icon name="power" size={15} />
+            <Icon name="power" size={13} />
             <span>{live ? '断开' : '连接'}</span>
           </button>
         </div>

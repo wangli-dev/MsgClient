@@ -10,7 +10,7 @@ import { useStore } from '../store'
 import { MSG_FIELDS, type MessageInfo, type NodeInfo } from '../types'
 import { TopicPath } from './bits'
 import { Icon } from './Icon'
-import { Select, ContextMenu, CopyButton, IconButton, Popover, Switch, type MenuItem } from './ui'
+import { Select, ContextMenu, CopyButton, IconButton, Menu, Popover, Switch, type MenuItem } from './ui'
 
 interface Props {
   connId: string
@@ -31,6 +31,13 @@ interface Props {
 
 /** 列表里最多留多少条，超过后最早的被挤出去。活跃主题的新消息不断追加，封在这里才不会越堆越多（2026-12-10 用户：最多 100 条）。 */
 const MAX_ITEMS = 100
+
+/** 消息的方向筛选。只画箭头，收起来是个不带边框的小菜单（2026-12-11 用户：顶部的按钮只要图标、挨紧一点，省出地方显示主题）。 */
+const DIRS: { id: Direction; label: string; icon: string }[] = [
+  { id: 'all', label: '全部', icon: 'arrowsBoth' },
+  { id: 'in', label: '只看收到的', icon: 'arrowDown' },
+  { id: 'out', label: '只看本机发出的', icon: 'arrowUp' },
+]
 /** 一屏先取多少条历史：默认最新的 100 条，“加载更早”每次再往前翻 100 条，不一次把几千条全搬进界面。 */
 const PAGE_SIZE = 100
 /** 字号能选的范围。 */
@@ -134,30 +141,9 @@ export const MessageList = memo(function MessageList({ connId, node, selectedSeq
   const lastSeq = useRef(0)
   const stick = useRef(true)
   const parentRef = useRef<HTMLDivElement>(null)
-  // 表头里“操作和状态”那一组（.msg-tools-tail）折到了第二行时，让它撑满这一行（暂停清空在左、条数收起在右）。
-  // 这个类由这里直接加减，不经 React 渲染：量之前必须先撤掉它（带着它这一组占满整行，量出来永远是“折行了”，抽屉拉宽也回不到一行）。
-  // 过滤框固定占第二行，第一行是主题、复制、方向、显示方式和这一组，所以量的是第一行里有没有折行
-  const toolsRef = useRef<HTMLDivElement>(null)
-  // 工具行的折法。够宽时是一整行：主题、复制、方向、显示方式、操作和状态（都在第一行），关键字过滤框自己占第二行。
-  // 第一行放不下时操作和状态那一组会折到第二行去：这时把这一组摊开，让过滤框插进第二行的中间
-  // （操作按钮 ｜ 过滤框 ｜ 条数、速率、收起），第二行就填满了，过滤框也还在第二行，不会掉到第三行去（2026-12-10 用户）。
-  // is-join 由这里直接加减，不经 React 渲染：量之前必须先撤掉它（摊开之后这一组就不成一整块了，量不出“折没折行”）
-  useEffect(() => {
-    const tools = toolsRef.current
-    const tail = tools?.querySelector<HTMLElement>('.msg-tools-tail')
-    if (!tools || !tail) return
-    const check = () => {
-      const first = tools.firstElementChild as HTMLElement | null
-      tools.classList.remove('is-join')
-      const wrapped = !!first && tail.offsetTop > first.offsetTop + 4
-      if (wrapped) tools.classList.add('is-join')
-    }
-    check()
-    const ro = new ResizeObserver(check)
-    ro.observe(tools)
-    ro.observe(tail)
-    return () => ro.disconnect()
-  }, [])
+  // 工具行的折法（2026-12-11 用户：搜索框单独一行，换行样式不对）：够宽时第一行是主题、复制、方向、显示方式、
+  // 操作和状态，关键字过滤框自己占第二行。第一行放不下时“操作和状态”整组折到第二行（暂停清空在左、速率在右），
+  // 过滤框仍然单独占一行——不再把过滤框插进操作和状态中间，那样窄的时候速率会一个人掉到第三行。
   // 换了主题、换了顺序就加一，之前发出的请求回来后对不上号就丢掉
   const gen = useRef(0)
   // 完整内容查找的代号：字敲得快时，先发出去的请求回来后对不上号就丢掉
@@ -528,18 +514,14 @@ export const MessageList = memo(function MessageList({ connId, node, selectedSeq
 
   return (
     <div className={'msg-panel' + (canMore ? ' has-more' : '')}>
-      <div className="msg-tools" ref={toolsRef}>
-        {/* 第一行：主题和复制 → 方向、显示方式 → 暂停、清空 → 条数、速率、收起，放不下时自动折行 */}
+      <div className="msg-tools">
+        {/* 第一行：主题占满剩下的宽度（能多显示一截主题），后面是复制、显示方式、速率；收起的叉固定在右上角。
+            按钮都不带边框、只留图标、图标大一点、挨着排（2026-12-11 用户） */}
+        <div className="msg-tools-row">
         <span className="panel-title msg-title" title={node ? `${node.full}\n本级 ${fmtNum(node.own)} 条，含下级 ${fmtNum(node.total)} 条` : undefined}>
           {node ? <TopicPath topic={node.full} className="ellipsis" /> : <span className="muted">未选择主题</span>}
         </span>
         {node && <CopyButton text={node.full} />}
-        {/* 方向和同类工具一样可以筛：全部、只看收到的、只看本机发出去的。收起来做成下拉，工具栏能省出地方 */}
-        <Select className="input input-sm msg-dir" align="right" title="显示哪些消息：全部、只显示收到的、只显示本机发出的" value={dir} onChange={(v) => setDir(v as Direction)}>
-          <option value="all">全部</option>
-          <option value="in">收到</option>
-          <option value="out">发出</option>
-        </Select>
         {/* 顺序、字段、内容、字号、内容行数，都放在这一个弹出面板里，改了就记下来。
             字段就是“显示哪些”的开关，和以前的“主题”“消息间隔”两个开关是一回事（那是它们的旧写法，已经并进来了） */}
         <Popover
@@ -589,34 +571,36 @@ export const MessageList = memo(function MessageList({ connId, node, selectedSeq
           </div>
           <ContentFields mode={pickModeTyped} pick={pickList} previews={fieldPreviews} onChange={(mode, list) => void saveSettings({ msgPickMode: mode, msgPick: list })} />
         </Popover>
-        {/* 操作和状态并成一组：暂停、清空在前，速率在后。条数不再显示（2026-12-11 用户：列表最多 100 条，“100”没有信息量），
-            速率挪到原来条数的位置；收起按钮单独固定在右上角，红色，不跟着折行 */}
-        <span className="msg-tools-tail">
-          <span className="msg-tools-act">
-            <IconButton icon={paused ? 'play' : 'pause'} active={paused} title={paused ? '继续接收新消息' : '暂停刷新，方便往上翻看'} onClick={() => setPaused((p) => !p)} />
-            <IconButton icon="broom" title="清空这个主题的消息" disabled={!node || node.total === 0} onClick={onClear} />
-          </span>
-          <span className="msg-tools-gap" />
-          <span className="msg-tools-stat">
-            {rates && node && node.rate >= 0.5 && <span className="rate">{fmtRate(node.rate)}</span>}
-          </span>
-        </span>
-        {/* 第二行：关键字查询输入框。自己占一整行，宽度跟着面板走（2026-12-11 用户：过滤单独占一行） */}
-        <div className="msg-filter">
-          <Icon name="filter" size={13} />
-          <input
-            className="input"
-            placeholder="过滤内容、翻译或主题…"
-            value={filter}
-            onChange={(e) => setFilter(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === 'Escape') setFilter('')
-            }}
-          />
-          {filter && <IconButton icon="close" title="清除" onClick={() => setFilter('')} />}
+          {/* 速率：这个主题最近每秒几条，不到 0.5 条不显示。条数不显示（列表最多 100 条，“100”没有信息量） */}
+          {rates && node && node.rate >= 0.5 && <span className="rate" title="这个主题最近的速率">{fmtRate(node.rate)}</span>}
+        </div>
+        {/* 第二行：关键字过滤框，后面紧跟暂停刷新、清空、方向（2026-12-11 用户）。这一行不折行，过滤框跟着面板伸缩 */}
+        <div className="msg-tools-row is-filter">
+          <div className="msg-filter">
+            <Icon name="filter" size={13} />
+            <input
+              className="input"
+              placeholder="过滤内容、翻译或主题…"
+              value={filter}
+              onChange={(e) => setFilter(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Escape') setFilter('')
+              }}
+            />
+            {filter && <IconButton icon="close" title="清除" onClick={() => setFilter('')} />}
+          </div>
+          <IconButton icon={paused ? 'play' : 'pause'} active={paused} title={paused ? '继续接收新消息' : '暂停刷新，方便往上翻看'} onClick={() => setPaused((p) => !p)} />
+          <IconButton icon="broom" title="清空这个主题的消息" disabled={!node || node.total === 0} onClick={onClear} />
+          <Menu chip icon={DIRS.find((d) => d.id === dir)?.icon ?? 'arrowsBoth'} title="显示哪些消息：全部、只显示收到的、只显示本机发出的">
+            {DIRS.map((d) => (
+              <button key={d.id} type="button" className={dir === d.id ? 'is-checked' : ''} onClick={() => setDir(d.id)}>
+                {d.label}
+              </button>
+            ))}
+          </Menu>
         </div>
         {/* 收起：固定在工具行的右上角，不占排版的位（2026-12-11 用户：红色、固定、不换行） */}
-        <IconButton className="msg-close" icon="close" title="收起消息抽屉" onClick={onClose} />
+        <IconButton className="is-close msg-close" icon="close" title="收起消息抽屉" onClick={onClose} />
       </div>
 
       <div

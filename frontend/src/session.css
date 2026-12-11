@@ -51,7 +51,7 @@
 .rail-btn {
   position: relative;
   width: 52px;
-  height: 44px;
+  height: 48px;
   border: 0;
   border-radius: 10px;
   background: transparent;
@@ -62,16 +62,16 @@
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 1px;
+  gap: 3px;
   transition: background 0.12s, color 0.12s;
 }
 
-/* 图标下面的功能名：字号小、一行，两个字三个字都放得下 */
+/* 图标下面的功能名：字号跟界面正文的次要字号一档（2026-12-11 用户：图标大字小不协调），两个字三个字都放得下 */
 .rail-label {
-  font-size: calc(10px * var(--font-scale));
+  font-size: calc(11.5px * var(--font-scale));
   line-height: 1;
   color: inherit;
-  opacity: 0.85;
+  opacity: 0.95;
   white-space: nowrap;
   pointer-events: none;
 }
@@ -188,7 +188,7 @@
 
 .session-error {
   flex: 0 1 auto;
-  color: var(--err);
+  color: var(--err-text);
   font-size: calc(12px * var(--font-scale));
   max-width: 260px;
 }
@@ -285,17 +285,19 @@
 }
 
 /* 电源开关：连着的时候是红色的，点一下断开；断开的时候是普通样子，点一下连接 */
+/* 断开/连接：和工具栏上“本地保存”“清理”那种胶囊按钮一个尺寸（2026-12-11 用户：断开按钮也有点大） */
 .power-btn {
   display: inline-flex;
   flex: none;
   align-items: center;
-  gap: 6px;
-  height: 28px;
-  padding: 0 13px 0 10px;
+  gap: 5px;
+  height: var(--ctl-h-sm);
+  padding: 0 10px;
   border: 1px solid var(--line);
-  border-radius: 14px;
+  border-radius: 13px;
   background: var(--card);
   color: var(--fg-1);
+  font-size: calc(12px * var(--font-scale));
   cursor: pointer;
   white-space: nowrap;
   transition: background 0.12s, border-color 0.12s, color 0.12s;
@@ -543,6 +545,24 @@
   gap: 4px;
   min-height: var(--head-h);
   padding: 4px 8px 4px 12px;
+}
+
+/* 发布抽屉的标题行：主题占掉标题和右边控件之间的宽度；格式、服务质量是一小组，不折开 */
+.publish-head {
+  flex-wrap: wrap;
+  row-gap: 4px;
+}
+
+.publish-topic {
+  flex: 1 1 220px;
+  min-width: 160px;
+}
+
+.publish-opts {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
 }
 
 .drawer-head .panel-title {
@@ -1921,6 +1941,21 @@ button.topic-pop-item.is-active {
   padding: 3px 8px;
 }
 
+/* 工具行右边的一组（翻译规范、上一条下一条、编码、复制、发送）和第一行右边的导出、收起：
+   各是一个不折开的小组，面板窄了整组一起折到下一行，不会把一两个图标单独甩出去（2026-12-11 用户） */
+.detail-actions,
+.detail-view,
+.topic-tail {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.topic-tail {
+  margin-left: auto;
+}
+
 .detail-tools .input-sm {
   min-width: 80px;
 }
@@ -2083,17 +2118,18 @@ button.topic-pop-item.is-active {
 /* ---------- 消息列表“显示方式”里的字段开关 ---------- */
 
 /* 显示字段的复选框（时间、间隔、主题这些）：排两列，紧凑一点（2026-12-11 用户），行矮、间距小、勾选框和文字贴着 */
+/* 显示的字段：一行排得下就排一行（2026-12-11 用户：一行可以放更多，怎么只放两个） */
 .field-picks {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 0 8px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 10px;
   margin: 2px 0 4px;
 }
 
 .field-pick {
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: 3px;
   min-width: 0;
   height: 20px;
   font-size: calc(11.5px * var(--font-scale));
@@ -2207,16 +2243,8 @@ button.topic-pop-item.is-active {
   padding: 4px 10px 8px;
 }
 
-.publish-row {
-  flex: none;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  white-space: nowrap;
-}
-
 /* Kafka 的键输入框：不用太宽 */
-.publish-row .input-key {
+.publish-head .input-key {
   flex: 0 0 110px;
   width: 110px;
 }
@@ -2265,17 +2293,13 @@ button.topic-pop-item.is-active {
   min-width: 0;
 }
 
-.publish-row .input {
+.publish-head .input {
   flex: none;
 }
 
-.publish-row .input.grow {
-  flex: 1;
-  min-width: 0;
-}
-
-.publish-row .check {
+.publish-head .check {
   margin-bottom: 0;
+  white-space: nowrap;
 }
 
 /* 内容编辑框：占着主题那一行和操作栏之间的全部高度。里面是编辑框本身，上面沿上有一条拖动用的横杠 */
@@ -2555,6 +2579,39 @@ button.topic-pop-item.is-active {
 .stats-pick-count {
   font-size: calc(12.5px * var(--font-scale));
   white-space: nowrap;
+}
+
+/* 工具行里两组之间一条细线；所有控件挨着排，不往两边撑（2026-12-11 用户） */
+.pick-sep {
+  flex: none;
+  width: 1px;
+  height: 16px;
+  margin: 0 2px;
+  background: var(--line);
+}
+
+.stats-pick .inline-filter {
+  flex: 1 1 160px;
+  min-width: 140px;
+  max-width: 300px;
+}
+
+/* 工具行里的按钮、分段按钮、图标按钮、过滤框一样高，一排看齐（2026-12-11 用户：整体协调一点） */
+.stats-pick > .btn {
+  height: var(--ctl-h-sm);
+}
+
+.stats-pick .seg,
+.stats-bar .seg,
+.detail-tools .seg {
+  padding: 1px;
+}
+
+.stats-pick .seg-item,
+.stats-bar .seg-item,
+.detail-tools .seg-item {
+  padding: 1px 8px;
+  line-height: 20px;
 }
 
 .stats-pick-count b {
@@ -3167,12 +3224,11 @@ button.topic-pop-item.is-active {
   display: flex;
 }
 
-/* 左边一列分类，底色比右边深一点，分得出两块 */
+/* 左边一列分类，底色比右边深一点，分得出两块。宽度由界面给（右边紧跟一条可拖的分隔条） */
 .side-nav {
   flex: none;
   width: 150px;
   padding: 12px 10px;
-  border-right: 1px solid var(--line);
   background: var(--bg);
   display: flex;
   flex-direction: column;
@@ -3581,8 +3637,8 @@ button.topic-pop-item.is-active {
 /* ---------- 图标栏上的加号（新建连接） ---------- */
 
 .rail-add {
-  width: 46px;
-  height: 30px;
+  width: 52px;
+  height: 26px;
   margin: 0 0 3px;
   border: 1px dashed var(--fg-2);
   border-radius: 9px;
@@ -4113,14 +4169,21 @@ button.topic-pop-item.is-active {
   display: flex;
 }
 
+/* 规则清单这一栏：宽度由界面给（拖过右边那条分隔条的话记在本机）。这一层不滚动，
+   只有下面的 .mapping-items 滚——“先找主题”的下拉列表展开时才伸得出去，不被这一栏的边界裁掉（2026-12-11 用户的截图） */
 .mapping-list {
   flex: none;
   width: 210px;
   display: flex;
   flex-direction: column;
-  border-right: 1px solid var(--line);
   background: var(--bg);
+}
+
+.mapping-items {
+  flex: 1 1 auto;
+  min-height: 0;
   overflow: auto;
+  padding-bottom: 6px;
 }
 
 .mapping-list-head {
@@ -4794,12 +4857,46 @@ button.topic-pop-item.is-active {
   flex: none;
   position: relative;
   display: flex;
-  align-items: center;
-  flex-wrap: wrap;
+  flex-direction: column;
   gap: 6px;
   min-height: var(--head-h);
-  /* 右上角给固定不动的收起按钮留出地方（2026-12-11 用户） */
-  padding: 6px 40px 6px 12px;
+  padding: 6px 8px 6px 12px;
+}
+
+/* 两行都不折行（2026-12-11 用户）。第一行的右边给固定不动的收起按钮留出位置；
+   第二行是过滤框加三个按钮，过滤框伸缩。按钮之间挨得紧，图标比别处的大一号 */
+.msg-tools-row {
+  display: flex;
+  align-items: center;
+  flex: none;
+  gap: 3px;
+  padding-right: 32px;
+}
+
+.msg-tools-row.is-filter {
+  padding-right: 0;
+}
+
+.msg-tools-row > .icon-btn,
+.msg-tools-row > .anchor > .icon-btn {
+  width: 24px;
+  height: 24px;
+}
+
+.msg-tools-row > .icon-btn > svg,
+.msg-tools-row > .anchor > .icon-btn > svg {
+  width: 16px;
+  height: 16px;
+}
+
+.msg-tools .menu .menu-chip {
+  height: 24px;
+  padding: 0 2px;
+  gap: 1px;
+}
+
+.msg-tools-row > .rate {
+  margin: 0 2px 0 4px;
 }
 /* 收起按钮：红色、固定在工具行的右上角，不跟着折行（2026-12-11 用户） */
 .msg-tools .msg-close {
@@ -4818,11 +4915,11 @@ button.topic-pop-item.is-active {
   background: rgba(229, 72, 77, 0.14);
   color: #e5484d;
 }
-/* 主题名按内容宽度排、放不下时可以缩，但不伸长去占余量：余量都给后面的东西。
-   这样这一行是“尽量多装”，装不下的才折到下一行；主题伸长的话它会一个人占满第一行，别的全被挤下去 */
+/* 主题占满第一行剩下的宽度，放不下时截短（完整的主题在提示里）：第一行只放主题、复制、显示方式和速率，
+   多出来的地方都给主题（2026-12-11 用户：这样就能多显示一点主题） */
 .msg-tools .msg-title {
-  flex: 0 1 auto;
-  min-width: 72px;
+  flex: 1 1 auto;
+  min-width: 48px;
   display: flex;
   align-items: center;
   gap: 4px;
@@ -4830,46 +4927,14 @@ button.topic-pop-item.is-active {
 }
 /* 过滤框固定在第二行：占满整行，宽度跟着面板走。flex-basis 100% 让它自己换到下一行（2026-12-11 用户：过滤单独占一行） */
 .msg-tools .msg-filter {
-  flex: 1 1 100%;
-  min-width: 110px;
-}
-/* 操作和状态（暂停、清空 | 速率）：占自己需要的宽度、靠右，和主题同一行 */
-.msg-tools .msg-tools-tail {
-  flex: 0 1 auto;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  min-width: max-content;
-  margin-left: auto;
-  white-space: nowrap;
+  flex: 1 1 0;
+  min-width: 60px;
 }
 
-.msg-tools.is-join .msg-tools-tail {
-  display: contents;
+.msg-filter .input {
+  min-width: 0;
 }
 
-.msg-tools.is-join .msg-tools-gap {
-  display: none;
-}
-
-.msg-tools.is-join .msg-tools-act {
-  order: 1;
-}
-
-.msg-tools.is-join .msg-filter {
-  order: 2;
-  flex: 1 1 150px;
-  min-width: 150px;
-}
-
-.msg-tools.is-join .msg-tools-stat {
-  order: 3;
-  margin-left: auto;
-}
-
-.msg-tools .msg-tools-gap {
-  flex: 1;
-}
 
 /* 工具栏里的“本地保存”：一个开关按钮，后面是文件里存着的条数和占用，最右是清理。这一组不折行 */
 .keep-history {
@@ -5077,6 +5142,16 @@ body[data-resizing] * {
   cursor: inherit !important;
 }
 
+/* 正在拖左右分栏的分隔条：指针保持左右箭头（扫过按钮、输入框也不变），途中不选中文字 */
+body[data-splitting] {
+  user-select: none;
+  cursor: ew-resize;
+}
+
+body[data-splitting] * {
+  cursor: inherit !important;
+}
+
 /* 下拉菜单的触发按钮做成胶囊（会话工具栏上的“清理”）：和旁边“本地保存”的开关一个样子，后面多一个向下的小箭头 */
 .menu .menu-chip {
   gap: 4px;
@@ -5211,8 +5286,11 @@ body[data-resizing] * {
   padding: 10px;
 }
 
-/* 字段树：一行一个字段或者一级。公共的前缀只在上一级写一次 */
+/* 字段树：一行一个字段或者一级。公共的前缀只在上一级写一次。
+   每缩进一层 24 像素（约 4 个字）；一行里勾选框前面是展开箭头（16）加间距（6），占 22 像素 */
 .ftree {
+  --frow-level: 24px;
+  --frow-lead: 22px;
   padding: 2px 0 8px;
   user-select: none;
 }
@@ -5223,7 +5301,7 @@ body[data-resizing] * {
   align-items: center;
   gap: 6px;
   height: var(--cell-h);
-  padding: 0 10px 0 calc(8px + var(--depth, 0) * 16px);
+  padding: 0 10px 0 calc(8px + var(--depth, 0) * var(--frow-level));
   font-size: calc(12px * var(--font-scale));
 }
 
@@ -5310,12 +5388,9 @@ body[data-resizing] * {
   margin: 0;
 }
 
-/* 键名：只写最后一段，完整的路径在鼠标提示里。放不下时截短，中文名跟在后面 */
+/* 键名：只写最后一段，完整的路径在鼠标提示里。不截短（2026-12-11 用户：统计字段不要截断） */
 .frow-name {
-  flex: 0 1 auto;
-  min-width: 56px;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  flex: none;
   white-space: nowrap;
   color: var(--fg);
   cursor: pointer;
@@ -5347,10 +5422,7 @@ body[data-resizing] * {
 
 /* 中文名：来自这个主题用到的翻译规范 */
 .frow-tname {
-  flex: 0 1 auto;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  flex: none;
   white-space: nowrap;
   color: var(--fg-1);
   font-size: calc(12px * var(--font-scale));
@@ -5360,23 +5432,97 @@ body[data-resizing] * {
   flex: none;
 }
 
-/* 同行展示（2026-12-11 用户）：一个对象的叶子字段排成一横排，放不下折行。名字前面的勾选框、名字、
-   翻译、类型徽标是一组，组与组之间用间隔分开 */
+/* 字段名排序的小下拉（统计工具行、详情工具行）：比普通的下拉窄，只放得下“A→Z” */
+/* （Select 的 className 是加在它的按钮上的） */
+.select-btn.stats-sort,
+.select-btn.detail-sort {
+  width: auto;
+  min-width: 0;
+  padding: 0 6px 0 8px;
+}
+
+/* 逐行展示：照详情“格式化”视图的样子——等宽字体、键名和值按语法着色、对象和数组有开合的括号，
+   只是每行前面多一个勾选框（2026-12-11 用户） */
+.frow.is-json {
+  font-family: var(--mono);
+  font-size: calc(12.5px * var(--font-scale));
+}
+
+.frow-json {
+  display: inline-flex;
+  align-items: baseline;
+  min-width: 0;
+}
+
+.frow-json-key {
+  cursor: pointer;
+}
+
+.frow-json-key:hover {
+  text-decoration: underline;
+}
+
+.frow-json-val {
+  max-width: 420px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 收尾的括号那一行：淡一点，没有勾选框 */
+.frow.is-brace {
+  color: var(--j-punct);
+}
+
+/* 同行展示（2026-12-11 用户）：对象名一行，名下的字段在下面排成横排、放不下折行。
+   字段块整体缩进一层（和下一级的行对齐），左边一条缩进线连着上下；名字不参与压缩、不截短 */
 .frow.is-flat {
   height: auto;
   min-height: var(--cell-h);
   padding-top: 3px;
   padding-bottom: 3px;
+  flex-wrap: wrap;
+  row-gap: 2px;
+  /* 一个对象一整块淡底色，嵌套的对象在里面再套一层，层级一眼看得出（2026-12-11 用户：同行时缩进效果不清楚） */
+  background: var(--zebra);
+  border-radius: 8px;
+  margin: 2px 8px 2px 0;
 }
 
 .frow-flat {
-  flex: 1 1 auto;
+  flex: 0 0 100%;
   min-width: 0;
+  position: relative;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 2px 14px;
-  margin-left: 8px;
+  /* 和“下一级的行”的勾选框对齐（2026-12-11 用户：同级的 BMSInfor 和 ACTemp 没有对齐）：
+     字段块里的字段和这个对象的子对象是同级，它们的勾选框必须在同一条竖线上——
+     子对象那一行的勾选框 = 本行的内边距 + 一层缩进 + 箭头和间距；字段块从本行的内边距起算，所以要补同样的量 */
+  padding: 2px 6px 4px calc(var(--frow-level) + var(--frow-lead));
+}
+
+/* 字段块自己的缩进线：画在这一层展开箭头的中心上，和上下行的线接起来 */
+.frow-flat::before {
+  content: '';
+  position: absolute;
+  left: calc(var(--frow-lead) + 9px);
+  top: 0;
+  bottom: 2px;
+  width: 2px;
+  border-radius: 1px;
+  background: var(--line);
+}
+
+/* 根那一行没有上一级，不缩进也不画线 */
+/* 根那一行没有名字，但它的字段块和各对象那一行的勾选框是同级：补上箭头和间距的 22 像素就对齐了 */
+.frow-flat.is-root {
+  padding-left: var(--frow-lead);
+}
+
+.frow-flat.is-root::before {
+  display: none;
 }
 
 .frow-flat-item {
@@ -5393,15 +5539,20 @@ body[data-resizing] * {
 }
 
 .frow-flat-item .frow-flat-name {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  white-space: normal;
+  word-break: break-all;
   cursor: pointer;
 }
 
 .frow-flat-item .frow-flat-name:hover {
   color: var(--accent);
   text-decoration: underline dotted;
+}
+
+/* 横排里正在看明细的那个字段：名字换成强调色 */
+.frow-flat-item.is-detail .frow-flat-name {
+  color: var(--accent);
+  font-weight: 600;
 }
 
 /* 字段明细里的说明和取值的含义 */
@@ -5470,30 +5621,31 @@ body[data-resizing] * {
   overflow: auto;
 }
 
-/* 左右分栏的分隔条：竖着一条，按住往左右拖改左栏的宽度。线画在条的正中间，鼠标停上去变粗一点 */
-.spec-lib-split {
+/* 弹框里左右两栏之间的分隔条（SplitHandle，规范库 / 逐条编辑 / 设置导航都用它）：
+   竖着一条，按住往左右拖改左栏的宽度，双击回默认。条贴在左栏右缘、往右栏的留白里探 6 像素，
+   不压左栏（免得挡住它的滚动条）；线画在条的左缘，鼠标停上去或正在拖时变粗、换强调色 */
+.split-handle {
   flex: none;
   width: 7px;
-  margin: 0 -3px;
+  margin-right: -6px;
   position: relative;
   cursor: ew-resize;
-  z-index: 1;
+  z-index: 2;
 }
 
-.spec-lib-split::after {
+.split-handle::after {
   content: '';
   position: absolute;
-  left: 3px;
+  left: 0;
   top: 0;
   bottom: 0;
   width: 1px;
   background: var(--line);
 }
 
-.spec-lib-split:hover::after,
-.spec-lib-split:active::after {
+.split-handle:hover::after,
+body[data-splitting] .split-handle::after {
   width: 3px;
-  left: 2px;
   background: var(--accent);
 }
 
@@ -5632,8 +5784,8 @@ body[data-resizing] * {
 .spec-topic-del {
   flex: none;
   align-self: center;
-  width: 24px;
-  height: 24px;
+  width: var(--ctl-h-sm);
+  height: var(--ctl-h-sm);
   opacity: 0;
 }
 
@@ -5654,6 +5806,11 @@ body[data-resizing] * {
 .mapping-topic .select,
 .mapping-field-pick .select {
   width: 100%;
+}
+
+/* “先找主题”的下拉展开时不限在左栏的宽度里：主题过滤器都比较长，列表至少 280 像素宽，伸到右边的编辑区上面 */
+.mapping-topic .select-list {
+  min-width: min(280px, 70vw);
 }
 
 .mapping-field-pick {
@@ -5697,11 +5854,3 @@ body[data-resizing] * {
   opacity: 0.55;
 }
 
-/* 消息面板工具行里操作、状态各是一小组（折行后摊开，见 .msg-tools.is-join） */
-.msg-tools .msg-tools-act,
-.msg-tools .msg-tools-stat {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  white-space: nowrap;
-}

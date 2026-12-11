@@ -67,6 +67,7 @@ type session struct {
 	dialing bool // 正在重新建立连接
 	state   string
 	errMsg  string
+	subErr  bool // errMsg 是不是订阅失败记下的（订阅恢复正常后只清这一类，不动适配器报的错误）
 	upAt    time.Time            // 最近一次连上的时间
 	watched map[uint64]watchInfo // 正在被界面显示的节点
 
@@ -214,7 +215,8 @@ func (a *App) dial(s *session, c Connection, password string) error {
 		// 换了一个新的适配器会话，它上面还没有任何订阅。MQTT 只发真正需要的订阅（被别的订阅覆盖的不再重复发，见 subs.go），
 		// 之前开着客户端上下线事件的监听，那两个主题也一起恢复
 		s.resetSubs()
-		changes, _, err := s.syncSubs(sess, c.Subscriptions, s.listeningClientEvents())
+		changes, failed, err := s.syncSubs(sess, c.Subscriptions, s.listeningClientEvents())
+		s.applySubFailures(failed)
 		for _, ch := range changes {
 			switch {
 			case isClientEventFilter(ch.Filter):
@@ -226,13 +228,12 @@ func (a *App) dial(s *session, c Connection, password string) error {
 			}
 		}
 		if err != nil {
-			s.setError(err.Error())
 			s.log(LogSub, LogFault, "恢复订阅失败："+err.Error())
 		}
 	} else {
 		for _, sub := range c.Subscriptions {
 			if err := sess.Subscribe(sub.Filter, sub.QoS); err != nil {
-				s.setError(err.Error())
+				s.setSubError(sub.Filter + "：" + err.Error())
 				s.logTopic(LogSub, LogFault, sub.Filter, "恢复订阅失败："+err.Error())
 			} else {
 				s.logTopic(LogSub, LogInfo, sub.Filter, "恢复了保存的订阅")
@@ -264,7 +265,7 @@ func (a *App) redial(id string, s *session) error {
 		return nil
 	}
 	s.dialing, s.closing = true, false
-	s.state, s.errMsg = StateConnecting, ""
+	s.state, s.errMsg, s.subErr = StateConnecting, "", false
 	s.mu.Unlock()
 	s.log(LogConnect, LogInfo, "重新连接")
 	a.emit("session:state", s.info())
@@ -299,7 +300,7 @@ func (s *session) closed() bool {
 // onUp 是适配器报告连接建立（含重连成功）时的回调。
 func (s *session) onUp() {
 	s.mu.Lock()
-	s.state, s.errMsg = StateConnected, ""
+	s.state, s.errMsg, s.subErr = StateConnected, "", false
 	s.upAt = time.Now()
 	took, since := time.Since(s.dialAt), !s.dialAt.IsZero()
 	s.mu.Unlock()
@@ -354,6 +355,40 @@ func (s *session) setError(msg string) {
 	s.app.emit("session:state", s.info())
 }
 
+// setSubError 记下订阅失败的原因，并标明这条说明是订阅类的。
+func (s *session) setSubError(msg string) {
+	s.mu.Lock()
+	s.errMsg, s.subErr = msg, true
+	s.mu.Unlock()
+	s.app.emit("session:state", s.info())
+}
+
+// clearSubError 清掉订阅类的说明。适配器报的错误不动。
+func (s *session) clearSubError() {
+	s.mu.Lock()
+	if !s.subErr {
+		s.mu.Unlock()
+		return
+	}
+	s.errMsg, s.subErr = "", false
+	s.mu.Unlock()
+	s.app.emit("session:state", s.info())
+}
+
+// applySubFailures 把一次同步订阅的结果反映到状态说明上：还有失败的就按现在的失败重写（用户删掉那条被拒的订阅之后，
+// 说明里就不该再留着它）；一条都不剩就把订阅类的说明清掉（2026-12-11 用户：处理后希望报错信息能清空）。
+func (s *session) applySubFailures(failed []subFailure) {
+	if len(failed) == 0 {
+		s.clearSubError()
+		return
+	}
+	parts := make([]string, 0, len(failed))
+	for _, f := range failed {
+		parts = append(parts, f.Filter+"："+f.Err.Error())
+	}
+	s.setSubError(strings.Join(parts, "；"))
+}
+
 // info 返回会话的当前状态。
 func (s *session) info() SessionInfo {
 	s.mu.Lock()
@@ -370,7 +405,7 @@ func (s *session) close() {
 		return
 	}
 	s.closing = true
-	s.state, s.errMsg = StateDisconnected, ""
+	s.state, s.errMsg, s.subErr = StateDisconnected, "", false
 	sess := s.sess
 	s.mu.Unlock()
 	// 连接断了，服务器上的日志追踪没有继续读的了，先停掉它（会在服务器上把追踪删掉）

@@ -272,7 +272,17 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
               })}
             </div>
           </FormRow>
-          <Switch checked={draft.msgContent} onChange={(on) => set({ msgContent: on })} label="消息内容" hint="每一行显示内容的前一段。关掉之后每行只有时间、标签和翻译" />
+          {/* 消息内容和这一页别的项一个样式：名称在左、控件在右（2026-12-11 用户：开关样式不一致） */}
+          <FormRow label="消息内容" hint="每一行显示内容的前一段。关掉之后每行只有时间、标签和翻译">
+            <div className="seg">
+              <button type="button" className={'seg-item' + (draft.msgContent ? ' is-active' : '')} onClick={() => set({ msgContent: true })}>
+                显示
+              </button>
+              <button type="button" className={'seg-item' + (!draft.msgContent ? ' is-active' : '')} onClick={() => set({ msgContent: false })}>
+                不显示
+              </button>
+            </div>
+          </FormRow>
           <div className="muted small">消息列表的文字大小跟着“外观”页里的界面字号走。</div>
           <FormRow label="内容行数" hint="每一行下面最多显示几行内容；选“全部”时把预览里的内容都列出来">
             <Select className="input" value={draft.msgLines} onChange={(v) => set({ msgLines: Number(v) })}>

@@ -217,9 +217,23 @@ export function MessageDetail({ connId, node, latest, pinnedSeq, paused, onToggl
 
   // 内容树的各行：每一行的文字、在哪里着色、有没有查找到的地方。格式化和翻译两个视图共用这一棵树（翻译视图左右两栏是同一批行）。
   // 对比视图也走这里：每一行对比出来的文字照样算高亮和查找，查找的上一个、下一个、滚动定位在几个视图里是同一套
+  // 键名怎么排（2026-12-11 用户）：内容本来的顺序、按名称升序、降序。只对格式化和翻译两个视图的树生效，记在本机
+  const [keySort, setKeySort] = useState<KeySort>(() => {
+    const v = localStorage.getItem('msgclient.detailSort')
+    return v === 'az' || v === 'za' ? v : 'default'
+  })
+  const pickKeySort = (v: string) => {
+    const s = v === 'az' || v === 'za' ? v : 'default'
+    setKeySort(s)
+    try {
+      localStorage.setItem('msgclient.detailSort', s)
+    } catch {
+      // 存不下就算了
+    }
+  }
   const tree = useMemo(
-    () => (json === undefined ? null : buildTree(json as JsonValue, { mode, force, openDepth: depth, showAll }, find, rules, fmtTs)),
-    [json, mode, force, depth, showAll, find, rules, fmtTs],
+    () => (json === undefined ? null : buildTree(json as JsonValue, { mode, force, openDepth: depth, showAll }, find, rules, fmtTs, keySort)),
+    [json, mode, force, depth, showAll, find, rules, fmtTs, keySort],
   )
   const model = useMemo<RowModel>(() => {
     if (view === 'pretty' || view === 'trans') return tree ?? { rows: [], matches: [], truncated: false }
@@ -566,44 +580,55 @@ export function MessageDetail({ connId, node, latest, pinnedSeq, paused, onToggl
               },
             ]}
           />
-          {/* 展开的层数、全部展开和收起、时间戳格式化，挨着它管的内容树 */}
-          {treeish && (
-            <>
-              <span className="depth-step" title="展开的层数：前几层按层展开、格式化，更深的层收成一行能换行的文字">
-                <IconButton icon="minus" title="少展开一层" disabled={depth <= DEPTH_MIN} onClick={() => void changeDepth(-1)} />
-                {/* 面板够宽时写出这是干什么的，窄了只留减号、层数和加号 */}
-                <span className="depth-label">展开</span>
-                <span className="depth-num">{depth} 层</span>
-                <IconButton icon="plus" title="多展开一层" disabled={depth >= DEPTH_MAX} onClick={() => void changeDepth(1)} />
-              </span>
-              {/* 朝下的箭头是展开，朝上的是收起 */}
-              <IconButton icon="unfold" active={mode === 'all'} title="全部展开：每一层都展开" onClick={() => (setForce(new Map()), setMode('all'))} />
-              <IconButton
-                icon="fold"
-                active={mode === 'none'}
-                title="全部收起：只留最上面一层，下面都收成一行"
-                onClick={() => {
-                  setForce(new Map())
-                  setMode('none')
-                }}
-              />
-              {/* 时间戳格式化和展开那一组挨着：都是管内容怎么显示的 */}
-              <IconButton
-                className="tool-strong"
-                icon="timer"
-                active={tsOn}
-                title="时间戳格式化：把内容里的时间戳换成年月日时分秒。秒、毫秒、微秒、纳秒的数字，常见写法的时间字符串都认；鼠标停上去能看到原值"
-                onClick={() => void saveSettings({ detailTs: !tsOn })}
-              />
-            </>
-          )}
-          {/* 行号、斑马纹和时间戳的开关挨着它们管的内容（展开那一组），“显示方式”用眼睛图标，改了就记下来 */}
-          {searchable && (
-            <Popover icon="eye" active={!lineNo || zebra || tsOn} title="显示方式：行号、斑马纹、时间戳格式化" width={300}>
-              <Switch checked={lineNo} onChange={(on) => void saveSettings({ detailLinesOff: !on })} label="行号" />
-              <Switch checked={zebra} onChange={(on) => void saveSettings({ detailZebra: on })} label="斑马纹" hint="隔一行铺一层淡底色，看长内容时不容易串行" />
-              <Switch checked={tsOn} onChange={(on) => void saveSettings({ detailTs: on })} label="时间戳格式化" hint="把内容里的时间戳换成年月日时分秒。秒、毫秒、微秒、纳秒的数字，常见写法的时间字符串都认；鼠标停上去能看到原值" />
-            </Popover>
+          {/* 管“内容怎么显示”的一组：展开的层数、全部展开和收起、时间戳格式化、显示方式。
+              包成一组不折开（2026-12-11 用户：注意所有面板的换行问题）——窄了整组一起到下一行，不会把“全部展开/全部收起”拆到两行 */}
+          {(treeish || searchable) && (
+            <span className="detail-view">
+              {treeish && (
+                <>
+                  <span className="depth-step" title="展开的层数：前几层按层展开、格式化，更深的层收成一行能换行的文字">
+                    <IconButton icon="minus" title="少展开一层" disabled={depth <= DEPTH_MIN} onClick={() => void changeDepth(-1)} />
+                    {/* 面板够宽时写出这是干什么的，窄了只留减号、层数和加号 */}
+                    <span className="depth-label">展开</span>
+                    <span className="depth-num">{depth} 层</span>
+                    <IconButton icon="plus" title="多展开一层" disabled={depth >= DEPTH_MAX} onClick={() => void changeDepth(1)} />
+                  </span>
+                  {/* 朝下的箭头是展开，朝上的是收起 */}
+                  <IconButton icon="unfold" active={mode === 'all'} title="全部展开：每一层都展开" onClick={() => (setForce(new Map()), setMode('all'))} />
+                  <IconButton
+                    icon="fold"
+                    active={mode === 'none'}
+                    title="全部收起：只留最上面一层，下面都收成一行"
+                    onClick={() => {
+                      setForce(new Map())
+                      setMode('none')
+                    }}
+                  />
+                  {/* 时间戳格式化和展开那一组挨着：都是管内容怎么显示的 */}
+                  <IconButton
+                    className="tool-strong"
+                    icon="timer"
+                    active={tsOn}
+                    title="时间戳格式化：把内容里的时间戳换成年月日时分秒。秒、毫秒、微秒、纳秒的数字，常见写法的时间字符串都认；鼠标停上去能看到原值"
+                    onClick={() => void saveSettings({ detailTs: !tsOn })}
+                  />
+                </>
+              )}
+              {/* 行号、斑马纹和时间戳的开关挨着它们管的内容（展开那一组），“显示方式”用眼睛图标，改了就记下来 */}
+              {searchable && (
+                <Popover icon="eye" active={!lineNo || zebra || tsOn} title="显示方式：行号、斑马纹、时间戳格式化" width={300}>
+                  <Switch checked={lineNo} onChange={(on) => void saveSettings({ detailLinesOff: !on })} label="行号" />
+                  <Switch checked={zebra} onChange={(on) => void saveSettings({ detailZebra: on })} label="斑马纹" hint="隔一行铺一层淡底色，看长内容时不容易串行" />
+                  <Switch checked={tsOn} onChange={(on) => void saveSettings({ detailTs: on })} label="时间戳格式化" hint="把内容里的时间戳换成年月日时分秒。秒、毫秒、微秒、纳秒的数字，常见写法的时间字符串都认；鼠标停上去能看到原值" />
+                </Popover>
+              )}
+              {/* 键名排序：内容本来的顺序，或者按名称升序、降序（格式化和翻译两个视图用） */}
+              <Select className="input input-sm detail-sort" title="字段名排序：按内容本来的顺序，或者按名称升序、降序。只换同一层里字段的先后" value={keySort} onChange={pickKeySort}>
+                <option value="default">不排序</option>
+                <option value="az">A→Z</option>
+                <option value="za">Z→A</option>
+              </Select>
+            </span>
           )}
           {/* 详情不够宽、一行放不下时从这里分成两行：上面是视图和展开，下面是查找到发送。够宽时它不占地方 */}
           <span className="tools-break" />
@@ -659,21 +684,24 @@ export function MessageDetail({ connId, node, latest, pinnedSeq, paused, onToggl
               {hlOn && <HighlightRules value={highlights} onChange={(next) => void saveSettings({ highlights: next })} />}
             </Popover>
           )}
-          <span className="spacer" />
-          {/* 翻译规范和字段对照表靠右，跟在编码、复制这一组前面：它们管的是“按什么翻译”，和看消息的操作分开 */}
+          {/* 翻译规范和字段对照表跟在查找、高亮后面（2026-12-11 用户：不要两边对齐——原来中间一个占位把这几颗顶到最右边，
+              折行的时候就和左边的按钮隔着一大段空白）。它们管的是“按什么翻译”，和看消息的操作分开 */}
           {view === 'trans' && specRows.length > 0 && (
             <IconButton className="tool-strong" icon="list" active={tableOpen} title={`字段对照表：这个主题有 ${specRows.length} 个字段配了翻译`} onClick={() => setTableOpen(true)} />
           )}
-          <IconButton className="tool-strong" icon="gear" title="翻译规范：导入协议规范、管理规范库。规范是全局的，按主题匹配" onClick={() => onSpecs(topic)} />
-          <IconButton icon="arrowLeftSm" title="上一条消息" onClick={() => void stepMessage(-1)} />
-          <IconButton icon="arrowRightSm" title="下一条消息" onClick={() => void stepMessage(1)} />
-          <Select className="input input-sm" title="文本编码" value={encoding} onChange={(v) => setEncoding(v as Encoding)}>
-            <option value="utf-8">UTF-8</option>
-            <option value="gb18030">GB18030</option>
-          </Select>
-          {/* 复制内容：直接放剪贴板 */}
-          <IconButton icon="copy" title="复制这条消息的内容" onClick={() => void svc.ClipboardSetText(text)} />
-          <IconButton icon="send" title="用作发送内容：把这条消息的主题和内容填进发布抽屉" onClick={() => onReuse(info.topic, text, info.format === 'json' ? 'json' : 'text')} />
+          {/* 右边这几个是一组（翻译规范、上一条下一条、编码、复制、发送）：详情窄了要折行时整组一起折，不会把一两个图标单独甩到下一行 */}
+          <span className="detail-actions">
+            <IconButton className="tool-strong" icon="gear" title="翻译规范：导入协议规范、管理规范库。规范是全局的，按主题匹配" onClick={() => onSpecs(topic)} />
+            <IconButton icon="arrowLeftSm" title="上一条消息" onClick={() => void stepMessage(-1)} />
+            <IconButton icon="arrowRightSm" title="下一条消息" onClick={() => void stepMessage(1)} />
+            <Select className="input input-sm" title="文本编码" value={encoding} onChange={(v) => setEncoding(v as Encoding)}>
+              <option value="utf-8">UTF-8</option>
+              <option value="gb18030">GB18030</option>
+            </Select>
+            {/* 复制内容：直接放剪贴板 */}
+            <IconButton icon="copy" title="复制这条消息的内容" onClick={() => void svc.ClipboardSetText(text)} />
+            <IconButton icon="send" title="用作发送内容：把这条消息的主题和内容填进发布抽屉" onClick={() => onReuse(info.topic, text, info.format === 'json' ? 'json' : 'text')} />
+          </span>
         </div>
       )}
       <div className={'detail-body' + (view === 'trans' && info && bytes && tree ? ' is-split' : '')} ref={bodyRef}>
@@ -742,16 +770,33 @@ function valueText(v: JsonValue): string {
 
 /** 收成一行的对象、数组写成一行 JSON。fmtTs 开着时里面的时间戳也换成 年-月-日 时:分:秒，都写成带引号的（和字符串一样），
  *  这样一行里看得出哪些是换过来的；右键复制值、拿去统计用的仍然是原值。 */
-function inlineText(v: JsonValue, fmtTs: boolean): string {
-  if (!fmtTs) return JSON.stringify(v)
+function inlineText(v: JsonValue, fmtTs: boolean, sort: KeySort = 'default'): string {
+  if (!fmtTs && sort === 'default') return JSON.stringify(v)
   const one = (x: JsonValue): string => {
-    if (x !== null && typeof x === 'object') return inlineText(x, true)
+    if (x !== null && typeof x === 'object') return inlineText(x, fmtTs, sort)
+    if (!fmtTs) return JSON.stringify(x)
     const ts = fmtTimestampValue(x)
     return ts === null ? valueText(x) : JSON.stringify(ts)
   }
   if (v === null || typeof v !== 'object') return one(v)
   if (Array.isArray(v)) return '[' + v.map(one).join(',') + ']'
-  return '{' + Object.keys(v).map((k) => JSON.stringify(k) + ':' + one((v as { [k: string]: JsonValue })[k])).join(',') + '}'
+  return '{' + sortedKeys(v as { [k: string]: JsonValue }, sort).map((k) => JSON.stringify(k) + ':' + one((v as { [k: string]: JsonValue })[k])).join(',') + '}'
+}
+
+/** 字段名的排序（2026-12-11 用户：详细信息支持按字段名称排序）：default 是内容本来的顺序，az、za 是按键名升序、降序。 */
+type KeySort = 'default' | 'az' | 'za'
+
+/** 比较两个键名：不分大小写，数字按数值比（item2 排在 item10 前面）；读起来一样时按原文字节序，保证结果稳定。 */
+function compareKeys(a: string, b: string): number {
+  const c = a.localeCompare(b, 'en', { numeric: true, sensitivity: 'base' })
+  return c !== 0 ? c : a < b ? -1 : a > b ? 1 : 0
+}
+
+/** 一个对象的键按排序方式排好。数组不排（下标有含义）。 */
+function sortedKeys(v: { [k: string]: JsonValue }, sort: KeySort): string[] {
+  const keys = Object.keys(v)
+  if (sort === 'default') return keys
+  return keys.sort((a, b) => (sort === 'za' ? -compareKeys(a, b) : compareKeys(a, b)))
 }
 
 /** Mark 是文字里要着色的一段：find 是查找到的，其余是高亮规则配的。 */
@@ -932,8 +977,8 @@ interface TreeState {
 /** buildTree 按展开状态把一个 JSON 值摊平成一行一行，顺便找出每行里要着色的地方。排出来就是一段格式化过的 JSON：
  * 展开着的容器占一行（键名加开括号），它里面的内容缩进一层排在下面，最后单独一行是收尾的括号；整个内容自己的括号也这样。
  * 默认展开不到设置里的层数就收成一行；全部展开、全部收起是整体覆盖；用户单独折起或者展开过的键，以用户的为准。
- * fmtTs 开着时，值里的时间戳换成 年-月-日 时:分:秒。 */
-function buildTree(root: JsonValue, st: TreeState, find: string, rules: Highlight[], fmtTs = false): RowModel {
+ * fmtTs 开着时，值里的时间戳换成 年-月-日 时:分:秒。sort 是键名的排序方式：只换同一层里键的先后，行数、缩进、收尾括号都不变。 */
+function buildTree(root: JsonValue, st: TreeState, find: string, rules: Highlight[], fmtTs = false, sort: KeySort = 'default'): RowModel {
   const rows: DetailRow[] = []
   const matches: { row: number; mark: Mark }[] = []
   let truncated = false
@@ -976,7 +1021,7 @@ function buildTree(root: JsonValue, st: TreeState, find: string, rules: Highligh
     const big = count > MAX_ITEMS && !st.showAll.has(path)
     const open = isOpen(path, level) && !big
     if (!open) {
-      push({ path, depth, label, kind: 'inline', text: inlineText(v, fmtTs), count, big, value: v })
+      push({ path, depth, label, kind: 'inline', text: inlineText(v, fmtTs, sort), count, big, value: v })
       return
     }
     // 开括号跟着键名在同一行，项数写在括号后面当提示
@@ -985,7 +1030,7 @@ function buildTree(root: JsonValue, st: TreeState, find: string, rules: Highligh
     if (isArray) {
       for (let i = 0; i < v.length && !truncated; i++) walk(v[i], `${path}[${i}]`, childLevel, null, depth + 1)
     } else {
-      for (const k of Object.keys(v)) {
+      for (const k of sortedKeys(v as { [k: string]: JsonValue }, sort)) {
         if (truncated) break
         walk((v as { [k: string]: JsonValue })[k], path === '$' ? k : `${path}.${k}`, childLevel, k, depth + 1)
       }

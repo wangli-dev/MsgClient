@@ -139,8 +139,13 @@ func (s *v3Session) Subscribe(filter string, qos byte) error {
 	// MQTT 3.1.1 的订阅失败是放在 SUBACK 的应答码里（0x80），令牌本身不报错，要自己看。
 	// 不看的话 Broker 拒绝了 # 也以为订上了，后面就不会退回到它覆盖着的窄订阅，消息一条都收不到
 	if st, ok := tok.(*pahov3.SubscribeToken); ok {
-		if code, granted := st.Result()[filter]; granted && code == 0x80 {
-			return errors.New("服务器拒绝了订阅：权限不够，或者不允许这个主题过滤器")
+		if code, granted := st.Result()[filter]; granted && code >= 0x80 {
+			// 0x80 是协议里定的“失败”；有的 Broker（例如 mochi）在 3.1.1 的应答里也发 0x87 这类 5.0 的码，
+			// 凡是 0x80 以上都算没订上（2026-12-11：原来只认 0x80，别的失败码被当成订上了，界面上看不到报错）
+			if code == 0x80 {
+				return errors.New("服务器拒绝了订阅：权限不够，或者不允许这个主题过滤器")
+			}
+			return fmt.Errorf("服务器拒绝了订阅：权限不够，或者不允许这个主题过滤器（应答码 0x%02X）", code)
 		}
 	}
 	return nil

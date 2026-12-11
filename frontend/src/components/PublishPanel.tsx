@@ -311,8 +311,72 @@ export function PublishPanel({ connId, protocol, live, topicHint, reuse, onClose
 
   return (
     <div className="publish-panel">
-      <div className="drawer-head">
+      {/* 最上面一行（2026-12-11 用户：发送界面也优化下）：标题、主题、格式和服务质量、变量、定时发送、收起都在这一行。
+          原来标题一行、设置一行，抽屉矮的时候内容框没剩多少。放不下时按组折行 */}
+      <div className="drawer-head publish-head">
         <span className="panel-title">发布</span>
+        {!noTopic && (
+          <>
+            <input
+              className="input mono publish-topic"
+              list={'pub-topics-' + connId}
+              placeholder={protocol === 'modbus' ? '写入哪里，例如 modbus/1/holding/100' : '主题'}
+              spellCheck={false}
+              value={topic}
+              onFocus={listTopics}
+              onChange={(e) => {
+                topicEdited.current = true
+                setTopic(e.target.value)
+              }}
+            />
+            {/* 主题后面跟一个复制的小图标，填了主题才出来 */}
+            <CopyButton text={topic.trim()} />
+            <datalist id={'pub-topics-' + connId}>
+              {topicOptions.map((t) => (
+                <option key={t} value={t} />
+              ))}
+            </datalist>
+            {/* 消息的键只有 Kafka 有这个概念：同一个键的消息落进同一个分区，保证顺序 */}
+            {(protocol === 'kafka' || protocol === 'rocketmq') && (
+              <input
+                className="input mono input-key"
+                placeholder="键（可空）"
+                spellCheck={false}
+                value={key}
+                title="消息的键：同一个键的消息落进同一个分区，保证顺序；留空由 Broker 轮流分配"
+                onChange={(e) => setKey(e.target.value)}
+              />
+            )}
+          </>
+        )}
+        <span className="publish-opts">
+          <div className="seg">
+            {(['text', 'json', 'hex'] as Mode[]).map((m) => (
+              <button key={m} type="button" className={'seg-item' + (mode === m ? ' is-active' : '')} onClick={() => setMode(m)}>
+                {m === 'text' ? '文本' : m === 'json' ? 'JSON' : 'HEX'}
+              </button>
+            ))}
+          </div>
+          {protocol === 'mqtt' && (
+            <>
+              <Select className="input input-sm" title="服务质量：0 至多一次，1 至少一次，2 恰好一次" value={qos} onChange={(v) => setQos(Number(v))}>
+                <option value={0}>QoS 0</option>
+                <option value={1}>QoS 1</option>
+                <option value={2}>QoS 2</option>
+              </Select>
+              <label className="check">
+                <input type="checkbox" checked={retain} onChange={(e) => setRetain(e.target.checked)} />
+                retain
+              </label>
+            </>
+          )}
+          {protocol === 'ws' && (
+            <Select className="input input-sm" title="帧类型。通用 WebSocket 不支持服务质量和保留标志" value={binary ? '1' : '0'} onChange={(v) => setBinary(v === '1')}>
+              <option value="0">文本帧</option>
+              <option value="1">二进制帧</option>
+            </Select>
+          )}
+        </span>
         <span className="spacer" />
         <button
           type="button"
@@ -347,71 +411,9 @@ export function PublishPanel({ connId, protocol, live, topicHint, reuse, onClose
             秒
           </span>
         )}
-        <IconButton icon="close" title="收起发布抽屉" onClick={onClose} />
+        <IconButton className="is-close" icon="close" title="收起发布抽屉" onClick={onClose} />
       </div>
       <div className="publish-form">
-        <div className="publish-row">
-          {!noTopic && (
-            <>
-              <input
-                className="input mono grow"
-                list={'pub-topics-' + connId}
-                placeholder={protocol === 'modbus' ? '写入哪里，例如 modbus/1/holding/100' : '主题'}
-                spellCheck={false}
-                value={topic}
-                onFocus={listTopics}
-                onChange={(e) => {
-                  topicEdited.current = true
-                  setTopic(e.target.value)
-                }}
-              />
-              {/* 主题后面跟一个复制的小图标，填了主题才出来 */}
-              <CopyButton text={topic.trim()} />
-              <datalist id={'pub-topics-' + connId}>
-                {topicOptions.map((t) => (
-                  <option key={t} value={t} />
-                ))}
-              </datalist>
-              {/* 消息的键只有 Kafka 有这个概念：同一个键的消息落进同一个分区，保证顺序 */}
-              {(protocol === 'kafka' || protocol === 'rocketmq') && (
-                <input
-                  className="input mono input-key"
-                  placeholder="键（可空）"
-                  spellCheck={false}
-                  value={key}
-                  title="消息的键：同一个键的消息落进同一个分区，保证顺序；留空由 Broker 轮流分配"
-                  onChange={(e) => setKey(e.target.value)}
-                />
-              )}
-            </>
-          )}
-          <div className="seg">
-            {(['text', 'json', 'hex'] as Mode[]).map((m) => (
-              <button key={m} type="button" className={'seg-item' + (mode === m ? ' is-active' : '')} onClick={() => setMode(m)}>
-                {m === 'text' ? '文本' : m === 'json' ? 'JSON' : 'HEX'}
-              </button>
-            ))}
-          </div>
-          {protocol === 'mqtt' && (
-            <>
-              <Select className="input input-sm" title="服务质量：0 至多一次，1 至少一次，2 恰好一次" value={qos} onChange={(v) => setQos(Number(v))}>
-                <option value={0}>QoS 0</option>
-                <option value={1}>QoS 1</option>
-                <option value={2}>QoS 2</option>
-              </Select>
-              <label className="check">
-                <input type="checkbox" checked={retain} onChange={(e) => setRetain(e.target.checked)} />
-                retain
-              </label>
-            </>
-          )}
-          {protocol === 'ws' && (
-            <Select className="input input-sm" title="帧类型。通用 WebSocket 不支持服务质量和保留标志" value={binary ? '1' : '0'} onChange={(v) => setBinary(v === '1')}>
-              <option value="0">文本帧</option>
-              <option value="1">二进制帧</option>
-            </Select>
-          )}
-        </div>
         <div className="publish-editor" ref={editorRef} style={historyOpen && editorH !== undefined ? { height: editorH } : undefined}>
           {/* 上沿正中的横杠：拖它调整内容框的高度，双击回到默认高度 */}
           <div className="publish-grip" title="拖动调整内容框的高度；双击恢复默认" onMouseDown={dragGrip} onDoubleClick={resetGrip} />
@@ -449,17 +451,20 @@ export function PublishPanel({ connId, protocol, live, topicHint, reuse, onClose
             <Icon name={historyOpen ? 'chevronUp' : 'chevronDown'} size={12} />
           </button>
           {mode === 'hex' ? (
-            <Button icon="hash" disabled={payload.trim() === ''} title="把十六进制整理成两个字一组（Alt+Shift+F）" onClick={() => formatPayload()}>
+            <button type="button" className="chip-btn" disabled={payload.trim() === ''} title="把十六进制整理成两个字一组（Alt+Shift+F）" onClick={() => formatPayload()}>
+              <Icon name="hash" size={13} />
               整理
-            </Button>
+            </button>
           ) : jsonLike ? (
             <>
-              <Button icon="format" disabled={payload.trim() === ''} title="格式化：美化 JSON 的缩进，一层一层排清楚（Alt+Shift+F）" onClick={() => formatPayload('pretty')}>
+              <button type="button" className="chip-btn" disabled={payload.trim() === ''} title="格式化：美化 JSON 的缩进，一层一层排清楚（Alt+Shift+F）" onClick={() => formatPayload('pretty')}>
+                <Icon name="format" size={13} />
                 格式化
-              </Button>
-              <Button icon="compress" disabled={payload.trim() === ''} title="压缩：去掉 JSON 里所有的换行和空格，压成一行" onClick={() => formatPayload('minify')}>
+              </button>
+              <button type="button" className="chip-btn" disabled={payload.trim() === ''} title="压缩：去掉 JSON 里所有的换行和空格，压成一行" onClick={() => formatPayload('minify')}>
+                <Icon name="compress" size={13} />
                 压缩
-              </Button>
+              </button>
             </>
           ) : null}
           {jsonState !== '' && (
@@ -468,10 +473,10 @@ export function PublishPanel({ connId, protocol, live, topicHint, reuse, onClose
             </span>
           )}
           <span className="spacer" />
-          <span className="muted small publish-size nowrap" title={mode === 'hex' ? '按十六进制还原之后的字节数' : '发出去的字节数'}>
-            {lineCount > 0 && `${lineCount} 行 · `}
-            {fmtBytes(byteSize)}
-          </span>
+            <span className="muted small publish-size nowrap" title={mode === 'hex' ? '按十六进制还原之后的字节数' : '发出去的字节数'}>
+              {lineCount > 0 && `${lineCount} 行 · `}
+              {fmtBytes(byteSize)}
+            </span>
           <Button kind="primary" icon="send" disabled={sending || (!noTopic && topic.trim() === '') || !live} title="发送（Ctrl+Enter）" onClick={() => void send()}>
             发送
           </Button>
@@ -481,11 +486,13 @@ export function PublishPanel({ connId, protocol, live, topicHint, reuse, onClose
       {historyOpen && (
         <div className="history" ref={historyRef}>
           <div className="history-bar">
-            <Button icon="star" active={starredOnly} onClick={() => setStarredOnly((s) => !s)}>
+            <button type="button" className={'chip-btn' + (starredOnly ? ' is-on' : '')} title="只看收藏的模板" onClick={() => setStarredOnly((s) => !s)}>
+              <Icon name="star" size={13} />
               只看收藏
-            </Button>
-            <Button
-              icon="broom"
+            </button>
+            <button
+              type="button"
+              className="chip-btn"
               onClick={() => {
                 void askConfirm({ title: '清空发送历史', body: '清空这个连接的发送历史？收藏的模板也会一起删掉，删掉之后收不回来。', ok: '清空', danger: true }).then((ok) => {
                   if (!ok) return
@@ -495,8 +502,9 @@ export function PublishPanel({ connId, protocol, live, topicHint, reuse, onClose
                 })
               }}
             >
+              <Icon name="broom" size={13} />
               清空
-            </Button>
+            </button>
             <span className="muted small">点“载入”把一条记录填回上面；收藏的记录不会被淘汰，可以当模板用</span>
           </div>
           <div className="history-list">
@@ -513,8 +521,13 @@ export function PublishPanel({ connId, protocol, live, topicHint, reuse, onClose
                   {rec.error || rec.payload}
                 </span>
                 <span className="muted small nowrap">{fmtDateTime(rec.time)}</span>
-                <Button onClick={() => fill(rec)}>载入</Button>
-                <Button icon="send" title="原样重发" disabled={!live} onClick={() => void resend(rec)} />
+                <button type="button" className="chip-btn" title="把这条记录填回上面的表单" onClick={() => fill(rec)}>
+                  载入
+                </button>
+                <button type="button" className="chip-btn" title="原样重发" disabled={!live} onClick={() => void resend(rec)}>
+                  <Icon name="send" size={13} />
+                  重发
+                </button>
                 <IconButton icon="trash" title="删除这条记录" onClick={() => void svc.DeleteHistoryItem(connId, rec.seq).then(loadHistory)} />
               </div>
             ))}

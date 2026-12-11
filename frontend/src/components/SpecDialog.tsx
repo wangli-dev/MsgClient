@@ -2,12 +2,12 @@
 // 从顶栏的“翻译规范”按钮、详情里的齿轮、连接编辑窗口里打开，不挂在某一条连接上。
 // 三个页签：“规范库”管整份规范（导入、导出、停用、改名、删除），“逐条编辑”是一条一条地配规则（主题范围、字段、每个取值翻成什么），
 // “规范说明”是写给 AI 的说明——把它和协议文档一起交给 AI，让它生成规范，再粘贴或选文件导入。
-import { useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { errMsg, svc } from '../api'
 import { useStore, type SpecDialogState } from '../store'
 import { type FieldMapping, type FieldValue, type SpecResult } from '../types'
 import { Icon } from './Icon'
-import { Alert, askConfirm, Button, ContextMenu, Field, IconButton, Modal, SegTabs, Select } from './ui'
+import { Alert, askConfirm, Button, ContextMenu, Field, IconButton, Modal, SegTabs, Select, SplitHandle, useSplit } from './ui'
 
 type Tab = SpecDialogState['tab']
 
@@ -50,31 +50,9 @@ export function SpecDialog({ initial, onClose }: { initial: SpecDialogState; onC
 
   const [tab, setTab] = useState<Tab>(initial.tab)
   const [busy, setBusy] = useState(false)
-  // 规范库页左右分栏的分隔位置（左栏宽度，像素），拖过记在本机（2026-12-11 用户：分栏也可以调宽度）
-  const [libW, setLibW] = useState(() => {
-    const v = Number(localStorage.getItem('msgclient.specLibW'))
-    return v >= 200 && v <= 640 ? v : 320
-  })
-  const startLibDrag = (e: ReactMouseEvent) => {
-    e.preventDefault()
-    // 以左栏的左缘为基准：光标的横坐标减去它就是新的宽度
-    const left = (e.currentTarget as HTMLElement).parentElement?.querySelector('.spec-lib-list')?.getBoundingClientRect().left ?? 0
-    const move = (ev: MouseEvent) => setLibW(Math.min(640, Math.max(200, ev.clientX - left)))
-    const up = () => {
-      document.removeEventListener('mousemove', move)
-      document.removeEventListener('mouseup', up)
-      setLibW((w) => {
-        try {
-          localStorage.setItem('msgclient.specLibW', String(w))
-        } catch {
-          // 存不下就算了
-        }
-        return w
-      })
-    }
-    document.addEventListener('mousemove', move)
-    document.addEventListener('mouseup', up)
-  }
+  // 两个页签里左右分栏的边界都能拖（2026-12-11 用户）：规范库左列、逐条编辑的规则清单，宽度各记在本机
+  const lib = useSplit('specLib', 320, 200, 640, 320, 'msgclient.specLibW')
+  const edit = useSplit('specEdit', 210, 150, 520, 380)
 
   // —— 规范库 ——
   const [sel, setSel] = useState(initial.specId ?? '')
@@ -549,7 +527,7 @@ export function SpecDialog({ initial, onClose }: { initial: SpecDialogState; onC
             </div>
           )}
           <div className="spec-lib">
-            <div className="spec-lib-list" style={{ width: libW }}>
+            <div className="spec-lib-list" style={lib.style}>
               {list.length === 0 && <div className="empty small">规范库是空的。把协议文档和“规范说明”一起交给 AI，让它生成规范，再从这里导入。</div>}
               {list.map((s) => (
                 <div
@@ -573,6 +551,8 @@ export function SpecDialog({ initial, onClose }: { initial: SpecDialogState; onC
                 </div>
               ))}
             </div>
+            {/* 左右分栏的分隔条：紧跟在左栏后面（useSplit 靠“前一个元素”找左栏）。按住往左右拖改左栏宽度，记在本机；双击回到默认 */}
+            <SplitHandle onStart={lib.start} onReset={lib.reset} />
             <div className="spec-lib-detail">
               {cur ? (
                 <>
@@ -636,8 +616,6 @@ export function SpecDialog({ initial, onClose }: { initial: SpecDialogState; onC
                 <div className="muted small">规范库是空的。</div>
               )}
             </div>
-            {/* 左右分栏的分隔条：按住往左右拖，左栏跟着变宽变窄，拖过的宽度记在本机 */}
-            <i className="spec-lib-split" title="拖动调整左栏宽度" onMouseDown={startLibDrag} />
           </div>
         </div>
       )}
@@ -674,7 +652,9 @@ export function SpecDialog({ initial, onClose }: { initial: SpecDialogState; onC
           </div>
           {list.length > 0 && (
             <div className="mapping-body">
-              <div className="mapping-list">
+              {/* 左栏的宽度能拖（右边紧跟一条 SplitHandle），记在本机（2026-12-11 用户）。
+                  表头和“先找主题”的下拉固定在上面，只有下面的规则清单滚动：下拉的列表这才伸得出去，不被窄栏裁掉 */}
+              <div className="mapping-list" style={edit.style}>
                 <div className="mapping-list-head">
                   <span>规则</span>
                   <span className="muted small">{rules.length} 条</span>
@@ -703,14 +683,18 @@ export function SpecDialog({ initial, onClose }: { initial: SpecDialogState; onC
                     ))}
                   </Select>
                 </div>
-                {rules.length === 0 && <div className="muted small mapping-empty">还没有规则。点右上角的加号添一条。</div>}
-                {shownRules.map(({ r, i }) => (
-                  <button key={i} type="button" className={'mapping-item' + (i === curRule ? ' is-active' : '')} title={`${r.topic || '所有主题'}　${r.field}`} onClick={() => setCurRule(i)}>
-                    <span className="mapping-item-name ellipsis">{nameOf(r)}</span>
-                    <span className="muted small ellipsis mapping-item-topic">{r.topic || '所有主题'}</span>
-                  </button>
-                ))}
+                <div className="mapping-items">
+                  {rules.length === 0 && <div className="muted small mapping-empty">还没有规则。点右上角的加号添一条。</div>}
+                  {shownRules.map(({ r, i }) => (
+                    <button key={i} type="button" className={'mapping-item' + (i === curRule ? ' is-active' : '')} title={`${r.topic || '所有主题'}　${r.field}`} onClick={() => setCurRule(i)}>
+                      <span className="mapping-item-name ellipsis">{nameOf(r)}</span>
+                      <span className="muted small ellipsis mapping-item-topic">{r.topic || '所有主题'}</span>
+                    </button>
+                  ))}
+                </div>
               </div>
+              {/* 左右分栏的分隔条：按住往左右拖，左栏跟着变宽变窄，拖过的宽度记在本机；双击回到默认 */}
+              <SplitHandle onStart={edit.start} onReset={edit.reset} />
               <div className="mapping-edit">
                 {!rule ? (
                   <div className="muted small mapping-empty">

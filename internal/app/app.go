@@ -576,6 +576,7 @@ func (a *App) Subscribe(id, filter string, qos byte) error {
 		}
 		// 服务器拒了刚加的这条订阅：把它从保存的列表里撤掉，免得留一条永远订不上的订阅，
 		// 在列表里删不掉、每次重连还反复报错。失败的是别的订阅（例如以前存下来的）就不动列表
+		removed := false
 		for _, f := range failed {
 			if f.Filter == filter && !found {
 				kept := make([]Subscription, 0, len(conn.Subscriptions))
@@ -586,7 +587,16 @@ func (a *App) Subscribe(id, filter string, qos byte) error {
 				}
 				conn.Subscriptions = kept
 				_ = a.store.Put(conn)
+				removed = true
 			}
+		}
+		if removed {
+			// 撤掉之后再同步一次：状态说明按现在真正还剩的失败重写，刚被拒的那条不再留在报错里
+			// （2026-12-11 用户：处理后希望报错信息能清空）
+			_, failed2, _ := s.syncSubs(sess, conn.Subscriptions, s.listeningClientEvents())
+			s.applySubFailures(failed2)
+		} else {
+			s.applySubFailures(failed)
 		}
 		return err
 	}
@@ -625,11 +635,18 @@ func (a *App) Unsubscribe(id, filter string) error {
 	if s.conn.Protocol == ProtocolMQTT {
 		// MQTT 退掉一个订阅之后，原来被它覆盖着的订阅要补上（见 subs.go）
 		wasSent := s.subWasSent(filter)
-		changes, _, err := s.syncSubs(sess, conn.Subscriptions, s.listeningClientEvents())
+		changes, failed, _ := s.syncSubs(sess, conn.Subscriptions, s.listeningClientEvents())
 		s.logSubChanges(changes)
-		if err != nil {
-			s.logTopic(LogSub, LogFault, filter, "取消订阅失败："+err.Error())
-			return err
+		// 别的订阅订不上（例如以前存下来的一条被 Broker 拒了）不该让这次退订失败：
+		// 保存的列表里这条已经去掉了，界面要能把它删掉（2026-12-11 用户：订阅报错后删除不掉）。
+		// 状态说明按现在还剩哪些失败重写，删掉的那条不再留在上面
+		s.applySubFailures(failed)
+		for _, f := range failed {
+			if f.Filter == filter {
+				s.logTopic(LogSub, LogFault, filter, "取消订阅失败："+f.Err.Error())
+				return f.Err
+			}
+			s.logTopic(LogSub, LogFault, f.Filter, "同步订阅失败："+f.Err.Error())
 		}
 		if !wasSent {
 			s.logTopic(LogSub, LogInfo, filter, "已取消订阅（它原来被别的订阅覆盖着，没有单独订阅过）")
