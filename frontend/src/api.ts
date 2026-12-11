@@ -64,25 +64,48 @@ export function onEvent<T>(name: string, handler: (data: T) => void): () => void
   return Events.On(name, (ev) => handler(ev.data as T))
 }
 
-/** 取回来的载荷，按“连接:流水号”缓存一小会儿。悬浮预览在同一个元素上反复进出时不用再取。 */
+/** 取回来的载荷，按“连接:流水号”缓存一小会儿。悬浮预览在同一个元素上反复进出时不用再取。
+    上限按总字节算（8MB）：以前只按条数清（128 条），几条大消息就能在界面里攒下几百 MB。 */
 const payloadCache = new Map<string, Uint8Array>()
+const PAYLOAD_CACHE_BYTES = 8 * 1024 * 1024
+let payloadCacheBytes = 0
+
+/** 放进缓存，超了预算就从最早放进去的开始扔；最近取过的排在后面，最后才轮到它。 */
+function cachePayload(key: string, bytes: Uint8Array): void {
+  if (bytes.byteLength > PAYLOAD_CACHE_BYTES) return
+  payloadCache.set(key, bytes)
+  payloadCacheBytes += bytes.byteLength
+  for (const [k, v] of payloadCache) {
+    if (payloadCacheBytes <= PAYLOAD_CACHE_BYTES) break
+    payloadCache.delete(k)
+    payloadCacheBytes -= v.byteLength
+  }
+}
 
 /** 取一条消息的原始字节。取不到时抛出异常。 */
 export async function loadPayload(connId: string, seq: number): Promise<Uint8Array> {
   const key = `${connId}:${seq}`
   const hit = payloadCache.get(key)
-  if (hit) return hit
+  if (hit) {
+    // 重新排到末尾，常用的不容易被挤掉
+    payloadCache.delete(key)
+    payloadCache.set(key, hit)
+    return hit
+  }
   const d = await svc.MessagePayload(connId, seq)
   const bytes = b64ToBytes(d.payload ?? '')
-  // 只留最近的一百多条，大消息不会在界面里越攒越多
-  if (payloadCache.size > 128) payloadCache.clear()
-  payloadCache.set(key, bytes)
+  cachePayload(key, bytes)
   return bytes
 }
 
 /** 一个连接关掉之后，它的载荷缓存也用不上了。 */
 export function dropPayloads(connId: string): void {
-  for (const key of payloadCache.keys()) if (key.startsWith(connId + ':')) payloadCache.delete(key)
+  for (const [key, v] of payloadCache) {
+    if (key.startsWith(connId + ':')) {
+      payloadCache.delete(key)
+      payloadCacheBytes -= v.byteLength
+    }
+  }
 }
 
 /** 把数字限制在 lo 和 hi 之间。 */

@@ -62,7 +62,15 @@ func previewText(p []byte) string {
 		return ""
 	}
 	var b strings.Builder
-	b.Grow(PreviewRunes * utf8.UTFMax)
+	// 预留按载荷实际的长度来，上限才是 240 个字符可能占的字节数。
+	// 以前一律预留 240×4=960 字节：Builder 的缓冲区会被返回的字符串一直引用着，
+	// 一条几十字节的消息也要占掉 960 字节。大量消息时这一项占了堆的四成
+	// （2026-12-11 pprof 实测：16 万条消息的缩略内容占 102MB，见设计文档 43.4）。
+	n := len(p)
+	if n > PreviewRunes*utf8.UTFMax {
+		n = PreviewRunes * utf8.UTFMax
+	}
+	b.Grow(n)
 	for i, count := 0, 0; i < len(p) && count < PreviewRunes; count++ {
 		r, size := utf8.DecodeRune(p[i:])
 		if r == utf8.RuneError && size == 1 {

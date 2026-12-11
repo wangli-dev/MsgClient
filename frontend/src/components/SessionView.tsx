@@ -317,7 +317,8 @@ export function SessionView({ connId }: { connId: string }) {
   /** 打开或者关掉“把收到的消息保存到本地”。关掉以后文件留着，下次打开不再自动加载。 */
   const toggleKeepHistory = async () => {
     try {
-      await svc.SetKeepHistory(connId, !(local?.kept ?? true))
+      // 没取到状态时按“关着”算：本地保存现在默认关闭（2026-12-11 用户要求）
+      await svc.SetKeepHistory(connId, !(local?.kept ?? false))
       await Promise.all([loadLocal(), refresh()])
       if (local?.kept) toast('已关掉本地保存：新收到的消息不再写进文件，下次打开这条连接不再自动加载')
       else toast('已打开本地保存：文件里已有的消息已经装回来，新收到的消息会继续保存')

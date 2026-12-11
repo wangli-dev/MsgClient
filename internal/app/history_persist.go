@@ -1,6 +1,6 @@
 // 历史保存到本地：把收到的消息追加写进数据目录 history 文件夹下的一个文件，
 // 重新打开这条连接时读回来（接在内存历史后面继续用），除非用户清掉。
-// 开关是连接配置里的“历史保存到本地”（KeepHistory），按连接存；为空按开着算。
+// 开关是连接配置里的“历史保存到本地”（KeepHistory），按连接存；没存过按关着算（2026-12-11 用户：本地保存默认关闭）。
 package app
 
 import (
@@ -24,9 +24,9 @@ func (a *App) historyPath(id string) string {
 	return filepath.Join(a.historyDir(), id+".log")
 }
 
-// keepHistory 判断一条连接的“历史保存到本地”开关。空值按开着算。
+// keepHistory 判断一条连接的“历史保存到本地”开关。没存过这一项（旧配置，或者从没切换过）按关着算。
 func keepHistory(c *Connection) bool {
-	return c.KeepHistory == nil || *c.KeepHistory
+	return c.KeepHistory != nil && *c.KeepHistory
 }
 
 // attachHistory 打开这条连接的本地历史：开关开着时读回旧消息、装进内存、开始把新消息写进文件。

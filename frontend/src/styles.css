@@ -33,6 +33,12 @@
   --j-bool: #bd86c7;
   --j-null: #a1a1aa;
   --j-punct: #71717a;
+  /* 层级色：详情和统计里缩进线、括号按层级用的颜色，和主题树的层级色同一套（默认是“靛蓝”那一套） */
+  --lv-0: #7da7d8;
+  --lv-1: #22a999;
+  --lv-2: #94a3e4;
+  --lv-3: #19abc0;
+  --lv-4: #62a8ca;
   /* 换算过来的时间戳：青色，和括号是一族的，但更亮一点，看得出它是从别的值换来的 */
   --j-time: #4cafbc;
   --diff-add: rgba(34, 197, 94, 0.18);
@@ -72,6 +78,11 @@
   --j-bool: #a21caf;
   --j-null: #71717a;
   --j-punct: #a1a1aa;
+  --lv-0: #1d4ed8;
+  --lv-1: #115e59;
+  --lv-2: #4338ca;
+  --lv-3: #155e75;
+  --lv-4: #075985;
   --j-time: #0e7490;
   --diff-add: rgba(22, 163, 74, 0.16);
   --diff-del: rgba(220, 38, 38, 0.14);
@@ -2010,19 +2021,21 @@ select.input:focus {
 .tab-dot-connecting,
 .tab-dot-reconnecting {
   background: var(--warn);
-  animation: tab-dot-blink 1s ease-in-out infinite;
+  animation: tab-dot-blink 1s steps(1, end) infinite;
 }
 
 .tab-dot-disconnected {
   background: var(--err);
 }
 
+/* 连接中 / 重连中的页签圆点：和状态点一样只做两档的离散闪烁，不做连续渐变（省 GPU，见 session.css 的 live-blink） */
 @keyframes tab-dot-blink {
   0%,
-  100% {
+  49.99% {
     opacity: 1;
   }
-  50% {
+  50%,
+  100% {
     opacity: 0.35;
   }
 }

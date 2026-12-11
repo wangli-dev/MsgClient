@@ -105,6 +105,9 @@ type App struct {
 	specCache  []specFile
 	specBroken []string // 读不出来的规范文件和原因，只用在界面上提示
 	specOK     bool     // 缓存是不是有效的
+
+	memStop chan struct{} // 内存看护的停止信号（见 mem.go）
+	memOnce sync.Once
 }
 
 // New 创建应用层。host 提供桌面能力，dirs 是数据文件放的几个目录（见 datadir.go）。
@@ -124,7 +127,11 @@ func New(host Host, dirs DataDirs) (*App, error) {
 		host: host, store: store, history: history, dirs: dirs,
 		sessions: make(map[string]*session), opening: make(map[string]bool), testing: make(map[string]context.CancelFunc),
 		records: make(map[string]*recordRun),
+		memStop: make(chan struct{}),
 	}
+	// 内存的回收门槛和空闲时的归还（见 mem.go）
+	initMemoryPolicy()
+	go a.watchMemory(a.memStop)
 	// 旧版本里跟着连接保存的字段翻译规则收进规范库。收不动的（文件写不进去）不算启动失败：
 	// 规则还留在连接里，下次启动再收；这条连接打开时至少还有字段取值的翻译
 	_ = a.absorbLegacyRules()
@@ -260,6 +267,7 @@ func (a *App) DeleteConnection(id string) error {
 		return err
 	}
 	a.history.Clear(id)
+	go trimMemory()
 	return nil
 }
 
@@ -497,6 +505,8 @@ func (a *App) ReleaseSession(id string) {
 		s.close()
 	}
 	a.dropRecord(id)
+	// 这条连接的主题树和历史都放掉了，之后往往就没有新的分配来触发回收，主动把内存还给系统
+	go trimMemory()
 }
 
 // SessionState 返回一个会话的当前状态；没打开时返回已断开。
@@ -526,6 +536,7 @@ func (a *App) Shutdown() {
 	for _, s := range all {
 		s.close()
 	}
+	a.memOnce.Do(func() { close(a.memStop) })
 }
 
 // session 取一个打开着的会话。
@@ -796,6 +807,8 @@ func (a *App) ClearMessages(id string) error {
 	s.mu.Lock()
 	s.watched = make(map[uint64]watchInfo)
 	s.mu.Unlock()
+	// 清空是排队执行的，等那一步做完再把腾出来的内存还给系统
+	trimAfter(600 * time.Millisecond)
 	return nil
 }
 

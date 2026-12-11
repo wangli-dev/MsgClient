@@ -377,41 +377,43 @@ export function PublishPanel({ connId, protocol, live, topicHint, reuse, onClose
             </Select>
           )}
         </span>
-        <span className="spacer" />
-        <button
-          type="button"
-          className={'chip-btn' + (varsOn ? ' is-on' : '')}
-          title={'变量替换：把内容里的 ' + VARS.map((v) => `{{${v.name}}}`).join('、') + ' 换成当时的值（' + VARS.map((v) => v.title).join('；') + '）'}
-          onClick={() => setVarsOn((v) => !v)}
-        >
-          <Icon name="format" size={13} />
-          变量
-        </button>
-        <button
-          type="button"
-          className={'chip-btn' + (timerOn ? ' is-on' : '')}
-          title="定时发送：按设定的间隔反复发送，发失败了或者连接断了就停"
-          disabled={!live}
-          onClick={() => setTimerOn((v) => !v)}
-        >
-          <Icon name="timer" size={13} />
-          定时发送
-        </button>
-        {timerOn && (
-          <span className="timer-setup" title="每隔多少秒发一次">
-            每
-            <input
-              className="input input-sm input-num"
-              type="number"
-              min={0.2}
-              step={0.2}
-              value={interval}
-              onChange={(e) => setIntervalSec(Number(e.target.value) || 1)}
-            />
-            秒
-          </span>
-        )}
-        <IconButton className="is-close" icon="close" title="收起发布抽屉" onClick={onClose} />
+        {/* 右边的一组靠右；中间不再放占位（2026-12-11 用户：主题宽度不够）：剩下的宽度全给主题框 */}
+        <span className="publish-actions">
+          <button
+            type="button"
+            className={'chip-btn' + (varsOn ? ' is-on' : '')}
+            title={'变量替换：把内容里的 ' + VARS.map((v) => `{{${v.name}}}`).join('、') + ' 换成当时的值（' + VARS.map((v) => v.title).join('；') + '）'}
+            onClick={() => setVarsOn((v) => !v)}
+          >
+            <Icon name="format" size={13} />
+            变量
+          </button>
+          <button
+            type="button"
+            className={'chip-btn' + (timerOn ? ' is-on' : '')}
+            title="定时发送：按设定的间隔反复发送，发失败了或者连接断了就停"
+            disabled={!live}
+            onClick={() => setTimerOn((v) => !v)}
+          >
+            <Icon name="timer" size={13} />
+            定时发送
+          </button>
+          {timerOn && (
+            <span className="timer-setup" title="每隔多少秒发一次">
+              每
+              <input
+                className="input input-sm input-num"
+                type="number"
+                min={0.2}
+                step={0.2}
+                value={interval}
+                onChange={(e) => setIntervalSec(Number(e.target.value) || 1)}
+              />
+              秒
+            </span>
+          )}
+          <IconButton className="is-close" icon="close" title="收起发布抽屉" onClick={onClose} />
+        </span>
       </div>
       <div className="publish-form">
         <div className="publish-editor" ref={editorRef} style={historyOpen && editorH !== undefined ? { height: editorH } : undefined}>

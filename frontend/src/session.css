@@ -111,19 +111,23 @@
   box-shadow: 0 0 0 2px var(--card);
 }
 
-@keyframes live-pulse {
+/* 状态点的闪烁：只有“亮 / 暗”两档，一个周期切两次，不做连续渐变。
+   连续渐变（ease-in-out）会让合成器每一帧都重画这几个小圆点，实测 GPU 进程要占掉一个核的 8%；
+   改成 steps(1) 之后同一台机器上降到 1.7%（2026-12-11 第三十四轮实测，见设计文档 43.4）。 */
+@keyframes live-blink {
   0%,
-  100% {
+  49.99% {
     opacity: 1;
   }
-  50% {
+  50%,
+  100% {
     opacity: 0.35;
   }
 }
 
 .rail-dot,
 .is-live .live-dot {
-  animation: live-pulse 1.4s ease-in-out infinite;
+  animation: live-blink 1.4s steps(1, end) infinite;
 }
 
 .rail-sep {
@@ -369,7 +373,7 @@
 }
 
 .chip-btn.is-live .live-dot {
-  animation: live-pulse 1.4s ease-in-out infinite;
+  animation: live-blink 1.4s steps(1, end) infinite;
 }
 
 .timer-setup {
@@ -554,7 +558,6 @@
 }
 
 .publish-topic {
-  flex: 1 1 220px;
   min-width: 160px;
 }
 
@@ -1899,7 +1902,7 @@ button.topic-pop-item.is-active {
   height: 7px;
   border-radius: 50%;
   background: var(--ok);
-  animation: live-pulse 1.6s ease-in-out infinite;
+  animation: live-blink 1.6s steps(1, end) infinite;
 }
 
 .follow-pill.is-pinned {
@@ -2300,6 +2303,27 @@ button.topic-pop-item.is-active {
 .publish-head .check {
   margin-bottom: 0;
   white-space: nowrap;
+}
+
+/* 主题框占满标题和右边控件之间的全部宽度（2026-12-11 用户：只要有空间就占据全部空间）。
+   写在 .publish-head .input 的后面：两条的优先级一样，后写的才算数。
+   基准宽度给到 320：窄得放不下“主题 + 格式那一组”时，主题自己占满一行，格式和服务质量折到下一行，不被挤成一小截 */
+.publish-head .publish-topic {
+  flex: 1 1 320px;
+}
+
+/* “发布”两个字不伸展：别的抽屉的标题会伸展（.drawer-head .panel-title），这里伸展的话它要和主题框平分剩下的宽度 */
+.publish-head .panel-title {
+  flex: none;
+}
+
+/* 右边这一组挨着排、整组一起折行。不用 margin-left:auto 撑到最右：主题框自己会占满剩下的宽度，
+   撑到最右的话窄面板折行时这一组会被隔开一大段空白（用户 2026-12-11 两次指出） */
+.publish-actions {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
 }
 
 /* 内容编辑框：占着主题那一行和操作栏之间的全部高度。里面是编辑框本身，上面沿上有一条拖动用的横杠 */
@@ -3000,7 +3024,7 @@ button.topic-pop-item.is-active {
   flex: none;
   width: 10px;
   height: 10px;
-  animation: live-pulse 1.4s ease-in-out infinite;
+  animation: live-blink 1.4s steps(1, end) infinite;
 }
 
 /* 最下面一行是固定的操作栏：开始、停止、已录了多少 */
@@ -3018,7 +3042,7 @@ button.topic-pop-item.is-active {
   flex: none;
   width: 10px;
   height: 10px;
-  animation: live-pulse 1.4s ease-in-out infinite;
+  animation: live-blink 1.4s steps(1, end) infinite;
 }
 
 .record-bar .muted {
@@ -3824,6 +3848,23 @@ button.topic-pop-item.is-active {
   min-width: 0;
 }
 
+/* 实时翻译的注释：跟在格式化视图每一行的内容后面，写成 // 中文名: 含义（2026-12-11 用户）。
+   它是行内元素，和内容连成一段文字；颜色用翻译的含义那个绿色，对照表里对不上的用琥珀色 */
+.j-trans-note {
+  margin-left: 14px;
+  color: var(--ok-text);
+  white-space: nowrap;
+}
+
+.j-trans-note::before {
+  content: '// ';
+  opacity: 0.6;
+}
+
+.j-trans-note.is-unmapped {
+  color: var(--warn);
+}
+
 .trans-item {
   display: inline-flex;
   align-items: baseline;
@@ -4037,8 +4078,11 @@ button.topic-pop-item.is-active {
   bottom: 0;
   z-index: -1;
   pointer-events: none;
+  /* 兜底的单色画法；实际由界面按层级逐条给颜色（内联的 background 覆盖这一条） */
   background-image: repeating-linear-gradient(to right, var(--guide) 0 1px, transparent 1px 14px);
   background-repeat: repeat-x;
+  /* 线比文字淡一些：层级色是给文字用的，原样画成 1 像素的线太重 */
+  opacity: 0.62;
 }
 
 .j-twisty {
@@ -5512,7 +5556,8 @@ body[data-splitting] * {
   bottom: 2px;
   width: 2px;
   border-radius: 1px;
-  background: var(--line);
+  /* 颜色跟着这一层的层级色（内联给的是 --lv），和缩进线、括号同一套 */
+  background: var(--lv, var(--line));
 }
 
 /* 根那一行没有上一级，不缩进也不画线 */

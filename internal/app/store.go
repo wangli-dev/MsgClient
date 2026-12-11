@@ -31,6 +31,9 @@ type fileData struct {
 	Connections []Connection `json:"connections"`
 	Settings    Settings     `json:"settings"`
 	Groups      []string     `json:"groups"` // 自定义分组的名字，按出现的先后
+	// LocalSaveOff 是不是已经做过“本地保存默认关闭”的迁移：2 是做过。旧版本里这个功能默认开着，连接存下来的都是“开”，
+	// 分不清哪些是用户自己打开的；升级后第一次启动把所有连接的开关清掉（按关着算），需要的再手动打开
+	LocalSaveOff int `json:"localSaveOff,omitempty"`
 }
 
 // settingsV1 是第四轮之前的设置里和主题树统计有关的项，只用来把旧配置迁移过来。
@@ -282,7 +285,7 @@ func OpenStore(dir string) (*Store, error) {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return nil, fmt.Errorf("创建数据目录失败: %w", err)
 	}
-	s := &Store{path: filepath.Join(dir, configFile), data: fileData{Version: configVersion, Settings: DefaultSettings()}, passwords: map[string]string{}}
+	s := &Store{path: filepath.Join(dir, configFile), data: fileData{Version: configVersion, Settings: DefaultSettings(), LocalSaveOff: 2}, passwords: map[string]string{}}
 	// 探测钥匙串。返回 ErrNotFound 说明钥匙串在、只是没有这个条目，可用；别的错误多半是
 	// 没有桌面环境（没有 secrets 服务），密码改存 passwords.json，不然命令行录制没法保存密码
 	s.keyringOK = isKeyringAvailable()
@@ -313,6 +316,20 @@ func OpenStore(dir string) (*Store, error) {
 	for i := range data.Connections {
 		normalize(&data.Connections[i])
 	}
+	if data.LocalSaveOff < 2 {
+		// 旧版本里“本地保存”默认开着（见 LocalSaveOff 的说明）：2026-12-11 用户要求默认关闭，这里一次性关掉并记下来
+		data.LocalSaveOff = 2
+		for i := range data.Connections {
+			data.Connections[i].KeepHistory = nil
+		}
+		s.data = data
+		s.mu.Lock()
+		err := s.saveLocked()
+		s.mu.Unlock()
+		if err != nil {
+			return nil, fmt.Errorf("更新配置失败: %w", err)
+		}
+	}
 	s.data = data
 	return s, nil
 }
@@ -326,11 +343,6 @@ func (s *Store) Dir() string {
 func normalize(c *Connection) {
 	if c.MQTT.Version == "" {
 		c.MQTT.Version = "3.1.1"
-	}
-	if c.KeepHistory == nil {
-		// 旧配置里没有这个字段：历史保存到本地默认开着，第一次保存配置后字段就落盘了
-		on := true
-		c.KeepHistory = &on
 	}
 	if c.MQTT.KeepAlive == 0 {
 		c.MQTT.KeepAlive = 30

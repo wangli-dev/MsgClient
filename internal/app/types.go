@@ -170,7 +170,7 @@ type Connection struct {
 	Subscriptions []Subscription   `json:"subscriptions"` // 连接后自动订阅
 	Store         core.StoreConfig `json:"store"`         // 历史消息存储设置，零值表示用默认
 	// KeepHistory 是“把收到的消息保存到本地”：开着时收到的消息写进数据目录，下次打开这条连接自动加载回来。
-	// 为空表示还没有存过这一项，按开着算（旧配置里没有这个字段）。
+	// 为空表示还没有存过这一项，按关着算（2026-12-11 用户：本地保存默认关闭；旧配置里的在加载时一次性清掉）。
 	KeepHistory *bool               `json:"keepHistory,omitempty"`
 	Filter      core.CaptureFilter  `json:"filter"`      // 采集过滤条件
 	HasPassword bool                `json:"hasPassword"` // 是否已保存密码，只读
@@ -216,6 +216,7 @@ type Settings struct {
 	DetailLinesOff bool             `json:"detailLinesOff"` // 消息详情的格式化视图里不显示行号。行号默认是显示的，所以这一项记“不显示”
 	DetailZebra    bool             `json:"detailZebra"`    // 消息详情的格式化视图里是否隔行加深底色
 	DetailTs       bool             `json:"detailTs"`       // 消息详情里把时间戳换成年月日时分秒：秒、毫秒、微秒、纳秒的数字，以及常见写法的时间字符串
+	DetailTransOff bool             `json:"detailTransOff"` // 消息详情的格式化视图里不显示实时翻译。实时翻译默认是开着的（每行内容后面跟着中文名和含义），所以这一项记“不显示”
 	Highlights     []Highlight      `json:"highlights"`     // 消息详情里要着色高亮的文字
 	// 消息列表的显示方式
 	MsgDesc    bool  `json:"msgDesc"`    // 最新的排在最上面（时间倒序）；关着时最新的在下面

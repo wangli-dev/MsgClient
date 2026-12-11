@@ -147,6 +147,7 @@ const SYNTAX_VARS: Record<'key' | 'str' | 'num' | 'bool' | 'null' | 'time', stri
  *  styles.css 里 --j-* 变量就是默认值，这里只把换掉的覆盖上去。theme 是界面实际使用的深浅。 */
 export function applySyntaxColors(palette: string | undefined, theme: 'dark' | 'light'): void {
   const root = document.documentElement
+  applyLevelColors(palette, theme)
   const syntax = paletteOf(palette).syntax
   const names = Object.keys(SYNTAX_VARS) as (keyof typeof SYNTAX_VARS)[]
   if (!syntax) {
@@ -159,6 +160,22 @@ export function applySyntaxColors(palette: string | undefined, theme: 'dark' | '
     if (v) root.style.setProperty(SYNTAX_VARS[n], v)
     else root.style.removeProperty(SYNTAX_VARS[n])
   }
+}
+
+/** 一套配色主题里层级色的个数（主题树按它循环）。 */
+export const LEVEL_COLORS = PALETTES[0].levels.dark.length
+
+/** 把一套配色主题的层级色写到根元素上（--lv-0、--lv-1……），给详情和统计里的缩进线、括号按层级着色用
+ *  （2026-12-11 用户：色系参考主题树的色系）。样式表里有默认值，这里按现在的配色主题覆盖 */
+export function applyLevelColors(palette: string | undefined, theme: 'dark' | 'light'): void {
+  const root = document.documentElement
+  const colors = theme === 'dark' ? paletteOf(palette).levels.dark : paletteOf(palette).levels.light
+  for (let i = 0; i < LEVEL_COLORS; i++) root.style.setProperty(`--lv-${i}`, colors[i % colors.length])
+}
+
+/** 第 level 层的颜色（CSS 变量的写法），给内联样式用。 */
+export function levelVar(level: number): string {
+  return `var(--lv-${((level % LEVEL_COLORS) + LEVEL_COLORS) % LEVEL_COLORS})`
 }
 
 /** 按层级取主题名的颜色。theme 是界面实际使用的深浅，palette 是设置里的配色主题。 */

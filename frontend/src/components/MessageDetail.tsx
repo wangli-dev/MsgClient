@@ -13,6 +13,7 @@ import type { Highlight, MessageDetail as MessageDetailModel, MessageInfo, NodeI
 import { TopicPath } from './bits'
 import { Icon } from './Icon'
 import { HighlightRules } from './HighlightRules'
+import { levelVar } from '../palette'
 import { Select, ContextMenu, CopyButton, IconButton, Modal, Popover, SegTabs, Switch, useDismiss, type MenuItem } from './ui'
 
 type View = 'pretty' | 'text' | 'hex' | 'b64' | 'diff' | 'trans'
@@ -101,6 +102,8 @@ export function MessageDetail({ connId, node, latest, pinnedSeq, paused, onToggl
   const zebra = useStore((s) => s.settings?.detailZebra ?? false)
   // 内容里的时间戳要不要换成年月日时分秒（开关在工具栏上，随设置保存）。只在格式化和翻译两个视图里生效
   const tsOn = useStore((s) => s.settings?.detailTs ?? false)
+  // 实时翻译（2026-12-11 用户：翻译拆成实时翻译和对比翻译）：开着时格式化视图里每一行的内容后面直接跟着中文名和含义。默认开着
+  const transOn = useStore((s) => s.settings?.detailTransOff !== true)
   const fmtTs = tsOn && (view === 'pretty' || view === 'trans')
   // 选择器里不写 `?? []`（空时每次返回新数组，组件会不停重渲染），用同一个固定的空数组
   const highlights = useStore((s) => s.settings?.highlights ?? NO_HIGHLIGHTS)
@@ -244,12 +247,15 @@ export function MessageDetail({ connId, node, latest, pinnedSeq, paused, onToggl
   }, [view, tree, text, diff, find, rules])
 
   // 翻译栏的各行：和原始栏同一批行，键名换成规范里的中文名、值换成含义，没翻译的照原样
-  const trans = useMemo(() => (view === 'trans' && tree ? buildTrans(tree.rows, spec?.fields ?? null, find) : null), [view, tree, spec, find])
+  // 对比翻译（分栏的右栏）和实时翻译（格式化视图每行后面的注释）用的是同一份逐行翻译
+  const trans = useMemo(() => ((view === 'trans' || (view === 'pretty' && transOn)) && tree ? buildTrans(tree.rows, spec?.fields ?? null, find) : null), [view, tree, spec, find, transOn])
+  const inlineTrans = view === 'pretty' ? trans?.rows : undefined
 
   // 查找到的各处：原始栏和翻译栏合在一起，按行的先后排，同一行里原始栏的在前。别的视图只有原始栏
   const matches = useMemo<Match[]>(() => {
     const out: Match[] = model.matches.map((m) => ({ row: m.row, mark: m.mark, pane: 'raw' }))
-    if (trans) {
+    // 只有分栏的对比翻译才有“翻译栏”里的命中处；实时翻译的注释跟着原始栏的那一行走，不单独算
+    if (trans && view === 'trans') {
       for (const m of trans.matches) out.push({ row: m.row, mark: m.mark, pane: 'trans' })
       out.sort((a, b) => a.row - b.row || (a.pane === b.pane ? a.mark.start - b.mark.start : a.pane === 'raw' ? -1 : 1))
     }
@@ -485,7 +491,7 @@ export function MessageDetail({ connId, node, latest, pinnedSeq, paused, onToggl
   } else if (view === 'pretty' && json === undefined) {
     body = <pre>{text || '(空)'}</pre>
   } else if (view === 'pretty' || view === 'text') {
-    body = <TreeRows model={model} view={view} lineNo={lineNo} zebra={zebra} cur={canSearch ? markIn('raw') : undefined} onToggle={toggleKey} onExpand={expandInline} onMenu={openMenu} onStat={(path) => onStatField(statPath(path))} />
+    body = <TreeRows model={model} view={view} lineNo={lineNo} zebra={zebra} inlineTrans={inlineTrans} cur={canSearch ? markIn('raw') : undefined} onToggle={toggleKey} onExpand={expandInline} onMenu={openMenu} onStat={(path) => onStatField(statPath(path))} />
   } else if (view === 'hex') {
     body = <pre>{hexDump(bytes) || '(空)'}</pre>
   } else if (view === 'b64') {
@@ -573,7 +579,7 @@ export function MessageDetail({ connId, node, latest, pinnedSeq, paused, onToggl
               { value: 'diff', label: '对比', title: '和同主题的上一条消息对比' },
               {
                 value: 'trans',
-                label: '翻译',
+                label: '对比翻译',
                 title: hasTrans
                   ? `左边是原始内容，右边按翻译规范翻成中文（字段名换成中文名、取值换成含义），一行对一行。用到：${(spec?.specs ?? []).join('、')}`
                   : '左边是原始内容，右边按翻译规范翻成中文。这个主题还没有匹配的翻译规则',
@@ -616,10 +622,11 @@ export function MessageDetail({ connId, node, latest, pinnedSeq, paused, onToggl
               )}
               {/* 行号、斑马纹和时间戳的开关挨着它们管的内容（展开那一组），“显示方式”用眼睛图标，改了就记下来 */}
               {searchable && (
-                <Popover icon="eye" active={!lineNo || zebra || tsOn} title="显示方式：行号、斑马纹、时间戳格式化" width={300}>
+                <Popover icon="eye" active={!lineNo || zebra || tsOn || !transOn} title="显示方式：行号、斑马纹、时间戳格式化、实时翻译" width={320}>
                   <Switch checked={lineNo} onChange={(on) => void saveSettings({ detailLinesOff: !on })} label="行号" />
                   <Switch checked={zebra} onChange={(on) => void saveSettings({ detailZebra: on })} label="斑马纹" hint="隔一行铺一层淡底色，看长内容时不容易串行" />
                   <Switch checked={tsOn} onChange={(on) => void saveSettings({ detailTs: on })} label="时间戳格式化" hint="把内容里的时间戳换成年月日时分秒。秒、毫秒、微秒、纳秒的数字，常见写法的时间字符串都认；鼠标停上去能看到原值" />
+                  <Switch checked={transOn} onChange={(on) => void saveSettings({ detailTransOff: !on })} label="实时翻译" hint="格式化视图里每一行的内容后面跟着翻译规范里的中文名和含义，例如 // 机场状态: 空闲中。左右分栏对照的在“对比翻译”页签里" />
                 </Popover>
               )}
               {/* 键名排序：内容本来的顺序，或者按名称升序、降序（格式化和翻译两个视图用） */}
@@ -1130,8 +1137,10 @@ interface RowsProps {
   view: View
   lineNo: boolean
   zebra: boolean
-  /** 翻译栏里每一行的中文名和含义，和 model.rows 一一对应。原始栏（格式化、文本视图和翻译页签的左栏）不传。 */
+  /** 翻译栏里每一行的中文名和含义，和 model.rows 一一对应。原始栏（格式化、文本视图和对比翻译页签的左栏）不传。 */
   trans?: TransRow[]
+  /** 实时翻译：格式化视图里每行内容后面的注释（中文名和含义），和 model.rows 一一对应；关着时不传。 */
+  inlineTrans?: TransRow[]
   /** 当前查找到的那一处：文字上的标记和整行的标线。这一处不在这一栏时为空。 */
   cur?: { row: number; mark: Mark }
   /** 当前查找到的那一行（那一处在另一栏里）：这一行只加标线。 */
@@ -1142,10 +1151,22 @@ interface RowsProps {
   onStat: (path: string) => void
 }
 
-/** TreeRows 画出内容树的各行（文本视图的各行、翻译页签右栏的各行也走这里）。隔行铺底色；最左边一栏是加入统计、行号和展开的箭头，
+/** 层级线的画法：count 条线，每条一个 1 像素宽的色条，第 k 条在 k×14 像素处。一条线一种颜色——第 k 条线是“第 k+1 层的容器”下面的线，
+ *  用那一层的层级色（和主题树的层级色同一套，2026-12-11 用户）；容器自己的括号也是这个颜色。 */
+function guideLayers(count: number): string {
+  const layers: string[] = []
+  for (let k = 0; k < count; k++) {
+    const c = levelVar(k + 1)
+    layers.push(`linear-gradient(${c}, ${c}) ${k * 14}px 0 / 1px 100% no-repeat`)
+  }
+  return layers.join(', ')
+}
+
+/** TreeRows 画出内容树的各行（文本视图的各行、对比翻译页签右栏的各行也走这里）。隔行铺底色；最左边一栏是加入统计、行号和展开的箭头，
  * 后面每一层一条竖向的层级线，再后面才是内容，排出来像编辑器里格式化过的 JSON。
- *  传了 trans 就是翻译栏：键名换成中文名、值换成含义，没有加入统计的按钮，也不给右键菜单（外面的上下文给的是空的）。 */
-function TreeRows({ model, view, lineNo, zebra, trans, cur, curRow, onToggle, onExpand, onMenu, onStat }: RowsProps) {
+ *  传了 trans 就是翻译栏：键名换成中文名、值换成含义，没有加入统计的按钮，也不给右键菜单（外面的上下文给的是空的）。
+ *  传了 inlineTrans 就是开着实时翻译的格式化视图：每行内容后面跟一段注释。 */
+function TreeRows({ model, view, lineNo, zebra, trans, inlineTrans, cur, curRow, onToggle, onExpand, onMenu, onStat }: RowsProps) {
   const plain = view === 'text'
   // 左边那一栏的宽度：加入统计、展开的箭头，显示行号时再多一栏行号。和样式表里 .j-line 的 padding-left 是同一个数
   const pad = lineNo ? 60 : 35
@@ -1184,6 +1205,15 @@ function TreeRows({ model, view, lineNo, zebra, trans, cur, curRow, onToggle, on
           ) : (
             <Primitive value={r.value as JsonValue} text={r.text} time={!!r.time} path={r.path} marks={trans ? [] : r.textMarks} current={hit && !trans ? cur?.mark : undefined} />
           )
+        // 实时翻译的注释：跟在内容后面，写成 // 中文名: 含义。只给配了中文名的行；取值在对照表里对不上时注释是琥珀色的，提醒规范还缺这一项
+        const it = inlineTrans?.[i]
+        const note =
+          it && !it.keyRaw && it.key !== ''
+            ? it.value !== ''
+              ? `${it.key}: ${it.value}`
+              : it.key
+            : ''
+        const transNote = note ? <span className={'j-trans-note' + (it?.unmapped ? ' is-unmapped' : '')}>{note}</span> : null
         // 键名后面的那一段：值、开括号和项数、收成一行的内容
         const valuePart = (
           <>
@@ -1191,7 +1221,7 @@ function TreeRows({ model, view, lineNo, zebra, trans, cur, curRow, onToggle, on
             {r.kind === 'empty' && <span className="j-punct">{r.text}</span>}
             {r.kind === 'head' && (
               <>
-                <span className="j-brace">{Array.isArray(r.value) ? '[' : '{'}</span>
+                <span className="j-brace" style={{ color: levelVar(r.depth) }}>{Array.isArray(r.value) ? '[' : '{'}</span>
                 <span className="j-count">{fmtCount(r.count ?? 0)}</span>
               </>
             )}
@@ -1208,6 +1238,8 @@ function TreeRows({ model, view, lineNo, zebra, trans, cur, curRow, onToggle, on
                 <Marked text={r.text} marks={trans ? [] : r.textMarks} current={hit && !trans ? cur?.mark : undefined} />
               </span>
             )}
+            {/* 行内元素，不设成行内块：这一行用 text-indent 做悬挂缩进，行里再出现块级的元素要把它的 text-indent 设回 0 */}
+            {transNote}
           </>
         )
         // 悬挂缩进有多少个字符宽：有键名的行按键名加冒号算，没有键名的行是 0。翻译栏按中文名的宽度算
@@ -1258,9 +1290,9 @@ function TreeRows({ model, view, lineNo, zebra, trans, cur, curRow, onToggle, on
             {/* 层级线：这一行上面每两层之间一条，画在上一层内容和这一层内容的正中间，上下行连起来，看得出哪几行是同一个键下面的。
                 深度是 d 的行画 d-1 条（第二层 1 条、第三层 2 条）。宽度按 (d-2)×14+1 给：再宽 1 像素，渐变就会多画一条，正好压在这一行自己文字的第一个字符上。
                 它是这一行的直接子元素、上下撑满，行高有一点出入（21 或 22 像素）时线也不会断开；画在文字的下面，折行以后的文字压过它 */}
-            {r.depth > 1 && <i className="j-guides" style={{ left: pad + 21, width: (r.depth - 2) * 14 + 1 }} />}
+            {r.depth > 1 && <i className="j-guides" style={{ left: pad + 21, width: (r.depth - 2) * 14 + 1, background: guideLayers(r.depth - 1) }} />}
             {/* 收尾的括号自己占一行，和开括号缩进相同 */}
-            {r.kind === 'close' && <span className="j-brace">{r.text}</span>}
+            {r.kind === 'close' && <span className="j-brace" style={{ color: levelVar(r.depth) }}>{r.text}</span>}
             {/* 没有键名的行：最外面一层的括号、数组里的一项。只有括号、值，或者收成一行的内容 */}
             {r.kind !== 'close' && r.kind !== 'plain' && r.label === '' && valuePart}
             {/* 有键名的行：键名、冒号、后面的内容，都是行内元素。换行以后的文字靠这一行的左内边距对齐到值的开头 */}

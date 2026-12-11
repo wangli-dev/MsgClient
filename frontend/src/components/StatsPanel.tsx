@@ -6,6 +6,7 @@ import { Fragment, useEffect, useMemo, useRef, useState, type CSSProperties, typ
 import { chartTheme, fmtValue, MAX_CHART_SERIES, withAlpha, type ChartSeries, type ChartTheme } from '../chart'
 import { errMsg, svc } from '../api'
 import { fmtNum, fmtTime } from '../format'
+import { levelVar } from '../palette'
 import { useStore } from '../store'
 import { type FieldInfo, type FieldPoint, type FieldStat, type NodeInfo, type TopicSpec, type TopicStats, type TransField } from '../types'
 import { Icon } from './Icon'
@@ -759,7 +760,7 @@ export function StatsPanel({ connId, node, want, head, tail }: Props) {
                             {/* 缩进线：每深一层一条，竖着贯穿这一行，上下行连起来。正停在的分组那一条用强调色 */}
                             <span className="frow-guides" aria-hidden="true">
                               {Array.from({ length: depth }, (_, d) => (
-                                <i key={d} className={kin && d + 1 === hover.split('.').length ? 'is-group' : ''} style={{ left: 16 + d * 24 }} />
+                                <i key={d} className={kin && d + 1 === hover.split('.').length ? 'is-group' : ''} style={{ left: 16 + d * 24, background: kin && d + 1 === hover.split('.').length ? undefined : levelVar(d) }} />
                               ))}
                             </span>
                             {!close && (
@@ -788,12 +789,12 @@ export function StatsPanel({ connId, node, want, head, tail }: Props) {
                               </>
                             )}
                             {close ? (
-                              <span className="j-punct frow-json-brace">{n.array ? ']' : '}'}</span>
+                              <span className="j-punct frow-json-brace" style={{ color: levelVar(depth) }}>{n.array ? ']' : '}'}</span>
                             ) : !flat ? (
                               /* 逐行：照格式化视图的样子写 "键": 值，只是前面多一个勾选框（2026-12-11 用户） */
                               <span className="frow-json">
                                 {isRoot ? (
-                                  tree.leaf ? <span className="j-punct">$: </span> : <span className="j-punct">{tree.array ? '[' : '{'}</span>
+                                  tree.leaf ? <span className="j-punct">$: </span> : <span className="j-punct frow-json-brace" style={{ color: levelVar(0) }}>{tree.array ? '[' : '{'}</span>
                                 ) : (
                                   <>
                                     <span
@@ -808,7 +809,7 @@ export function StatsPanel({ connId, node, want, head, tail }: Props) {
                                       "{n.name}"
                                     </span>
                                     <span className="j-punct">: </span>
-                                    {n.leaf ? <JsonValue info={n.leaf} /> : <span className="j-punct">{n.array ? '[' : '{'}</span>}
+                                    {n.leaf ? <JsonValue info={n.leaf} /> : <span className="j-punct frow-json-brace" style={{ color: levelVar(depth) }}>{n.array ? '[' : '{'}</span>}
                                   </>
                                 )}
                                 {isRoot && tree.leaf && <JsonValue info={tree.leaf} />}
@@ -834,7 +835,7 @@ export function StatsPanel({ connId, node, want, head, tail }: Props) {
                         )}
                         {/* 同行展示：这个对象的字段块在下面，缩进一层、带自己的缩进线 */}
                         {flatHere && (
-                          <span className={'frow-flat' + (bare ? ' is-root' : '')}>
+                          <span className={'frow-flat' + (bare ? ' is-root' : '')} style={{ '--lv': levelVar(depth) } as CSSProperties}>
                             {chips.map((k) => {
                               const kt = k.leaf ? names?.[k.leaf.path]?.name : undefined
                               const kOn = pickedSet.has(k.leaf?.path ?? '')
