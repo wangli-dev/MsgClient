@@ -277,6 +277,8 @@ func DefaultSettings() Settings {
 		// 消息列表默认最新的在上面、显示内容、标出主题；悬浮卡片也开着，嫌它挡东西可以在消息抽屉里关掉。
 		// 桌面端的缩略内容最多留 240 个字符，所以内容的长度最多也设到 240
 		MsgDesc: true, MsgContent: true, MsgTopic: true, MsgFont: 13, MsgLen: 120, MsgLines: 2, MsgHover: true, MsgGap: boolPtr(true),
+		// 界面字号默认 14 磅。不写进默认值的话新数据目录第一次存盘是 0，前端按它算出来 --font-scale 是 0，整个界面的文字都没了
+		UiFontSize: 14,
 		Highlights: []Highlight{},
 		Density:    "cozy",
 		Palette:    "blue",

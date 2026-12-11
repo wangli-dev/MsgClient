@@ -714,7 +714,7 @@ export function SessionView({ connId }: { connId: string }) {
           )}
           <span className="spacer" />
           {/* 本地保存挪到右边、紧挨着断开：这一组是“保存/清理磁盘上的历史”，和左边管采集的图标分开。
-              开关点亮表示开着，后面是文件里存着的条数和占用；清理和它做成一样的胶囊按钮，点开选清这条连接的还是所有连接的 */}
+              开关和清理两个按钮做成一样的胶囊并排着（2026-12-11 用户），存储量放两个按钮后面 */}
           <span className="keep-history">
             <button
               type="button"
@@ -729,9 +729,6 @@ export function SessionView({ connId }: { connId: string }) {
               <Icon name="database" size={13} />
               本地保存
             </button>
-            <span className="keep-stat" title={`保存在磁盘上的历史消息：${fmtNum(local?.messages ?? 0)} 条，${fmtBytes(local?.bytes ?? 0)}\n${local?.path ?? ''}`}>
-              {fmtNum(local?.messages ?? 0)} 条 · {fmtBytes(local?.bytes ?? 0)}
-            </span>
             <Menu chip icon="trash" label="清理" title="清理本地保存的历史：这条连接的，或者所有连接的">
               <button type="button" onClick={() => void clearLocalHistory()}>
                 清理这条连接的（{fmtNum(local?.messages ?? 0)} 条）
@@ -740,6 +737,9 @@ export function SessionView({ connId }: { connId: string }) {
                 清理所有连接的…
               </button>
             </Menu>
+            <span className="keep-stat" title={`保存在磁盘上的历史消息：${fmtNum(local?.messages ?? 0)} 条，${fmtBytes(local?.bytes ?? 0)}\n${local?.path ?? ''}`}>
+              {fmtNum(local?.messages ?? 0)} 条 · {fmtBytes(local?.bytes ?? 0)}
+            </span>
           </span>
           {/* 断开放在最右、贴着右边框：原来在左边，和旁边的图标离得近，容易误点 */}
           <button
@@ -921,6 +921,8 @@ function RailButton({ icon, label, title, active, live = false, disabled = false
       onClick={onClick}
     >
       <Icon name={icon} size={20} />
+      {/* 功能名显示在图标下面（2026-12-11 用户）：字号小一点，栏宽加到放得下三个字 */}
+      <span className="rail-label">{label}</span>
       {live && <i className="rail-dot" />}
     </button>
   )

@@ -348,7 +348,8 @@ export interface SelectOption {
 
 /** Select 是自己画的下拉框，用法和 HTML 的 select 一样（value、onChange、里面放 option），
  *  但展开的列表是自己画的：原生 select 展开的列表由操作系统画，深色主题下是一块白底（用户 2026-12-09 的截图）。
- *  列表跟着主题走，样式和别的弹出面板一致；支持键盘上下选择、回车确认、Esc 关闭。 */
+ *  列表跟着主题走，样式和别的弹出面板一致；支持键盘上下选择、回车确认、Esc 关闭。
+ *  filter 为真时列表顶上多一个搜索框：选项很多时（规范的主题范围、字段）按文字过滤，先找到再选（2026-12-11 用户）。 */
 export function Select({
   value,
   onChange,
@@ -358,6 +359,7 @@ export function Select({
   disabled = false,
   style,
   align = 'left',
+  filter = false,
 }: {
   value: string | number
   /** 选了另一项时调用，参数是选项的 value（字符串）。 */
@@ -369,6 +371,8 @@ export function Select({
   style?: CSSProperties
   /** 列表靠哪一边展开。下拉框贴近面板或窗口右缘时用 right，免得列表伸出去了。 */
   align?: 'left' | 'right'
+  /** 展开的列表带一个搜索框（选项多时用）。 */
+  filter?: boolean
 }) {
   // 把 children 里的 <option> 读成一个数组
   const options: SelectOption[] = []
@@ -380,19 +384,31 @@ export function Select({
   const current = options.find((o) => String(o.value) === String(value))
   const [open, setOpen] = useState(false)
   const [active, setActive] = useState(() => Math.max(0, options.findIndex((o) => String(o.value) === String(value))))
+  // 搜索框里的文字：filter 为真时用它过滤选项
+  const [query, setQuery] = useState('')
   const rootRef = useRef<HTMLDivElement>(null)
   const listRef = useRef<HTMLDivElement>(null)
+  const searchRef = useRef<HTMLInputElement>(null)
   useDismiss(rootRef, open, () => setOpen(false))
+  // 列表收起时清掉搜索词，下次展开从头过滤
+  useEffect(() => {
+    if (!open) setQuery('')
+  }, [open])
+  const text = (o: SelectOption) =>
+    typeof o.label === 'string' ? o.label : String(o.value)
+  const q = query.trim().toLowerCase()
+  const shown = filter && q !== '' ? options.filter((o) => text(o).toLowerCase().includes(q)) : options
 
   useEffect(() => {
-    setActive(Math.max(0, options.findIndex((o) => String(o.value) === String(value))))
+    // 打开或者换了搜索词：高亮停在选中那一项（过滤后还有它的话），过滤空了停在第一项
+    setActive(Math.max(0, shown.findIndex((o) => String(o.value) === String(value))))
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [value, open])
+  }, [open, query])
 
-  // 列表展开时让当前项滚到看得见的地方
+  // 列表展开时让当前项滚到看得见的地方（列表顶上带搜索框时，选项从第 1 个孩子开始）
   useLayoutEffect(() => {
     if (!open || !listRef.current) return
-    listRef.current.children[active]?.scrollIntoView({ block: 'nearest' })
+    listRef.current.children[(filter ? 1 : 0) + active]?.scrollIntoView({ block: 'nearest' })
   }, [open, active])
 
   const pick = (o: SelectOption) => {
@@ -416,11 +432,11 @@ export function Select({
           if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
             e.preventDefault()
             if (!open) setOpen(true)
-            else setActive((a) => (a + (e.key === 'ArrowDown' ? 1 : -1) + options.length) % options.length)
+            else setActive((a) => (a + (e.key === 'ArrowDown' ? 1 : -1) + shown.length) % Math.max(1, shown.length))
           }
           if (e.key === 'Enter' && open) {
             e.preventDefault()
-            pick(options[active])
+            pick(shown[active])
           }
           if (e.key === 'Escape') setOpen(false)
         }}
@@ -430,9 +446,37 @@ export function Select({
       </button>
       {open && (
         <div ref={listRef} className="select-list" role="listbox">
-          {options.map((o, i) => (
+          {filter && (
+            <div className="select-filter">
+              <Icon name="search" size={13} />
+              <input
+                ref={searchRef}
+                autoFocus
+                className="input"
+                placeholder="搜索…"
+                value={query}
+                onChange={(e) => {
+                  setQuery(e.target.value)
+                  setActive(0)
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault()
+                    e.stopPropagation()
+                    pick(shown[active])
+                  }
+                  // Esc 给搜索框自己：先清词，再按一次才收起列表
+                  if (e.key === 'Escape' && query !== '') {
+                    e.stopPropagation()
+                    setQuery('')
+                  }
+                }}
+              />
+            </div>
+          )}
+          {shown.map((o, i) => (
             <button
-              key={i}
+              key={o.value}
               type="button"
               data-no-drag=""
               role="option"
@@ -446,6 +490,7 @@ export function Select({
               {String(o.value) === String(value) && <Icon name="check" size={12} />}
             </button>
           ))}
+          {shown.length === 0 && <div className="select-empty muted small">没有匹配的选项</div>}
         </div>
       )}
     </div>

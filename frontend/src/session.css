@@ -36,10 +36,11 @@
 
 /* ---------- 图标栏 ---------- */
 
-/* 最左边的图标栏：按钮从上到下的顺序，就是界面从左到右的顺序。点一个按钮开或关一列 */
+/* 最左边的图标栏：按钮从上到下的顺序，就是界面从左到右的顺序。点一个按钮开或关一列。
+   图标下面写着功能名（2026-12-11 用户），栏加宽到 62px 放得下三个字 */
 .rail {
   flex: none;
-  width: 52px;
+  width: 62px;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -49,17 +50,30 @@
 
 .rail-btn {
   position: relative;
-  width: 38px;
-  height: 38px;
+  width: 52px;
+  height: 44px;
   border: 0;
   border-radius: 10px;
   background: transparent;
   color: var(--fg-2);
-  cursor: pointer;
+  /* 按钮是开/关一列的开关，不是链接：鼠标停上去保持箭头（2026-12-11 用户：手势不对） */
+  cursor: default;
   display: flex;
+  flex-direction: column;
   align-items: center;
   justify-content: center;
+  gap: 1px;
   transition: background 0.12s, color 0.12s;
+}
+
+/* 图标下面的功能名：字号小、一行，两个字三个字都放得下 */
+.rail-label {
+  font-size: calc(10px * var(--font-scale));
+  line-height: 1;
+  color: inherit;
+  opacity: 0.85;
+  white-space: nowrap;
+  pointer-events: none;
 }
 
 .rail-btn:hover:not(:disabled) {
@@ -88,8 +102,8 @@
 
 .rail-dot {
   position: absolute;
-  top: 7px;
-  right: 7px;
+  top: 5px;
+  right: 10px;
   box-shadow: 0 0 0 2px var(--canvas);
 }
 
@@ -1617,14 +1631,7 @@ button.topic-pop-item.is-active {
   height: 20px;
 }
 
-.msg-count {
-  flex: none;
-  min-width: 30px;
-  text-align: right;
-  color: var(--fg-1);
-  font-size: calc(12px * var(--font-scale));
-  font-variant-numeric: tabular-nums;
-}
+/* 条数不再显示（2026-12-11 用户：列表最多 100 条，“100”没有信息量），样式一并去掉 */
 
 .msg-body {
   flex: 1;
@@ -2075,21 +2082,21 @@ button.topic-pop-item.is-active {
 
 /* ---------- 消息列表“显示方式”里的字段开关 ---------- */
 
-/* 界面元素（时间、间隔、主题这些）排成两列的勾选框 */
+/* 显示字段的复选框（时间、间隔、主题这些）：排两列，紧凑一点（2026-12-11 用户），行矮、间距小、勾选框和文字贴着 */
 .field-picks {
   display: grid;
   grid-template-columns: 1fr 1fr;
-  gap: 2px 10px;
-  margin: 4px 0 6px;
+  gap: 0 8px;
+  margin: 2px 0 4px;
 }
 
 .field-pick {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 4px;
   min-width: 0;
-  height: 24px;
-  font-size: calc(12px * var(--font-scale));
+  height: 20px;
+  font-size: calc(11.5px * var(--font-scale));
   cursor: pointer;
 }
 
@@ -3340,6 +3347,11 @@ button.topic-pop-item.is-active {
   font-weight: 650;
 }
 
+/* 设置窗口里“显示的字段”那一组：限在内容区的一半宽，勾选框排得紧凑（2026-12-11 用户） */
+.settings-page .field-picks {
+  max-width: 420px;
+}
+
 .side-content > .alert {
   margin-top: 4px;
 }
@@ -3569,7 +3581,7 @@ button.topic-pop-item.is-active {
 /* ---------- 图标栏上的加号（新建连接） ---------- */
 
 .rail-add {
-  width: 38px;
+  width: 46px;
   height: 30px;
   margin: 0 0 3px;
   border: 1px dashed var(--fg-2);
@@ -3739,9 +3751,9 @@ button.topic-pop-item.is-active {
 /* 这条消息的几项数据（发出、保留、服务质量、时间、大小、延迟），在选主题的按钮的同一行、靠右。
    中间隔开一段空白；只有主题长到放不下时，它和主题按各自的长短一起让地方 */
 .detail-topic .detail-meta {
-  /* 基准宽度是 0、长出来的地方都给它（和前面的占位对半分）：内容照旧靠右排。这样面板窄的时候它先被挤扁（时间截短），
-     不会因为放不下整块折到下一行去，第一行始终是一行 */
-  flex: 1 1 0;
+  /* 按内容占宽（2026-12-11 用户：时间也展示不全——原来和前面的占位对半分空间，时间被截短）；
+     放不下时整块折到下一行，比截短好 */
+  flex: 0 1 auto;
   min-width: 0;
   display: flex;
   align-items: center;
@@ -4780,12 +4792,31 @@ button.topic-pop-item.is-active {
    第一行放不下时操作和状态折到第二行，过滤框并到它们中间（见 .msg-tools.is-join），一共还是两行 */
 .msg-tools {
   flex: none;
+  position: relative;
   display: flex;
   align-items: center;
   flex-wrap: wrap;
   gap: 6px;
   min-height: var(--head-h);
-  padding: 6px 8px 6px 12px;
+  /* 右上角给固定不动的收起按钮留出地方（2026-12-11 用户） */
+  padding: 6px 40px 6px 12px;
+}
+/* 收起按钮：红色、固定在工具行的右上角，不跟着折行（2026-12-11 用户） */
+.msg-tools .msg-close {
+  position: absolute;
+  top: 6px;
+  right: 8px;
+  margin: 0;
+  color: #e5484d;
+}
+
+:root[data-theme='light'] .msg-tools .msg-close {
+  color: #c42b1c;
+}
+
+.msg-tools .msg-close:hover {
+  background: rgba(229, 72, 77, 0.14);
+  color: #e5484d;
 }
 /* 主题名按内容宽度排、放不下时可以缩，但不伸长去占余量：余量都给后面的东西。
    这样这一行是“尽量多装”，装不下的才折到下一行；主题伸长的话它会一个人占满第一行，别的全被挤下去 */
@@ -4797,13 +4828,12 @@ button.topic-pop-item.is-active {
   gap: 4px;
   white-space: nowrap;
 }
-/* 过滤框固定在第二行：占满整行，宽度跟着面板走。flex-basis 100% 让它自己换到下一行，第一行里的东西折不折行它都在最后一行的下面 */
+/* 过滤框固定在第二行：占满整行，宽度跟着面板走。flex-basis 100% 让它自己换到下一行（2026-12-11 用户：过滤单独占一行） */
 .msg-tools .msg-filter {
   flex: 1 1 100%;
   min-width: 110px;
 }
-/* 操作和状态并成的一组（暂停、清空 | 条数、速率、收起）：宽度够时它只占自己需要的宽度、靠右，和前面的东西同一行；
-   折行时怎么摆见下面 .msg-tools.is-join 的几条 */
+/* 操作和状态（暂停、清空 | 速率）：占自己需要的宽度、靠右，和主题同一行 */
 .msg-tools .msg-tools-tail {
   flex: 0 1 auto;
   display: flex;
@@ -4814,9 +4844,6 @@ button.topic-pop-item.is-active {
   white-space: nowrap;
 }
 
-/* 第一行放不下、操作和状态那一组折到了第二行：把这一组摊开（display: contents，它的两半各自成为工具行里的项），
-   过滤框插到第二行的中间——暂停、清空 ｜ 过滤框 ｜ 条数、速率、收起。两半之间的弹性占位这时候用不上，收掉；
-   条数那一半靠右。过滤框最窄 150 像素，再窄就自己另起一行 */
 .msg-tools.is-join .msg-tools-tail {
   display: contents;
 }
@@ -4970,9 +4997,10 @@ button.topic-pop-item.is-active {
   padding: 0 10px 8px;
 }
 
-/* 图标栏拖动排序时的提示：拖着的那一个变淡，停在哪个图标上它就描一圈 */
-.rail-btn[draggable='true'] {
-  cursor: grab;
+/* 图标栏拖动排序时的提示：拖着的那一个变淡，停在哪个图标上它就描一圈。
+   指针只在真正按住拖动时才换成抓手（2026-12-11 用户：悬浮的手势不对——平时是普通的箭头，按住才算拖） */
+.rail-btn[draggable='true']:active {
+  cursor: grabbing;
 }
 
 .rail-btn[data-drag='src'] {
@@ -5332,6 +5360,50 @@ body[data-resizing] * {
   flex: none;
 }
 
+/* 同行展示（2026-12-11 用户）：一个对象的叶子字段排成一横排，放不下折行。名字前面的勾选框、名字、
+   翻译、类型徽标是一组，组与组之间用间隔分开 */
+.frow.is-flat {
+  height: auto;
+  min-height: var(--cell-h);
+  padding-top: 3px;
+  padding-bottom: 3px;
+}
+
+.frow-flat {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 14px;
+  margin-left: 8px;
+}
+
+.frow-flat-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  max-width: 100%;
+  cursor: pointer;
+}
+
+.frow-flat-item.is-on .frow-flat-name {
+  color: var(--accent);
+}
+
+.frow-flat-item .frow-flat-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.frow-flat-item .frow-flat-name:hover {
+  color: var(--accent);
+  text-decoration: underline dotted;
+}
+
 /* 字段明细里的说明和取值的含义 */
 .stat-desc {
   flex: 0 1 auto;
@@ -5389,14 +5461,40 @@ body[data-resizing] * {
 
 .spec-lib-list {
   flex: none;
-  width: 320px;
+  width: 320px; /* 实际宽度由界面给（拖过分隔条的话记在本机） */
   display: flex;
   flex-direction: column;
   gap: 2px;
   padding: 6px;
-  border-right: 1px solid var(--line);
   background: var(--bg);
   overflow: auto;
+}
+
+/* 左右分栏的分隔条：竖着一条，按住往左右拖改左栏的宽度。线画在条的正中间，鼠标停上去变粗一点 */
+.spec-lib-split {
+  flex: none;
+  width: 7px;
+  margin: 0 -3px;
+  position: relative;
+  cursor: ew-resize;
+  z-index: 1;
+}
+
+.spec-lib-split::after {
+  content: '';
+  position: absolute;
+  left: 3px;
+  top: 0;
+  bottom: 0;
+  width: 1px;
+  background: var(--line);
+}
+
+.spec-lib-split:hover::after,
+.spec-lib-split:active::after {
+  width: 3px;
+  left: 2px;
+  background: var(--accent);
 }
 
 .spec-lib-item {
@@ -5516,15 +5614,50 @@ body[data-resizing] * {
   background: var(--bg-2);
 }
 
+/* 主题过滤器要能看全（2026-12-11 用户）：放不下时整行折行接着显示，不截短；
+   说明可以截短，悬浮看全量 */
 .spec-topic-filter {
-  flex: 0 1 auto;
-  min-width: 140px;
+  flex: 0 0 auto;
   color: var(--fg);
+  word-break: break-all;
+  min-width: 0;
 }
 
 .spec-topic-desc {
   flex: 1 1 auto;
   min-width: 0;
+}
+
+/* 行尾的删除按钮：平时淡着，悬浮在这条上才显出来 */
+.spec-topic-del {
+  flex: none;
+  align-self: center;
+  width: 24px;
+  height: 24px;
+  opacity: 0;
+}
+
+.spec-topic:hover .spec-topic-del {
+  opacity: 1;
+}
+
+.spec-topic-del:hover {
+  color: var(--danger, #e5484d);
+}
+
+/* 逐条编辑里“先找主题”的下拉框，贴在规则清单的顶上 */
+.mapping-topic {
+  flex: none;
+  padding: 6px 8px;
+}
+
+.mapping-topic .select,
+.mapping-field-pick .select {
+  width: 100%;
+}
+
+.mapping-field-pick {
+  margin: -4px 0 6px;
 }
 
 /* 逐条编辑：上面一行选规范、选参考的连接，下面是规则清单和选中那条的编辑 */

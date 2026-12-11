@@ -120,7 +120,6 @@ export const MessageList = memo(function MessageList({ connId, node, selectedSeq
   const [paused, setPaused] = useState(false)
   const [filter, setFilter] = useState('')
   const [dir, setDir] = useState<Direction>('all')
-  const [dropped, setDropped] = useState(0)
   // 用户是不是停在“最新”的那一头：时间倒序时是最上面，正序时是最下面。停在那儿时新消息来了跟着走，否则只提示有几条新消息
   const [atEdge, setAtEdge] = useState(true)
   const [unseen, setUnseen] = useState(0)
@@ -227,7 +226,6 @@ export const MessageList = memo(function MessageList({ connId, node, selectedSeq
     gen.current += 1
     setItems([])
     prevCount.current = 0
-    setDropped(0)
     setPaused(false)
     setFilter('')
     setUnseen(0)
@@ -275,7 +273,6 @@ export const MessageList = memo(function MessageList({ connId, node, selectedSeq
             const cap = MAX_ITEMS + loadedMore.current
             if (all.length <= cap) return all
             const cut = all.length - cap
-            setDropped((d) => d + cut)
             return all.slice(cut)
           })
         }
@@ -592,8 +589,8 @@ export const MessageList = memo(function MessageList({ connId, node, selectedSeq
           </div>
           <ContentFields mode={pickModeTyped} pick={pickList} previews={fieldPreviews} onChange={(mode, list) => void saveSettings({ msgPickMode: mode, msgPick: list })} />
         </Popover>
-        {/* 操作和状态并成一组：暂停、清空在前，条数、速率、收起在后。够宽时整组靠右、和前面的东西同一行；
-            折行时这一组摊开（见样式表里 .msg-tools.is-join），过滤框插在两半中间 */}
+        {/* 操作和状态并成一组：暂停、清空在前，速率在后。条数不再显示（2026-12-11 用户：列表最多 100 条，“100”没有信息量），
+            速率挪到原来条数的位置；收起按钮单独固定在右上角，红色，不跟着折行 */}
         <span className="msg-tools-tail">
           <span className="msg-tools-act">
             <IconButton icon={paused ? 'play' : 'pause'} active={paused} title={paused ? '继续接收新消息' : '暂停刷新，方便往上翻看'} onClick={() => setPaused((p) => !p)} />
@@ -601,15 +598,10 @@ export const MessageList = memo(function MessageList({ connId, node, selectedSeq
           </span>
           <span className="msg-tools-gap" />
           <span className="msg-tools-stat">
-            <span className="msg-count" title={dropped > 0 ? `为了保证流畅，列表只保留最近的 ${fmtNum(MAX_ITEMS)} 条，较早的 ${fmtNum(dropped)} 条没有列出来` : undefined}>
-              {q || dir !== 'all' ? `${fmtNum(shown.length)} / ${fmtNum(items.length)}` : fmtNum(items.length)}
-            </span>
             {rates && node && node.rate >= 0.5 && <span className="rate">{fmtRate(node.rate)}</span>}
-            {/* 收起放最右，抽屉宽度紧了也贴着边 */}
-            <IconButton icon="close" title="收起消息抽屉" onClick={onClose} />
           </span>
         </span>
-        {/* 第二行：关键字查询输入框。够宽时自己占满一整行，宽度跟着面板走；第一行折行时它并到第二行的中间 */}
+        {/* 第二行：关键字查询输入框。自己占一整行，宽度跟着面板走（2026-12-11 用户：过滤单独占一行） */}
         <div className="msg-filter">
           <Icon name="filter" size={13} />
           <input
@@ -623,6 +615,8 @@ export const MessageList = memo(function MessageList({ connId, node, selectedSeq
           />
           {filter && <IconButton icon="close" title="清除" onClick={() => setFilter('')} />}
         </div>
+        {/* 收起：固定在工具行的右上角，不占排版的位（2026-12-11 用户：红色、固定、不换行） */}
+        <IconButton className="msg-close" icon="close" title="收起消息抽屉" onClick={onClose} />
       </div>
 
       <div

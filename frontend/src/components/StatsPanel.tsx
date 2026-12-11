@@ -248,6 +248,10 @@ export function StatsPanel({ connId, node, want, head, tail }: Props) {
   const [closed, setClosed] = useState<Set<string>>(() => new Set())
   // 鼠标正停在哪个分组上（它的路径）：名下的字段整组高亮
   const [hover, setHover] = useState('')
+  // 同一个对象里的字段同行展示（2026-12-11 用户）：开着时树枝节点名下只有叶子字段的不再展开一层，叶子排成一横排
+  const [flat, setFlat] = useState(() => localStorage.getItem('msgclient.statsFlat') === '1')
+  // 字段名的中文翻译显不显示（2026-12-11 用户）。默认显示
+  const [showTrans, setShowTrans] = useState(() => localStorage.getItem('msgclient.statsTrans') !== '0')
   // 这个主题名下的字段在翻译规范里的中文名和取值对照
   const [spec, setSpec] = useState<TopicSpec | null>(null)
   // 图表显示与否。收起图表可以把高度让给下面的字段清单
@@ -505,6 +509,23 @@ export function StatsPanel({ connId, node, want, head, tail }: Props) {
     return next
   })
   const setAllOpen = (open: boolean) => setClosed(open ? new Set() : new Set(tree.kids.map((k) => k.path).filter((p) => p !== '')))
+  /** 切“同行展示”“显示翻译”，选择记在本机。 */
+  const setFlatPref = (on: boolean) => {
+    setFlat(on)
+    try {
+      localStorage.setItem('msgclient.statsFlat', on ? '1' : '0')
+    } catch {
+      // 存不下就算了
+    }
+  }
+  const setShowTransPref = (on: boolean) => {
+    setShowTrans(on)
+    try {
+      localStorage.setItem('msgclient.statsTrans', on ? '1' : '0')
+    } catch {
+      // 存不下就算了
+    }
+  }
 
   const note = loadingSchema && schema === null ? '正在读取最近消息里的字段…' : error ? `统计失败：${error}` : null
   const resultNote =
@@ -585,6 +606,9 @@ export function StatsPanel({ connId, node, want, head, tail }: Props) {
               </>
             )}
             <IconButton icon="refresh" title="用现在的消息重新列一遍字段" disabled={loadingSchema} onClick={() => void loadSchema()} />
+            {/* 同行展示和字段名翻译（2026-12-11 用户）：两个显示开关，选择记在本机 */}
+            <IconButton icon="layers" active={flat} title="同行展示：同一个对象里全是叶子字段时排成一横排，不再一层占一行。点一下切换" onClick={() => setFlatPref(!flat)} />
+            <IconButton icon="translate" active={showTrans} title="显示字段名的中文翻译（来自翻译规范）。点一下切换" onClick={() => setShowTransPref(!showTrans)} />
           </div>
           <div className="stats-body">
             {note && <div className="empty small stats-pad">{note}</div>}
@@ -599,6 +623,9 @@ export function StatsPanel({ connId, node, want, head, tail }: Props) {
             {!note && (
               <div className="ftree" onMouseLeave={leaveHover}>
                 {rows.map(({ node: n, depth, top }, i) => {
+                  // 同行展示（2026-12-11 用户）：这个节点名下全是叶子字段（没有更深一层、没有数组）时，
+                  // 不再单独占一行下面挂一行行，而是它自己名字在前面、叶子字段排成一横排，放不下折行
+                  const flatHere = flat && n.kids.length > 0 && !n.array && n.kids.every((k) => k.kids.length === 0 && !k.array && k.leaf)
                   // 这一行是不是正停在的那个分组的成员：是的话整行高亮，它到分组之间的缩进线也换成强调色
                   const kin = inHover(n.path)
                   const kinHead = kin && n.path === hover
@@ -618,7 +645,8 @@ export function StatsPanel({ connId, node, want, head, tail }: Props) {
                           (kin ? ' is-kin' : '') +
                           (kinHead ? ' is-kin-head' : '') +
                           (top > 0 && depth === (tree.leaf || tree.array ? 1 : 0) ? ' is-top' : '') +
-                          (n.leaf && detail === n.leaf.path ? ' is-detail' : '')
+                          (n.leaf && detail === n.leaf.path ? ' is-detail' : '') +
+                          (flatHere ? ' is-flat' : '')
                         }
                         style={{ '--depth': depth } as CSSProperties}
                         data-path={n.leaf ? n.leaf.path : n.path}
@@ -635,18 +663,20 @@ export function StatsPanel({ connId, node, want, head, tail }: Props) {
                             <i key={d} className={kin && d + 1 === hover.split('.').length ? 'is-group' : ''} style={{ left: 16 + d * 16 }} />
                           ))}
                         </span>
-                        <button
-                          type="button"
-                          className={'frow-twisty' + (n.kids.length === 0 ? ' is-empty' : '')}
-                          title={n.kids.length === 0 ? undefined : closedHere ? '展开' : '收起'}
-                          tabIndex={-1}
-                          onClick={(e) => {
-                            e.stopPropagation()
-                            if (n.kids.length > 0) toggleOpen(n.path)
-                          }}
-                        >
-                          {n.kids.length > 0 && <Icon name={closedHere ? 'chevronRight' : 'chevronDown'} size={12} />}
-                        </button>
+                        {!flatHere && (
+                          <button
+                            type="button"
+                            className={'frow-twisty' + (n.kids.length === 0 ? ' is-empty' : '')}
+                            title={n.kids.length === 0 ? undefined : closedHere ? '展开' : '收起'}
+                            tabIndex={-1}
+                            onClick={(e) => {
+                              e.stopPropagation()
+                              if (n.kids.length > 0) toggleOpen(n.path)
+                            }}
+                          >
+                            {n.kids.length > 0 && <Icon name={closedHere ? 'chevronRight' : 'chevronDown'} size={12} />}
+                          </button>
+                        )}
                         <input
                           type="checkbox"
                           checked={n.leaf ? mine : mineCount === n.total && mineCount > 0}
@@ -657,7 +687,7 @@ export function StatsPanel({ connId, node, want, head, tail }: Props) {
                           onChange={(e) => toggleNode(n, e.target.checked)}
                         />
                         <span
-                          className={'frow-name' + (n.kids.length === 0 ? ' mono' : '') + (tname ? ' has-name' : '')}
+                          className={'frow-name' + (n.kids.length === 0 && !flatHere ? ' mono' : '') + (tname ? ' has-name' : '')}
                           title={n.leaf ? n.leaf.path : n.path}
                           onClick={(e) => {
                             // 点名字：是字段就看明细（不勾选，勾选用前面的框）；带下级的展开或收起
@@ -668,10 +698,33 @@ export function StatsPanel({ connId, node, want, head, tail }: Props) {
                         >
                           {n.path === '' ? (tree.array ? '(数组元素)' : '(载荷本身)') : n.name}
                         </span>
+                        {showTrans && tname && <span className="frow-tname">{tname}</span>}
                         {n.array && <span className="frow-array" title="数组：每个元素里都有下面的字段，统计时所有元素合在一起">数组</span>}
-                        {n.leaf && <TypeTags types={n.leaf.types} />}
-                        {tname && <span className="frow-tname">{tname}</span>}
-                        {n.kids.length > 0 && <span className="muted small frow-count">{n.total} 项</span>}
+                        {!flatHere && n.leaf && <TypeTags types={n.leaf.types} />}
+                        {n.kids.length > 0 && !flatHere && <span className="muted small frow-count">{n.total} 项</span>}
+                        {/* 同行展示：叶子字段排成一横排，勾选框和名字各是一组，放不下折行 */}
+                        {flatHere && (
+                          <span className="frow-flat">
+                            {n.kids.map((k) => {
+                              const kt = k.leaf ? names?.[k.leaf.path]?.name : undefined
+                              const kOn = pickedSet.has(k.leaf?.path ?? '')
+                              return (
+                                <label key={k.name} className={'frow-flat-item' + (kOn ? ' is-on' : '')} title={`${k.leaf?.path ?? k.name}\n${kt ?? ''}`}>
+                                  <input
+                                    type="checkbox"
+                                    checked={kOn}
+                                    onChange={(e) => toggleNode(k, e.target.checked)}
+                                  />
+                                  <span className="mono frow-flat-name" onClick={() => k.leaf && toggleDetail(k.leaf.path)}>
+                                    {k.name}
+                                  </span>
+                                  {showTrans && kt && <span className="frow-tname">{kt}</span>}
+                                  <TypeTags types={k.leaf?.types} />
+                                </label>
+                              )
+                            })}
+                          </span>
+                        )}
                       </div>
                       {n.leaf && detail === n.leaf.path && <div className="stat-detail" style={{ '--depth': depth } as CSSProperties}>{detailOf(n.leaf.path)}</div>}
                     </Fragment>

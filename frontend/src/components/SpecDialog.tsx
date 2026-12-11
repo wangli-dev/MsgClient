@@ -2,12 +2,12 @@
 // 从顶栏的“翻译规范”按钮、详情里的齿轮、连接编辑窗口里打开，不挂在某一条连接上。
 // 三个页签：“规范库”管整份规范（导入、导出、停用、改名、删除），“逐条编辑”是一条一条地配规则（主题范围、字段、每个取值翻成什么），
 // “规范说明”是写给 AI 的说明——把它和协议文档一起交给 AI，让它生成规范，再粘贴或选文件导入。
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from 'react'
 import { errMsg, svc } from '../api'
 import { useStore, type SpecDialogState } from '../store'
 import { type FieldMapping, type FieldValue, type SpecResult } from '../types'
 import { Icon } from './Icon'
-import { Alert, askConfirm, Button, Field, IconButton, Modal, SegTabs, Select } from './ui'
+import { Alert, askConfirm, Button, ContextMenu, Field, IconButton, Modal, SegTabs, Select } from './ui'
 
 type Tab = SpecDialogState['tab']
 
@@ -50,6 +50,31 @@ export function SpecDialog({ initial, onClose }: { initial: SpecDialogState; onC
 
   const [tab, setTab] = useState<Tab>(initial.tab)
   const [busy, setBusy] = useState(false)
+  // 规范库页左右分栏的分隔位置（左栏宽度，像素），拖过记在本机（2026-12-11 用户：分栏也可以调宽度）
+  const [libW, setLibW] = useState(() => {
+    const v = Number(localStorage.getItem('msgclient.specLibW'))
+    return v >= 200 && v <= 640 ? v : 320
+  })
+  const startLibDrag = (e: ReactMouseEvent) => {
+    e.preventDefault()
+    // 以左栏的左缘为基准：光标的横坐标减去它就是新的宽度
+    const left = (e.currentTarget as HTMLElement).parentElement?.querySelector('.spec-lib-list')?.getBoundingClientRect().left ?? 0
+    const move = (ev: MouseEvent) => setLibW(Math.min(640, Math.max(200, ev.clientX - left)))
+    const up = () => {
+      document.removeEventListener('mousemove', move)
+      document.removeEventListener('mouseup', up)
+      setLibW((w) => {
+        try {
+          localStorage.setItem('msgclient.specLibW', String(w))
+        } catch {
+          // 存不下就算了
+        }
+        return w
+      })
+    }
+    document.addEventListener('mousemove', move)
+    document.addEventListener('mouseup', up)
+  }
 
   // —— 规范库 ——
   const [sel, setSel] = useState(initial.specId ?? '')
@@ -197,6 +222,37 @@ export function SpecDialog({ initial, onClose }: { initial: SpecDialogState; onC
     }
   }
 
+  // 主题范围清单上的右键菜单：第几条规则（rulesList 的下标）和它是什么
+  const [ruleMenu, setRuleMenu] = useState<{ x: number; y: number; index: number } | null>(null)
+
+  /** 删除一条主题范围（清单右键或者行尾的删除按钮）。其余规则的先后保持不变。 */
+  const removeRuleAt = async (index: number) => {
+    if (!cur) return
+    const r = cur.rulesList?.[index]
+    if (!r) return
+    const ok = await askConfirm({
+      title: '删除主题范围',
+      body: (
+        <>
+          从“{cur.name}”里删除主题范围“{r.topic || '（所有主题）'}”和它名下的 {r.fields} 个字段？用了它的消息不会再按它翻译。
+        </>
+      ),
+      ok: '删除',
+      danger: true,
+    })
+    if (!ok) return
+    setBusy(true)
+    try {
+      await svc.DeleteSpecRule(cur.id, index)
+      await bumpSpec()
+      toast('已删除这条主题范围，所有用这份规范的连接立即生效')
+    } catch (e) {
+      toast(errMsg(e), 'error')
+    } finally {
+      setBusy(false)
+    }
+  }
+
   // —— 逐条编辑 ——
   const [editId, setEditId] = useState('')
   const [rules, setRules] = useState<FieldMapping[]>([])
@@ -208,6 +264,8 @@ export function SpecDialog({ initial, onClose }: { initial: SpecDialogState; onC
   // “从最近的消息里收集取值”“字段的候选”看的是哪条连接最近收到的消息。只能看打开着的连接
   const [refConn, setRefConn] = useState(initial.connId ?? tabs.find((t) => connections.some((c) => c.id === t)) ?? connections[0]?.id ?? '')
   const rule = curRule >= 0 ? (rules[curRule] ?? null) : null
+  // 逐条编辑的两级查找（2026-12-11 用户：先找主题，再找字段）：第一步选主题范围，第二步在这个主题范围里选字段
+  const [ruleTopic, setRuleTopic] = useState('')
 
   /** 读出一份规范的规则，带着要预先选上的字段（从详情里右键一个值进来时有）。 */
   const loadRules = async (id: string, want?: { topic: string; field: string }) => {
@@ -240,12 +298,16 @@ export function SpecDialog({ initial, onClose }: { initial: SpecDialogState; onC
   const want = useRef<{ topic: string; field: string } | null>(initial.topic !== undefined || initial.field !== undefined ? { topic: initial.topic ?? '', field: initial.field ?? '' } : null)
   // 在规范库里点了“逐条编辑”时记下是哪一份，进到页签时读它
   const wantSpec = useRef('')
+  // 规范库右键“编辑这条规则”记下的要求：哪一份规范、哪个主题范围。进到逐条编辑页时用
+  const wantEdit = useRef<{ specId: string; topic: string } | null>(null)
   useEffect(() => {
     if (tab !== 'rules') return
     let cancelled = false
     void (async () => {
-      let id = wantSpec.current || initial.specId || ''
+      let id = wantEdit.current?.specId || wantSpec.current || initial.specId || ''
+      const pickTopic = wantEdit.current?.topic
       wantSpec.current = ''
+      wantEdit.current = null
       if (!id && want.current && initial.connId) {
         try {
           id = await svc.SpecTarget(initial.connId, want.current.topic, want.current.field)
@@ -256,8 +318,18 @@ export function SpecDialog({ initial, onClose }: { initial: SpecDialogState; onC
       if (!id) id = list.find((s) => s.on)?.id ?? list[0]?.id ?? ''
       if (cancelled) return
       setEditId(id)
-      if (id) await loadRules(id, want.current ?? undefined)
-      want.current = null
+      if (id) {
+        await loadRules(id, want.current ?? undefined)
+        want.current = null
+        // 右键“编辑这条规则”进来的：选中那个主题范围下的第一条规则
+        if (pickTopic !== undefined) {
+          setRules((old) => {
+            const at = old.findIndex((r) => (r.topic ?? '') === pickTopic)
+            if (at >= 0) setCurRule(at)
+            return old
+          })
+        }
+      }
     })()
     return () => {
       cancelled = true
@@ -294,8 +366,32 @@ export function SpecDialog({ initial, onClose }: { initial: SpecDialogState; onC
   /** 改当前这条规则的某几项。 */
   const patch = (p: Partial<FieldMapping>) => setRules((old) => old.map((r, i) => (i === curRule ? { ...r, ...p } : r)))
 
+  // 两级查找的派生数据：主题范围清单（保持规范里的先后，不重排）、按主题过滤后的规则、这个主题范围下的字段
+  const ruleTopics = useMemo(() => {
+    const seen = new Set<string>()
+    const out: { value: string; label: string }[] = []
+    for (const r of rules) {
+      const t = r.topic ?? ''
+      if (seen.has(t)) continue
+      seen.add(t)
+      out.push({ value: t, label: t === '' ? '（所有主题）' : t })
+    }
+    return out
+  }, [rules])
+  const shownRules = useMemo(() => rules.map((r, i) => ({ r, i })).filter(({ r }) => ruleTopic === '' || (r.topic ?? '') === ruleTopic), [rules, ruleTopic])
+  const fieldChoices = useMemo(() => (ruleTopic === '' ? [] : [...new Set(rules.filter((r) => (r.topic ?? '') === ruleTopic && r.field).map((r) => r.field))]), [rules, ruleTopic])
+
+  // 选中了一条规则（点清单、右键编辑进来的）：主题和字段的查找框跟着它
+  useEffect(() => {
+    if (curRule < 0) return
+    const r = rules[curRule]
+    if (!r) return
+    setRuleTopic(r.topic ?? '')
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [curRule])
+
   const addRule = () => {
-    setRules((old) => [...old, { topic: initial.topic ?? '', field: '', name: '', values: {} }])
+    setRules((old) => [...old, { topic: ruleTopic !== '' ? ruleTopic : (initial.topic ?? ''), field: '', name: '', values: {} }])
     setRows([])
     setCurRule(rules.length)
   }
@@ -303,6 +399,7 @@ export function SpecDialog({ initial, onClose }: { initial: SpecDialogState; onC
   const removeRule = () => {
     setRules((old) => old.filter((_, i) => i !== curRule))
     setCurRule(-1)
+    setRuleTopic('')
   }
 
   /** 去参考的连接最近的消息里收集这个字段出现过的取值：已有的行带上出现次数，没见过的取值添在前面。 */
@@ -452,7 +549,7 @@ export function SpecDialog({ initial, onClose }: { initial: SpecDialogState; onC
             </div>
           )}
           <div className="spec-lib">
-            <div className="spec-lib-list">
+            <div className="spec-lib-list" style={{ width: libW }}>
               {list.length === 0 && <div className="empty small">规范库是空的。把协议文档和“规范说明”一起交给 AI，让它生成规范，再从这里导入。</div>}
               {list.map((s) => (
                 <div
@@ -509,11 +606,26 @@ export function SpecDialog({ initial, onClose }: { initial: SpecDialogState; onC
                       主题范围<span className="muted small"> · 每条规则管一类消息，写法同订阅的过滤器；留空表示所有主题</span>
                     </div>
                     <div className="spec-topics-list">
-                      {(cur.rulesList ?? []).map((r) => (
-                        <div key={r.topic} className="spec-topic" title={r.desc || r.topic}>
-                          <span className="mono ellipsis spec-topic-filter">{r.topic || '（所有主题）'}</span>
-                          {r.desc && <span className="muted small ellipsis spec-topic-desc">{r.desc}</span>}
+                      {(cur.rulesList ?? []).map((r, i) => (
+                        <div
+                          key={i}
+                          className="spec-topic"
+                          onContextMenu={(e) => {
+                            e.preventDefault()
+                            setRuleMenu({ x: e.clientX, y: e.clientY, index: i })
+                          }}
+                        >
+                          {/* topic 完整展示：放不下时截短，鼠标悬浮看全量（2026-12-11 用户）；右键这条可以编辑或删除 */}
+                          <span className="mono spec-topic-filter" title={r.topic || '（所有主题）'}>
+                            {r.topic || '（所有主题）'}
+                          </span>
+                          {r.desc && (
+                            <span className="muted small ellipsis spec-topic-desc" title={r.desc}>
+                              {r.desc}
+                            </span>
+                          )}
                           <span className="muted small nowrap">{r.fields} 字段</span>
+                          <IconButton icon="trash" className="spec-topic-del" title={`删除这条主题范围（右键还有“编辑”）`} onClick={() => void removeRuleAt(i)} />
                         </div>
                       ))}
                       {cur.rules === 0 && <div className="muted small">这份规范里还没有规则。点上面的“逐条编辑”一条一条加。</div>}
@@ -524,6 +636,8 @@ export function SpecDialog({ initial, onClose }: { initial: SpecDialogState; onC
                 <div className="muted small">规范库是空的。</div>
               )}
             </div>
+            {/* 左右分栏的分隔条：按住往左右拖，左栏跟着变宽变窄，拖过的宽度记在本机 */}
+            <i className="spec-lib-split" title="拖动调整左栏宽度" onMouseDown={startLibDrag} />
           </div>
         </div>
       )}
@@ -533,7 +647,7 @@ export function SpecDialog({ initial, onClose }: { initial: SpecDialogState; onC
           <div className="spec-edit-head">
             <span className="muted small nowrap">规范</span>
             {list.length > 0 ? (
-              <Select className="input input-sm spec-edit-spec" value={editId} onChange={pickSpec}>
+              <Select className="input input-sm spec-edit-spec" value={editId} onChange={pickSpec} filter title="选一份规范；选项多时可以在列表顶上搜索">
                 {list.map((s) => (
                   <option key={s.id} value={s.id}>
                     {s.name}
@@ -548,7 +662,7 @@ export function SpecDialog({ initial, onClose }: { initial: SpecDialogState; onC
             <span className="muted small nowrap" title="“从最近的消息里收集取值”和字段的候选，看的是这条连接最近收到的消息；只能看打开着的连接">
               参考的连接
             </span>
-            <Select className="input input-sm spec-edit-conn" value={refConn} onChange={setRefConn}>
+            <Select className="input input-sm spec-edit-conn" value={refConn} onChange={setRefConn} filter title="选一条连接；选项多时可以在列表顶上搜索">
               {connections.length === 0 && <option value="">（没有连接）</option>}
               {connections.map((c) => (
                 <option key={c.id} value={c.id}>
@@ -567,8 +681,30 @@ export function SpecDialog({ initial, onClose }: { initial: SpecDialogState; onC
                   <span className="spacer" />
                   <IconButton icon="plus" title="添加一条规则" disabled={!editId} onClick={addRule} />
                 </div>
+                {/* 先找主题（2026-12-11 用户）：列出这份规范里出现过的主题范围，选了以后清单里只剩这个主题范围的规则 */}
+                <div className="mapping-topic">
+                  <Select
+                    className="input input-sm"
+                    value={ruleTopic}
+                    filter
+                    title="先找主题：列出这份规范里出现过的主题范围，选了以后下面只列这个主题范围的规则；选“全部”列出所有"
+                    onChange={(v) => {
+                      setRuleTopic(v)
+                      // 换了主题：字段清空、高亮跳到这个主题范围的第一条规则
+                      const at = v === '' ? -1 : rules.findIndex((r) => (r.topic ?? '') === v)
+                      setCurRule(at)
+                    }}
+                  >
+                    <option value="">全部主题范围</option>
+                    {ruleTopics.map((t) => (
+                      <option key={t.value} value={t.value}>
+                        {t.label}
+                      </option>
+                    ))}
+                  </Select>
+                </div>
                 {rules.length === 0 && <div className="muted small mapping-empty">还没有规则。点右上角的加号添一条。</div>}
-                {rules.map((r, i) => (
+                {shownRules.map(({ r, i }) => (
                   <button key={i} type="button" className={'mapping-item' + (i === curRule ? ' is-active' : '')} title={`${r.topic || '所有主题'}　${r.field}`} onClick={() => setCurRule(i)}>
                     <span className="mapping-item-name ellipsis">{nameOf(r)}</span>
                     <span className="muted small ellipsis mapping-item-topic">{r.topic || '所有主题'}</span>
@@ -588,14 +724,34 @@ export function SpecDialog({ initial, onClose }: { initial: SpecDialogState; onC
                     <Field label="主题范围" hint="写法同订阅的过滤器：+ 匹配一级，# 在末尾匹配剩下的所有级；留空表示所有主题">
                       <input className="input mono" spellCheck={false} value={rule.topic ?? ''} placeholder="例如 farm/+/status" onChange={(e) => patch({ topic: e.target.value })} />
                     </Field>
-                    <Field label="字段" hint="消息内容里的路径。$ 表示整个载荷；数组的元素写成 items[].state">
-                      <input className="input mono" list="mapping-fields-spec" spellCheck={false} value={rule.field} placeholder="例如 data.state" onChange={(e) => patch({ field: e.target.value })} />
-                      <datalist id="mapping-fields-spec">
-                        {fields.map((f) => (
-                          <option key={f} value={f} />
-                        ))}
-                      </datalist>
+                    <Field label="字段" hint="消息内容里的路径。$ 表示整个载荷；数组的元素写成 items[].state。右边列出这个主题范围下已经配过的字段和参考连接里出现过的字段，选了就填进来">
+                      <input className="input mono" spellCheck={false} value={rule.field} placeholder="例如 data.state" onChange={(e) => patch({ field: e.target.value })} />
                     </Field>
+                    {/* 再找字段：这个主题范围下已经配过的字段 + 参考连接里出现过的字段，带搜索（2026-12-11 用户） */}
+                    <div className="mapping-field-pick">
+                      <Select
+                        className="input input-sm"
+                        value={fieldChoices.includes(rule.field) || fields.includes(rule.field) ? rule.field : ''}
+                        filter
+                        title="再找字段：上面是这份规范里这个主题范围已经配过的字段，下面是参考连接最近的消息里出现过的字段；列表顶上可以搜索"
+                        onChange={(v) => patch({ field: v })}
+                      >
+                        {!fieldChoices.includes(rule.field) && !fields.includes(rule.field) && (
+                          <option value="" disabled>
+                            {rule.field === '' ? '选一个字段…' : `（当前：${rule.field}）`}
+                          </option>
+                        )}
+                        {(fieldChoices.length > 0 ? [{ group: '这份规范里配过的', items: fieldChoices }, { group: '参考连接里出现过的', items: fields.filter((f) => !fieldChoices.includes(f)) }] : [{ group: '', items: fields }]).map(
+                          (g) =>
+                            g.items.map((f) => (
+                              <option key={(g.group ? g.group + '\u0001' : '') + f} value={f}>
+                                {g.group ? `【${g.group}】` : ''}
+                                {f}
+                              </option>
+                            )),
+                        )}
+                      </Select>
+                    </div>
                     <div className="grid-2">
                       <Field label="显示名称" hint="可以不填，不填就用字段名">
                         <input className="input" value={rule.name ?? ''} placeholder="例如 设备状态" onChange={(e) => patch({ name: e.target.value })} />
@@ -672,6 +828,28 @@ export function SpecDialog({ initial, onClose }: { initial: SpecDialogState; onC
             <pre className="mono small">{guide || '正在读取…'}</pre>
           </div>
         </div>
+      )}
+
+      {ruleMenu && cur && (
+        <ContextMenu
+          x={ruleMenu.x}
+          y={ruleMenu.y}
+          items={[
+            {
+              label: '编辑这条规则',
+              icon: 'edit',
+              title: '到“逐条编辑”里改这个主题范围下的字段和对照表',
+              onClick: () => {
+                // 先选中这一条对应的规则：把主题范围和要预选的字段记下来，逐条编辑页按它挑
+                wantEdit.current = { specId: cur.id, topic: cur.rulesList?.[ruleMenu.index]?.topic ?? '' }
+                setTab('rules')
+              },
+            },
+            { separator: true },
+            { label: '删除这条主题范围', icon: 'trash', danger: true, onClick: () => void removeRuleAt(ruleMenu.index) },
+          ]}
+          onClose={() => setRuleMenu(null)}
+        />
       )}
 
       <div className="dialog-foot">

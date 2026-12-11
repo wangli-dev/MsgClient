@@ -247,7 +247,8 @@ export const useStore = create<StoreState>((set, get) => ({
     const font = st?.uiFont ?? 'default'
     const family = font === 'default' ? '' : font === 'yahei' ? "'Microsoft YaHei UI'" : font === 'simhei' ? 'SimHei' : font === 'kai' ? 'KaiTi' : `"${font}"`
     document.documentElement.style.setProperty('--ui-font', family)
-    const size = st?.uiFontSize ?? 14
+    // 字号没有存过（旧配置）或者非法时按 14 算，不能按 0 算——那样整个界面的文字都是 0px
+    const size = !st?.uiFontSize || st.uiFontSize < 13 || st.uiFontSize > 20 ? 14 : st.uiFontSize
     document.documentElement.style.setProperty('--font-scale', String(Math.round((size / 14) * 100) / 100))
     // 配色主题和布局密度也记在根元素上，样式表按它们换强调色、行高
     const palette = st?.palette || 'blue'
@@ -264,8 +265,8 @@ export const useStore = create<StoreState>((set, get) => ({
       const font = patch.uiFont ?? 'default'
       const family = font === 'default' ? '' : font === 'yahei' ? "'Microsoft YaHei UI'" : font === 'simhei' ? 'SimHei' : font === 'kai' ? 'KaiTi' : `"${font}"`
       document.documentElement.style.setProperty('--ui-font', family)
-      const size = patch.uiFontSize ?? 14
-      document.documentElement.style.setProperty('--font-scale', String(Math.round((size / 14) * 100) / 100))
+      const size2 = !patch.uiFontSize || patch.uiFontSize < 13 || patch.uiFontSize > 20 ? 14 : patch.uiFontSize
+      document.documentElement.style.setProperty('--font-scale', String(Math.round((size2 / 14) * 100) / 100))
     }
     if (patch.palette) {
       document.documentElement.dataset.palette = patch.palette

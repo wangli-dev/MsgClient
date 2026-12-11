@@ -597,31 +597,19 @@ export function MessageDetail({ connId, node, latest, pinnedSeq, paused, onToggl
               />
             </>
           )}
+          {/* 行号、斑马纹和时间戳的开关挨着它们管的内容（展开那一组），“显示方式”用眼睛图标，改了就记下来 */}
+          {searchable && (
+            <Popover icon="eye" active={!lineNo || zebra || tsOn} title="显示方式：行号、斑马纹、时间戳格式化" width={300}>
+              <Switch checked={lineNo} onChange={(on) => void saveSettings({ detailLinesOff: !on })} label="行号" />
+              <Switch checked={zebra} onChange={(on) => void saveSettings({ detailZebra: on })} label="斑马纹" hint="隔一行铺一层淡底色，看长内容时不容易串行" />
+              <Switch checked={tsOn} onChange={(on) => void saveSettings({ detailTs: on })} label="时间戳格式化" hint="把内容里的时间戳换成年月日时分秒。秒、毫秒、微秒、纳秒的数字，常见写法的时间字符串都认；鼠标停上去能看到原值" />
+            </Popover>
+          )}
           {/* 详情不够宽、一行放不下时从这里分成两行：上面是视图和展开，下面是查找到发送。够宽时它不占地方 */}
           <span className="tools-break" />
           {canSearch && !finding && (
             // 查找框收着的样子：还在查找中（有关键字）时亮着
             <IconButton className="tool-strong" icon="search" active={find !== ''} title="查找（Ctrl+Shift+F）" onClick={() => setFinding(true)} />
-          )}
-          {/* 字段对照表：规范里配了、这条消息里确实有的字段，一行一个，原文和含义并排看（翻译页签里才有）。
-              表格放在弹框里：详情面板的圆角把超出的部分裁掉，面板窄的时候弹出层放不下 */}
-          {view === 'trans' && specRows.length > 0 && (
-            <IconButton className="tool-strong" icon="list" active={tableOpen} title={`字段对照表：这个主题有 ${specRows.length} 个字段配了翻译`} onClick={() => setTableOpen(true)} />
-          )}
-          {/* 翻译规范是全局的：导入协议规范、管理规范库 */}
-          <IconButton className="tool-strong" icon="gear" title="翻译规范：导入协议规范、管理规范库。规范是全局的，按主题匹配" onClick={() => onSpecs(topic)} />
-          {/* 着色高亮挨着查找和翻译：三个都是看内容时常用的，按钮一直带着底色。规则放在它的弹出面板里，随设置保存 */}
-          {searchable && (
-            <Popover
-              strong
-              icon="highlighter"
-              active={hlOn && highlights.length > 0}
-              title="着色高亮：把指定的文字换成别的颜色，方便在一大段内容里一眼找到"
-              width={360}
-            >
-              <Switch checked={hlOn} onChange={setHlOn} label="着色高亮" hint="只改文字的颜色，不铺底色。规则在下面，随设置保存" />
-              {hlOn && <HighlightRules value={highlights} onChange={(next) => void saveSettings({ highlights: next })} />}
-            </Popover>
           )}
           {canSearch && finding && (
             <div className="j-find">
@@ -658,15 +646,25 @@ export function MessageDetail({ connId, node, latest, pinnedSeq, paused, onToggl
               <IconButton icon="close" title="关闭查找" onClick={() => (setFind(''), setFinding(false))} />
             </div>
           )}
-          {/* 行号、斑马纹和“时间戳格式化”的开关在这一个弹出面板里，改了就记下来。行号默认是显示的，关掉了才算改过 */}
+          {/* 着色高亮挨着查找：都是找内容用的。规则放在它的弹出面板里，随设置保存 */}
           {searchable && (
-            <Popover icon="eye" active={!lineNo || zebra || tsOn} title="显示方式：行号、斑马纹、时间戳格式化" width={300}>
-              <Switch checked={lineNo} onChange={(on) => void saveSettings({ detailLinesOff: !on })} label="行号" />
-              <Switch checked={zebra} onChange={(on) => void saveSettings({ detailZebra: on })} label="斑马纹" hint="隔一行铺一层淡底色，看长内容时不容易串行" />
-              <Switch checked={tsOn} onChange={(on) => void saveSettings({ detailTs: on })} label="时间戳格式化" hint="把内容里的时间戳换成年月日时分秒。秒、毫秒、微秒、纳秒的数字，常见写法的时间字符串都认；鼠标停上去能看到原值" />
+            <Popover
+              strong
+              icon="highlighter"
+              active={hlOn && highlights.length > 0}
+              title="着色高亮：把指定的文字换成别的颜色，方便在一大段内容里一眼找到"
+              width={360}
+            >
+              <Switch checked={hlOn} onChange={setHlOn} label="着色高亮" hint="只改文字的颜色，不铺底色。规则在下面，随设置保存" />
+              {hlOn && <HighlightRules value={highlights} onChange={(next) => void saveSettings({ highlights: next })} />}
             </Popover>
           )}
           <span className="spacer" />
+          {/* 翻译规范和字段对照表靠右，跟在编码、复制这一组前面：它们管的是“按什么翻译”，和看消息的操作分开 */}
+          {view === 'trans' && specRows.length > 0 && (
+            <IconButton className="tool-strong" icon="list" active={tableOpen} title={`字段对照表：这个主题有 ${specRows.length} 个字段配了翻译`} onClick={() => setTableOpen(true)} />
+          )}
+          <IconButton className="tool-strong" icon="gear" title="翻译规范：导入协议规范、管理规范库。规范是全局的，按主题匹配" onClick={() => onSpecs(topic)} />
           <IconButton icon="arrowLeftSm" title="上一条消息" onClick={() => void stepMessage(-1)} />
           <IconButton icon="arrowRightSm" title="下一条消息" onClick={() => void stepMessage(1)} />
           <Select className="input input-sm" title="文本编码" value={encoding} onChange={(v) => setEncoding(v as Encoding)}>

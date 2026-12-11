@@ -696,6 +696,33 @@ summary.btn {
   cursor: not-allowed;
 }
 
+/* 带搜索的下拉（filter）：列表顶上一行搜索框，跟着列表滚是粘在上面的 */
+.select-filter {
+  position: sticky;
+  top: -4px;
+  z-index: 1;
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: -2px -2px 3px;
+  padding: 4px 6px;
+  background: var(--card);
+  border-bottom: 1px solid var(--line);
+  color: var(--fg-2);
+}
+
+.select-filter .input {
+  flex: 1;
+  min-width: 0;
+  height: 26px;
+}
+
+.select-empty {
+  padding: 8px 8px 6px;
+  text-align: center;
+}
+
 .select.is-disabled {
   opacity: 0.55;
   pointer-events: none;

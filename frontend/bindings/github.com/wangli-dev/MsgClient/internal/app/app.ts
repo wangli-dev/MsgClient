@@ -193,6 +193,14 @@ export function DeleteSpec(id: string): $CancellablePromise<void> {
 }
 
 /**
+ * DeleteSpecRule 删除一份规范里第 index 条规则（界面“规范库”的主题范围清单里按行删除，RulesList 的下标就是它）。
+ * 同一个主题范围在文件里写了好几条时各是一行，各删各的，互不影响。其余规则的先后保持不变，立即对所有用它的连接生效。
+ */
+export function DeleteSpecRule(id: string, index: number): $CancellablePromise<$models.SpecMeta> {
+    return $Call.ByID(3890446954, id, index);
+}
+
+/**
  * DiscardRecord 删掉上一次的录制文件。正在录制时不能删。
  */
 export function DiscardRecord(id: string): $CancellablePromise<void> {

@@ -815,6 +815,29 @@ func (a *App) SpecRules(id string) ([]core.FieldMapping, error) {
 	return nil, fmt.Errorf("这份翻译规范不存在，可能已经被删掉了")
 }
 
+// DeleteSpecRule 删除一份规范里第 index 条规则（界面“规范库”的主题范围清单里按行删除，RulesList 的下标就是它）。
+// 同一个主题范围在文件里写了好几条时各是一行，各删各的，互不影响。其余规则的先后保持不变，立即对所有用它的连接生效。
+func (a *App) DeleteSpecRule(id string, index int) (SpecMeta, error) {
+	if !isSpecID(id) {
+		return SpecMeta{}, fmt.Errorf("这份翻译规范不存在，可能已经被删掉了")
+	}
+	f, err := a.updateSpec(id, func(f *specFile) error {
+		if index < 0 || index >= len(f.Spec.Rules) {
+			return fmt.Errorf("这条主题范围已经不在规范里了，可能刚被删过")
+		}
+		rules := make([]core.TransRule, 0, len(f.Spec.Rules)-1)
+		rules = append(rules, f.Spec.Rules[:index]...)
+		rules = append(rules, f.Spec.Rules[index+1:]...)
+		f.Spec.Rules = rules
+		return nil
+	})
+	if err != nil {
+		return SpecMeta{}, err
+	}
+	a.applySpecsAll()
+	return metaOf(f, a.store.List()), nil
+}
+
 // SaveSpecRules 用逐条编辑的结果替换一份规范里带取值对照表的规则，立即对所有用它的连接生效。
 // 只配了字段名、没有对照表的字段是逐条编辑改不到的，原样留着（说明文字也留着）。规则删光了规范就成了空的一份，不删文件。
 func (a *App) SaveSpecRules(id string, rules []core.FieldMapping) (SpecMeta, error) {
