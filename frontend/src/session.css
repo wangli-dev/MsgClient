@@ -111,24 +111,9 @@
   box-shadow: 0 0 0 2px var(--card);
 }
 
-/* 状态点的闪烁：只有“亮 / 暗”两档，一个周期切两次，不做连续渐变。
-   连续渐变（ease-in-out）会让合成器每一帧都重画这几个小圆点，实测 GPU 进程要占掉一个核的 8%；
-   改成 steps(1) 之后同一台机器上降到 1.7%（2026-12-11 第三十四轮实测，见设计文档 43.4）。 */
-@keyframes live-blink {
-  0%,
-  49.99% {
-    opacity: 1;
-  }
-  50%,
-  100% {
-    opacity: 0.35;
-  }
-}
+/* 状态点不闪烁（2026-12-12 用户：闪烁效果可以不要，性能优先）。原来这里有一段两档的离散闪烁，
+   再早是连续的呼吸渐变（GPU 进程要占一个核的 8%）。现在是静态的圆点：连着、录制中、跟着最新，靠颜色区分 */
 
-.rail-dot,
-.is-live .live-dot {
-  animation: live-blink 1.4s steps(1, end) infinite;
-}
 
 .rail-sep {
   width: 22px;
@@ -370,10 +355,6 @@
   background: rgba(239, 68, 68, 0.1);
   border-color: rgba(239, 68, 68, 0.5);
   color: var(--live);
-}
-
-.chip-btn.is-live .live-dot {
-  animation: live-blink 1.4s steps(1, end) infinite;
 }
 
 .timer-setup {
@@ -1902,7 +1883,6 @@ button.topic-pop-item.is-active {
   height: 7px;
   border-radius: 50%;
   background: var(--ok);
-  animation: live-blink 1.6s steps(1, end) infinite;
 }
 
 .follow-pill.is-pinned {
@@ -1964,17 +1944,32 @@ button.topic-pop-item.is-active {
 }
 
 /* 查找框打开时铺满这一行：其余的控件位置留着但先不显示，关掉查找就回来 */
-.detail-tools.is-finding > *:not(.j-find) {
-  visibility: hidden;
+/* 查找框浮在内容框右上角（2026-12-12 用户：不要放工具栏挡按钮）。零高度的 sticky 行：不占内容位置，
+   滚动时一直贴在内容框顶上；只有框本身接鼠标事件，免得挡住下面内容的点击 */
+.j-find-float {
+  position: sticky;
+  top: 4px;
+  height: 0;
+  display: flex;
+  justify-content: flex-end;
+  z-index: 6;
+  pointer-events: none;
 }
 
-.detail-tools.is-finding .j-find {
+.j-find-float .j-find {
+  pointer-events: auto;
+  flex: 0 1 340px;
+  max-width: 340px;
+  background: var(--card);
+  box-shadow: var(--shadow);
+}
+
+/* 对比翻译是左右两栏的 flex：查找框改成绝对定位浮在上面，不占栏的宽度 */
+.detail-body.is-split .j-find-float {
   position: absolute;
-  inset: 5px 8px 5px 6px;
-  z-index: 2;
-  flex: none;
-  max-width: none;
-  background: var(--bg);
+  top: 4px;
+  right: 12px;
+  height: auto;
 }
 
 /* “复制”弹出菜单里的两项，各占一行 */
@@ -2041,6 +2036,7 @@ button.topic-pop-item.is-active {
 }
 
 .detail-body {
+  position: relative;
   flex: 1;
   min-height: 0;
   overflow: auto;
@@ -2153,7 +2149,9 @@ button.topic-pop-item.is-active {
 }
 
 .content-fields-list {
-  max-height: 150px;
+  /* 列表自己是唯一的滚动区：弹框整体不滚动（里面还有自绘下拉要伸出去），
+     高度跟着窗口走，矮窗口也不至于把弹框顶出屏幕（2026-12-13 用户：截图页布局） */
+  max-height: min(240px, 38vh);
   overflow: auto;
   border: 1px solid var(--line);
   border-radius: 8px;
@@ -2176,6 +2174,165 @@ button.topic-pop-item.is-active {
 
 .content-fields-input {
   width: 100%;
+}
+
+/* 搜字段的小输入框：和列表挨着 */
+.content-fields-filter {
+  width: 100%;
+  margin: 2px 0;
+}
+
+/* 主题范围输入框占满模式选择剩下的宽度 */
+.field-pattern {
+  flex: 1 1 120px;
+  min-width: 0;
+}
+
+/* 全局默认说明 + 设为默认：一行，说明截断、按钮不挤 */
+.field-default-row {
+  gap: 6px;
+}
+
+.field-default-row .muted {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.field-default-row .icon-btn {
+  flex: none;
+}
+
+/* 选中的字段一个个列出来，小胶囊，点一下去掉（2026-12-12 用户：添加的字段也要展示） */
+.field-chosen {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin: 4px 0;
+}
+
+.field-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  max-width: 100%;
+  height: 22px;
+  padding: 0 4px 0 7px;
+  border: 1px solid color-mix(in srgb, var(--accent) 40%, transparent);
+  border-radius: 11px;
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+  color: var(--accent);
+  font-size: calc(11.5px * var(--font-scale));
+  cursor: pointer;
+}
+
+.field-chip:hover {
+  border-color: var(--accent);
+}
+
+.field-chip .ellipsis {
+  min-width: 0;
+}
+
+/* 手动添加、最近的消息里还没见到的字段：斜体，后面标着“手动” */
+.field-pick.is-manual .mono {
+  font-style: italic;
+}
+
+.field-pick.is-manual .small {
+  margin-left: auto;
+}
+
+/* 别的主题设过的字段：一点就套用到当前主题（2026-12-12 用户） */
+.field-others {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  margin-top: 4px;
+}
+
+.field-other {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  height: 24px;
+  padding: 0 8px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--card);
+  color: var(--fg-1);
+  text-align: left;
+  cursor: pointer;
+}
+
+.field-other:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.field-other > .ellipsis {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+/* “清理”弹框（2026-12-12 用户：清理按钮合成一个）：每一项一行，左边勾选框，中间说明，右边数量 */
+.clean-intro {
+  margin-bottom: 8px;
+}
+
+.clean-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.clean-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  cursor: pointer;
+}
+
+.clean-item:hover {
+  border-color: var(--accent);
+}
+
+.clean-item.is-on {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
+}
+
+.clean-item.is-off {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.clean-item input {
+  flex: none;
+  margin-top: 3px;
+}
+
+.clean-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.clean-title {
+  color: var(--fg);
+}
+
+.clean-count {
+  flex: none;
+  margin-top: 2px;
+  color: var(--fg-2);
+  font-size: calc(12px * var(--font-scale));
+  white-space: nowrap;
 }
 
 /* 展开层数到了之后，更深的层收成这样的一行：不格式化，能换行，点一下多展开一层 */
@@ -2312,9 +2469,88 @@ button.topic-pop-item.is-active {
   flex: 1 1 320px;
 }
 
+/* 主题框套着一层，好把候选主题的下拉贴在它下面（2026-12-12 用户：系统的下拉框颜色和主题不匹配，改成自绘） */
+.topic-wrap {
+  flex: 1 1 320px;
+  min-width: 160px;
+  display: flex;
+  position: relative;
+}
+
+.topic-wrap .publish-topic {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+/* 候选主题的下拉：和自绘的 Select 用同一套颜色，跟着配色主题走 */
+.topic-suggest {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  z-index: 90;
+  min-width: 100%;
+  max-width: 560px;
+  max-height: 260px;
+  overflow: auto;
+  padding: 4px;
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  box-shadow: var(--shadow);
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.topic-suggest-item {
+  flex: none;
+  display: block;
+  height: 26px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--fg);
+  font-size: calc(12.5px * var(--font-scale));
+  text-align: left;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.topic-suggest-item:hover,
+.topic-suggest-item.is-on {
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+  color: var(--accent);
+}
+
 /* “发布”两个字不伸展：别的抽屉的标题会伸展（.drawer-head .panel-title），这里伸展的话它要和主题框平分剩下的宽度 */
 .publish-head .panel-title {
   flex: none;
+}
+
+/* 收起固定在右上角，标题行右边给它留出位置（2026-12-12 用户：点了定时发送后发送面板要优化） */
+.publish-head {
+  position: relative;
+  padding-right: 34px;
+}
+
+.publish-head .pub-close {
+  position: absolute;
+  top: 6px;
+  right: 8px;
+  margin: 0;
+  color: #e5484d;
+}
+
+:root[data-theme='light'] .publish-head .pub-close {
+  color: #c42b1c;
+}
+
+.publish-head .pub-close:hover {
+  background: rgba(229, 72, 77, 0.14);
+  color: #e5484d;
 }
 
 /* 右边这一组挨着排、整组一起折行。不用 margin-left:auto 撑到最右：主题框自己会占满剩下的宽度，
@@ -2324,6 +2560,18 @@ button.topic-pop-item.is-active {
   display: inline-flex;
   align-items: center;
   gap: 4px;
+}
+
+/* 定时发送和它的间隔：挨着排成一组，折行时一起折 */
+.timer-group {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.timer-group .timer-setup .input-num {
+  width: 58px;
 }
 
 /* 内容编辑框：占着主题那一行和操作栏之间的全部高度。里面是编辑框本身，上面沿上有一条拖动用的横杠 */
@@ -3024,7 +3272,6 @@ button.topic-pop-item.is-active {
   flex: none;
   width: 10px;
   height: 10px;
-  animation: live-blink 1.4s steps(1, end) infinite;
 }
 
 /* 最下面一行是固定的操作栏：开始、停止、已录了多少 */
@@ -3042,7 +3289,6 @@ button.topic-pop-item.is-active {
   flex: none;
   width: 10px;
   height: 10px;
-  animation: live-blink 1.4s steps(1, end) infinite;
 }
 
 .record-bar .muted {
@@ -3443,6 +3689,20 @@ button.topic-pop-item.is-active {
 
 /* 消息面板的“显示方式”：从工具行往下展开。不裁切、不滚动：里面的下拉列表展开时伸出弹框，
    弹框出了滚动条就会把它裁掉（用户 2026-12-09 报的“显示方式滚动条”）。面板放不下时 Popover 会把它往窗口里挪 */
+
+/* 面板出错时的兜底块：只坏那一块，给重试（2026-12-13 健壮性） */
+.panel-error {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 24px;
+  height: 100%;
+  min-height: 120px;
+  color: var(--warn);
+  text-align: center;
+}
 
 /* 消息面板的“显示方式”：内容多，小标题和开关上下的留白比设置窗口里收紧一些 */
 .msg-tools .settings-pop .settings-sub-title {
@@ -4405,6 +4665,76 @@ button.topic-pop-item.is-active {
   white-space: pre-wrap;
   word-break: break-word;
   user-select: text;
+}
+
+/* 规范说明页：模板一块、写法要求逐条一块（2026-12-13 用户：页面优化） */
+.spec-guide-page {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.spec-guide-block {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--card);
+  overflow: hidden;
+}
+
+.spec-guide-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--line);
+  background: var(--bg-2);
+}
+
+.spec-guide-json {
+  margin: 0;
+  padding: 10px 12px;
+  max-height: 320px;
+  overflow: auto;
+  white-space: pre;
+}
+
+.spec-guide-rules {
+  display: flex;
+  flex-direction: column;
+}
+
+.spec-guide-rule {
+  display: flex;
+  gap: 10px;
+  padding: 7px 12px;
+  border-top: 1px solid var(--line);
+  align-items: baseline;
+}
+
+.spec-guide-rule:first-child {
+  border-top: 0;
+}
+
+.spec-guide-term {
+  flex: none;
+  width: 108px;
+  color: var(--accent);
+  font-size: calc(12px * var(--font-scale));
+}
+
+.spec-guide-text {
+  min-width: 0;
+  color: var(--fg-1);
+  font-size: calc(12.5px * var(--font-scale));
+  line-height: 1.6;
+}
+
+.spec-guide-code {
+  padding: 0 4px;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  color: var(--accent);
+  font-size: 0.95em;
 }
 
 .spec-guide {
@@ -5547,11 +5877,12 @@ body[data-splitting] * {
   padding: 2px 6px 4px calc(var(--frow-level) + var(--frow-lead));
 }
 
-/* 字段块自己的缩进线：画在这一层展开箭头的中心上，和上下行的线接起来 */
+/* 字段块自己的缩进线：画在这一层展开箭头的中心上（行内边距 8 + 箭头半宽 8），
+   和子对象行里代表这一层的那条缩进线接成一条竖线（2026-12-13 用户：同行时缩进线不对） */
 .frow-flat::before {
   content: '';
   position: absolute;
-  left: calc(var(--frow-lead) + 9px);
+  left: 8px;
   top: 0;
   bottom: 2px;
   width: 2px;

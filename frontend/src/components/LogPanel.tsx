@@ -64,6 +64,13 @@ export function LogPanel({ connId, onOpenClients }: Props) {
   const isMqtt = protocol === 'mqtt'
   const apiReady = !!api && api.key !== ''
 
+  // “清理”弹框清掉日志之后（cleaned 变了）把手上的清掉、从头取（2026-12-12 用户：清理按钮合成一个）
+  const cleaned = useStore((s) => s.cleaned[connId] ?? 0)
+  useEffect(() => {
+    setEntries([])
+    lastSeq.current = 0
+  }, [connId, cleaned])
+
   /** 取新的日志。after 之后的那一截接在后面。 */
   const poll = async () => {
     try {
@@ -151,16 +158,6 @@ export function LogPanel({ connId, onOpenClients }: Props) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [shown.length, kind, q, follow])
 
-  const clear = async () => {
-    try {
-      await svc.ClearLogs(connId)
-      setEntries([])
-      lastSeq.current = 0
-    } catch (e) {
-      toast(errMsg(e), 'error')
-    }
-  }
-
   const save = async () => {
     try {
       const path = await svc.SaveLogs(connId)
@@ -235,7 +232,6 @@ export function LogPanel({ connId, onOpenClients }: Props) {
           <input className="input" placeholder="筛选日志…" value={filter} onChange={(e) => setFilter(e.target.value)} />
         </div>
         <IconButton icon="arrowDown" active={follow} title={follow ? '来了新日志自动滚到最下面，点一下不再自动滚' : '来了新日志不自动滚动，点一下改成自动滚到最下面'} onClick={() => setFollow((v) => !v)} />
-        <IconButton icon="broom" title="清空这条连接的日志" onClick={() => void clear()} />
         <IconButton icon="download" title="把日志存成文本文件" onClick={() => void save()} />
       </div>
       <div

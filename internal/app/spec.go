@@ -191,16 +191,16 @@ func sortedFieldPaths(fields map[string]core.TransField) []string {
 	return paths
 }
 
-// orderedMappings 把一份规范拆成一条一条的规则，只拆带取值对照表的字段；一条规则里按字段路径的先后。
+// orderedMappings 把一份规范拆成一条一条的规则，只拆带取值对照表或者带单位的字段；一条规则里按字段路径的先后。
 func orderedMappings(spec core.TransSpec) []core.FieldMapping {
 	var out []core.FieldMapping
 	for _, r := range spec.Rules {
 		for _, p := range sortedFieldPaths(r.Fields) {
 			f := r.Fields[p]
-			if len(f.Values) == 0 {
+			if len(f.Values) == 0 && f.Unit == "" {
 				continue
 			}
-			out = append(out, core.FieldMapping{Topic: r.Topic, Field: p, Name: f.Name, Values: f.Values})
+			out = append(out, core.FieldMapping{Topic: r.Topic, Field: p, Name: f.Name, Values: f.Values, Unit: f.Unit, Desc: f.Desc})
 		}
 	}
 	return out
@@ -686,6 +686,18 @@ func fileSafeName(name string) string {
 // SpecGuideText 返回写给 AI 的规范说明。用户把它和协议文档一起交给 AI，让它生成翻译规范。
 func (a *App) SpecGuideText() string {
 	return core.SpecGuide
+}
+
+// SpecGuideParts 是“规范说明”页分开排的几块：开头、JSON 模板、逐条写法要求。
+// 整段文字（SpecGuideText）还是复制给 AI 用的那份，内容一样。
+type SpecGuideParts struct {
+	Head     string               `json:"head"`
+	Template string               `json:"template"`
+	Rules    []core.SpecGuideRule `json:"rules"`
+}
+
+func (a *App) SpecGuideParts() SpecGuideParts {
+	return SpecGuideParts{Head: core.SpecGuideHead, Template: core.SpecGuideTemplate, Rules: core.SpecGuideRules}
 }
 
 // ---------- 详情、统计按主题取翻译 ----------

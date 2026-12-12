@@ -31,6 +31,8 @@ export function ClientsPanel({ connId }: Props) {
   const [test, setTest] = useState<BrokerAPITest | null>(null)
   // 面板开着的时候界面上的时间要跟着走
   const [now, setNow] = useState(Date.now())
+  // 实时动态展示关着时不留每秒的定时器：“已连 N”这些时间跟着两秒一次的数据刷新走（2026-12-12 用户：性能优先）
+  const liveShow = useStore((s) => s.settings?.liveShow ?? false)
 
   const load = async () => {
     try {
@@ -42,14 +44,18 @@ export function ClientsPanel({ connId }: Props) {
 
   useEffect(() => {
     void load()
-    const timer = window.setInterval(() => void load(), 2000)
-    const clock = window.setInterval(() => setNow(Date.now()), 1000)
+    const timer = window.setInterval(() => {
+      void load()
+      // 实时动态展示关着时不留每秒的定时器，“已连 N”跟着这次数据刷新走
+      if (!liveShow) setNow(Date.now())
+    }, 2000)
+    const clock = liveShow ? window.setInterval(() => setNow(Date.now()), 1000) : 0
     return () => {
       window.clearInterval(timer)
-      window.clearInterval(clock)
+      if (clock) window.clearInterval(clock)
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [connId])
+  }, [connId, liveShow])
 
   /** 打开或者关闭对上下线事件的监听。 */
   const toggleListen = async () => {

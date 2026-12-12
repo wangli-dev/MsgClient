@@ -129,6 +129,30 @@ func normalizeSettings(st *Settings) {
 		st.MsgLines = d.MsgLines
 	}
 	st.Highlights = cleanHighlights(st.Highlights)
+	// 按主题记的内容字段过滤：模式只认 pick/hide，路径去掉空的；最多留最近 200 条，免得设置文件越攒越大
+	rules := make([]MsgFieldRule, 0, len(st.MsgRules))
+	for _, r := range st.MsgRules {
+		// 主题范围留空表示这条连接的所有主题，是合法写法，不丢
+		// off 是墓碑：这个主题明确不过滤，要盖住全局默认和通配符规则，没有字段也留
+		if r.Conn == "" || (r.Mode != "pick" && r.Mode != "hide" && r.Mode != "off") {
+			continue
+		}
+		paths := make([]string, 0, len(r.Paths))
+		for _, p := range r.Paths {
+			if p = strings.TrimSpace(p); p != "" {
+				paths = append(paths, p)
+			}
+		}
+		if len(paths) == 0 && r.Mode != "off" {
+			continue
+		}
+		r.Paths = paths
+		rules = append(rules, r)
+	}
+	if len(rules) > 200 {
+		rules = rules[len(rules)-200:]
+	}
+	st.MsgRules = rules
 	if st.MsgGap == nil {
 		st.MsgGap = boolPtr(true)
 	}

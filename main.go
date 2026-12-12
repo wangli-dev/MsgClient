@@ -90,6 +90,16 @@ func (h *host) ShowInFolder(path string) error {
 }
 
 // main 是程序入口：命令行 record 子命令走命令行录制模式，其余情况开图形界面。
+// memoryArgs 给内置浏览器的 V8 堆设上限。界面每收一条消息都要解析、重画，分配量大；
+// V8 默认按分配量一路扩堆、不主动缩（2026-12-12 实测：两分钟 committed 从 21MB 涨到 60MB，活对象只有 10MB 左右），
+// 开着收消息跑几个小时界面进程能涨到几百 MB。设 128MB 上限让它及时做整堆回收：
+// 活对象加各级缓存远小于这个数，留了足够余量；代价是整堆回收更勤一点，实测 CPU 增加可忽略。
+func memoryArgs() []string {
+	// expose-gc 让界面能主动整堆回收：V8 两次整堆回收之间不主动缩堆，收消息跑久了内存一路涨；
+	// 界面里跑的都是自己的代码，消息只是数据不是脚本，暴露 gc 没有安全面问题。store.ts 里每分钟收一次。
+	return []string{"--js-flags=--max-old-space-size=128 --expose-gc"}
+}
+
 func main() {
 	if len(os.Args) > 1 && os.Args[1] == "record" {
 		os.Exit(runRecordCLI(os.Args[2:]))
@@ -122,12 +132,14 @@ func main() {
 			ApplicationShouldTerminateAfterLastWindowClosed: true,
 		},
 		Windows: application.WindowsOptions{
-			AdditionalBrowserArgs: devtoolsArgs(),
+			AdditionalBrowserArgs: append(memoryArgs(), devtoolsArgs()...),
 			// 界面的缓存跟着数据目录走，不另外在 %APPDATA% 下留一个文件夹；为空时用桌面框架默认的位置
 			WebviewUserDataPath: dirs.Cache,
 		},
 		// 说明：界面进程（WebView2）空闲时就占约 200MB 私有内存，是内存的大头。
 		// 试过给它加关闭后台联网、组件更新、翻译等的启动参数，多次实测没有可重复的改善，所以不加。
+		// 但 V8 堆要设上限：不设的话它按分配量一路扩、不主动缩（实测两分钟从 21MB 涨到 60MB，活对象只有 10MB），
+		// 开着收消息跑几个小时界面进程能涨到几百 MB。见 memoryArgs()。
 	})
 	h.app = wapp // 桌面应用创建好了，把引用交给桌面能力的实现
 

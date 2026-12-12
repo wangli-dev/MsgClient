@@ -10,6 +10,7 @@ export type {
     FieldValue,
     NodeInfo,
     PipelineStats,
+    SpecGuideRule,
     SpecProblem,
     StoreConfig,
     StoreStats,

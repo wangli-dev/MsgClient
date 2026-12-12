@@ -7,16 +7,18 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { loadRailOrder, moveRailKey, saveRailOrder } from '../rail'
 import { clamp, dropPayloads, errMsg, svc } from '../api'
 import { fmtBytes, fmtNum, fmtRate } from '../format'
-import { defaultUi, useStore, type MainPane } from '../store'
+import { defaultUi, useRefreshMs, useStore, type MainPane } from '../store'
 import { useTree } from '../tree'
-import { LAYOUT_DEFAULTS, LAYOUT_LIMITS, canListTopics, canSubscribe, newConnection, panelSize, type HistoryInfo, type HistoryTotals, type MessageDetail, type NodeInfo, type SessionStats } from '../types'
+import { LAYOUT_DEFAULTS, LAYOUT_LIMITS, canListTopics, canSubscribe, newConnection, panelSize, type HistoryInfo, type MessageDetail, type NodeInfo, type SessionStats } from '../types'
 import { BrokerTopicsDialog } from './BrokerTopicsDialog'
+import { CleanDialog, type CleanKind, type CleanResult } from './CleanDialog'
 import { ClientsPanel } from './ClientsPanel'
 import { ExportDialog } from './ExportDialog'
 import { FilterDialog } from './FilterDialog'
 import { Icon } from './Icon'
 import { LogPanel } from './LogPanel'
 import { MessageDetail as DetailPanel } from './MessageDetail'
+import { DETAIL_FIND } from '../search'
 import { MessageList } from './MessageList'
 import { Overview } from './Overview'
 import { PublishPanel } from './PublishPanel'
@@ -24,7 +26,7 @@ import { RecordPanel } from './RecordPanel'
 import { StatsPanel } from './StatsPanel'
 import { SubsBar } from './SubsBar'
 import { TopicTree } from './TopicTree'
-import { askConfirm, Drawer, IconButton, Menu, SegTabs, StateBadge } from './ui'
+import { askConfirm, Drawer, IconButton, Menu, PanelBoundary, SegTabs, StateBadge } from './ui'
 
 /** 抽屉和旁边的内容之间留的间隙，单位像素。 */
 const GAP = 8
@@ -49,10 +51,13 @@ export function SessionView({ connId }: { connId: string }) {
   const setEditing = useStore((s) => s.setEditing)
   const setSpecDialog = useStore((s) => s.setSpecDialog)
   const layout = useStore((s) => s.settings?.layout)
-  const refreshMs = useStore((s) => s.settings?.uiRefreshMs ?? 250)
+  const refreshMs = useRefreshMs(connId)
   const clearSeq = useStore((s) => s.clears[connId] ?? 0)
   const treeLast = useStore((s) => s.settings?.treeLast ?? false)
   const defaultRates = useStore((s) => s.settings?.treeRates ?? false)
+  // 实时动态展示（设置 → 性能，默认关着，2026-12-12 用户：性能优先）。关着时详情不跟着最新消息走、各主题不统计速率、
+  // 面板里的计时不每秒刷新；消息列表照常刷新
+  const liveShow = useStore((s) => s.settings?.liveShow ?? false)
   const model = useTree(connId)
   const ui = useStore((s) => s.sessionUi[connId] ?? defaultUi(s.settings?.layout))
   const protocol = conn?.protocol ?? 'mqtt'
@@ -61,10 +66,16 @@ export function SessionView({ connId }: { connId: string }) {
   const [latest, setLatest] = useState<MessageDetail | null>(null)
   // 用户在消息列表里点了一条消息时，详情停在它上面
   const [pinnedSeq, setPinnedSeq] = useState(0)
-  // 详情是不是暂停刷新了：暂停时手上那条不换，继续时再取最新的
-  const [detailPaused, setDetailPaused] = useState(false)
+  // 详情是不是暂停刷新了：暂停时手上那条不换，继续时再取最新的。
+  // 实时动态展示关着时默认就是暂停的：选中一个主题取一次最新的，之后来了新消息也不换（每换一条都要重新解析、重画）
+  const [detailPaused, setDetailPaused] = useState(() => !liveShow)
   const pausedRef = useRef(false)
   pausedRef.current = detailPaused
+  // “实时动态展示”开关变了，详情的跟随跟着变：打开就跟着最新走，关掉就停在手上的那条
+  useEffect(() => {
+    setDetailPaused(!liveShow)
+    if (liveShow) lastSeq.current = 0
+  }, [liveShow])
   const [filterOpen, setFilterOpen] = useState(false)
   // 服务器上的主题列表（挑着订阅用）
   const [topicsOpen, setTopicsOpen] = useState(false)
@@ -165,8 +176,11 @@ export function SessionView({ connId }: { connId: string }) {
   }
 
   // 是不是在录制：图标栏上“录制”的图标有个红点。录制页开始或停止时会马上更新它；录制页没开着的时候靠这里每两秒问一次兜底
-  // （录制器自己停下来，例如文件到了上限，只有桌面端知道）
+  // （录制器自己停下来，例如文件到了上限，只有桌面端知道）。
+  // 没在录制、录制页也没开着时只问一次，不留定时器（2026-12-12 用户：关着的模块不要后台处理）
   const recording = useStore((s) => s.recording[connId] ?? false)
+  const recordPane = ui.main && ui.pane === 'record'
+  const watchRecord = recording || recordPane
   useEffect(() => {
     let stopped = false
     const tick = async () => {
@@ -178,27 +192,47 @@ export function SessionView({ connId }: { connId: string }) {
       }
     }
     void tick()
+    if (!watchRecord) return
     const timer = window.setInterval(() => void tick(), 2000)
     return () => {
       stopped = true
       window.clearInterval(timer)
     }
-  }, [connId])
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [connId, watchRecord])
 
   // Ctrl+F 把焦点送到主题抽屉的过滤框上，抽屉没开就先打开
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
-      // 带 Shift 的是 Ctrl+Shift+F，归详情里的查找框
-      if (!(e.ctrlKey || e.metaKey) || e.shiftKey || e.key.toLowerCase() !== 'f') return
+      if (!(e.ctrlKey || e.metaKey) || e.key.toLowerCase() !== 'f') return
+      // Ctrl+Shift+F 在任何地方都开详情的查找框（详情切到别的页时也要能开，所以判定放在一直挂着的这里）
+      if (e.shiftKey) {
+        e.preventDefault()
+        e.stopImmediatePropagation()
+        useStore.getState().setUi(connId, { main: true, pane: 'detail' })
+        window.dispatchEvent(new CustomEvent(DETAIL_FIND))
+        return
+      }
       const tag = ((e.target as HTMLElement).tagName ?? '').toLowerCase()
       // 已经在输入框里的时候，留给浏览器自己处理
       if (tag === 'input' || tag === 'textarea') return
+      // 鼠标正停在详情上，或者焦点在详情里：这次 Ctrl+F 是给详情的（2026-12-12 用户：详情支持 Ctrl+F 查字段，不再放查找图标）
+      const detail = document.querySelector('.detail-panel')
+      if (detail && (detail.matches(':hover') || detail.contains(document.activeElement))) {
+        e.preventDefault()
+        // 拦下后面 App 里那个“找当前面板搜索框”的捕获监听，免得它又把焦点抢去消息/主题过滤框
+        e.stopImmediatePropagation()
+        window.dispatchEvent(new CustomEvent(DETAIL_FIND))
+        return
+      }
       e.preventDefault()
+      e.stopImmediatePropagation()
       useStore.getState().setUi(connId, { tree: true })
       window.setTimeout(() => document.getElementById('tree-filter')?.focus(), 80)
     }
-    document.addEventListener('keydown', key)
-    return () => document.removeEventListener('keydown', key)
+    // 挂在 window 的捕获阶段：Ctrl+F 这类组合键在 WebView2 里到不了 document 的冒泡阶段（2026-12-12 实测）
+    window.addEventListener('keydown', key, true)
+    return () => window.removeEventListener('keydown', key, true)
   }, [connId])
 
   const selected = model.selected ? (model.nodes.get(model.selected) ?? null) : null
@@ -249,8 +283,8 @@ export function SessionView({ connId }: { connId: string }) {
   // 没有选中任何主题时不取：右边不放一条不知道属于哪个主题的消息
   // 最新的一条只有详情和概览要用。右边看的是统计、客户端、录制、日志时不去取：
   // 取了也没人看，消息密的时候每来一条都要把整份内容搬过来、再让整个会话页面重画一遍
-  const needLatest = useRef(!ui.main || ui.pane === 'detail')
-  needLatest.current = !ui.main || ui.pane === 'detail'
+  // 看得见详情（或者概览）时才留定时器；看统计、客户端、录制、日志时什么都不留
+  const wantLatest = !ui.main || ui.pane === 'detail'
   // 暂停着的时候，换了主题仍然把那个主题当前最新的一条取回来一次，只是之后不再跟着换
   useEffect(() => {
     let stopped = false
@@ -258,21 +292,23 @@ export function SessionView({ connId }: { connId: string }) {
     let primed = false
     lastSeq.current = 0
     setLatest(null)
-    if (!nodeId) return
+    if (!nodeId || !wantLatest) return
     const tick = async () => {
-      if (running || stopped || !needLatest.current || (pausedRef.current && primed)) return
+      if (running || stopped || (pausedRef.current && primed)) return
       running = true
       try {
         const d = await svc.LatestMessage(connId, nodeId, lastSeq.current)
         if (!stopped && d && d.info && d.info.seq > 0) {
           lastSeq.current = d.info.seq
           setLatest(d)
+          // 取到过消息才算“取过一次”：空主题第一次取是空的，之后来了消息还要能取到
+          // （实时动态展示关着时默认暂停， primed 早了会让空主题永远空白）
+          primed = true
         }
       } catch {
         // 连接关闭了
       } finally {
         running = false
-        primed = true
       }
     }
     void tick()
@@ -281,7 +317,7 @@ export function SessionView({ connId }: { connId: string }) {
       stopped = true
       window.clearInterval(timer)
     }
-  }, [connId, nodeId, refreshMs, clearSeq])
+  }, [connId, nodeId, refreshMs, clearSeq, wantLatest])
 
   // 消息被清空（整条连接或者某个范围）之后：停在那一条上的消息已经没了，取过的内容缓存也作废
   useEffect(() => {
@@ -306,13 +342,16 @@ export function SessionView({ connId }: { connId: string }) {
       // 连接已经删掉了
     }
   }
+  // 存盘开着时文件一直在长，每两秒取一次新的条数和占用；关着时打开页签取一次就够
+  // （关着时桌面端要读完磁盘上的整个文件才数得出条数，原来也每两秒读一次）
+  const keepOn = local?.kept ?? false
   useEffect(() => {
     void loadLocal()
-    // 存盘开着时文件一直在长，定时取一次新的条数和占用
+    if (!keepOn) return
     const timer = window.setInterval(() => void loadLocal(), 2000)
     return () => window.clearInterval(timer)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [connId])
+  }, [connId, keepOn])
 
   /** 打开或者关掉“把收到的消息保存到本地”。关掉以后文件留着，下次打开不再自动加载。 */
   const toggleKeepHistory = async () => {
@@ -322,61 +361,6 @@ export function SessionView({ connId }: { connId: string }) {
       await Promise.all([loadLocal(), refresh()])
       if (local?.kept) toast('已关掉本地保存：新收到的消息不再写进文件，下次打开这条连接不再自动加载')
       else toast('已打开本地保存：文件里已有的消息已经装回来，新收到的消息会继续保存')
-    } catch (e) {
-      toast(errMsg(e), 'error')
-    }
-  }
-
-  /** 清空本地保存的历史文件。只清文件，内存里正显示着的消息不动。 */
-  const clearLocalHistory = async () => {
-    const ok = await askConfirm({
-      title: '清理本地保存的历史',
-      body: (
-        <>
-          删除这条连接保存在磁盘上的历史消息文件（{local ? `${fmtNum(local.messages)} 条，${fmtBytes(local.bytes)}` : '现在没有保存的内容'}）。
-          <br />
-          界面上正显示着的消息不受影响；下次打开这条连接时这些旧消息不会再自动加载。删除之后收不回来。
-        </>
-      ),
-      ok: '清理',
-      danger: true,
-    })
-    if (!ok) return
-    try {
-      await svc.ClearSessionHistory(connId)
-      await loadLocal()
-      toast('本地保存的历史已清理')
-    } catch (e) {
-      toast(errMsg(e), 'error')
-    }
-  }
-
-  /** 清理所有连接的本地历史文件。别处打开的连接也在内，清完把这里的那一份重新取一遍。 */
-  const clearAllHistory = async () => {
-    let total: HistoryTotals | null = null
-    try {
-      total = await svc.AllSessionHistory()
-    } catch {
-      // 取不到汇总不挡着清理，确认框里就不写总数
-    }
-    const ok = await askConfirm({
-      title: '清理所有连接的本地历史',
-      body: (
-        <>
-          删除<b>所有连接</b>保存在磁盘上的历史消息文件
-          {total && total.connections > 0 ? `（${total.connections} 条连接，共 ${fmtNum(total.messages)} 条，${fmtBytes(total.bytes)}）` : ''}。
-          <br />
-          界面上正显示着的消息不受影响；下次打开这些连接时旧消息不会再自动加载。删除之后收不回来。
-        </>
-      ),
-      ok: '全部清理',
-      danger: true,
-    })
-    if (!ok) return
-    try {
-      await svc.ClearAllSessionHistory()
-      await loadLocal()
-      toast('所有连接的本地历史已清理')
     } catch (e) {
       toast(errMsg(e), 'error')
     }
@@ -421,29 +405,12 @@ export function SessionView({ connId }: { connId: string }) {
     }
   }
 
-  const clearMessages = async () => {
-    const ok = await askConfirm({
-      title: '清空收到的消息',
-      body: (
-        <>
-          清空这条连接的主题树和收到的历史消息。主题本身还留着，订阅不受影响，发送历史不受影响。
-          <br />
-          清空之后收不回来。
-        </>
-      ),
-      ok: '清空',
-      danger: true,
-    })
-    if (!ok) return
-    try {
-      await svc.ClearMessages(connId)
-      model.reset()
-      model.select(0)
-      setPinnedSeq(0)
-      setLatest(null)
-    } catch (e) {
-      toast(errMsg(e), 'error')
-    }
+  /** 清掉一个主题（或者一个分支）的消息，不问。要问的由调用方先问。 */
+  const doClearBranch = async (node: NodeInfo) => {
+    await svc.ClearBranch(connId, node.id)
+    setPinnedSeq(0)
+    lastSeq.current = 0
+    setLatest(null)
   }
 
   const clearBranch = async (node: NodeInfo) => {
@@ -462,14 +429,66 @@ export function SessionView({ connId }: { connId: string }) {
     })
     if (!ok) return
     try {
-      await svc.ClearBranch(connId, node.id)
-      setPinnedSeq(0)
-      lastSeq.current = 0
-      setLatest(null)
+      await doClearBranch(node)
       toast(`已经清空${what}的消息`)
     } catch (e) {
       toast(errMsg(e), 'error')
     }
+  }
+
+  // “清理”弹框：原来散在工具栏、消息面板、发送面板、日志面板的清空按钮合成这一个入口（2026-12-12 用户：清理按钮有点多）
+  const [cleanOpen, setCleanOpen] = useState(false)
+
+  /** 清理弹框里勾中的各项，依次清掉，返回每一项的结果（成功的写清了什么，失败的写原因）。 */
+  const cleanKinds = async (kinds: CleanKind[]): Promise<CleanResult[]> => {
+    const out: CleanResult[] = []
+    for (const kind of kinds) {
+      try {
+        switch (kind) {
+          case 'messages':
+            await svc.ClearMessages(connId)
+            model.reset()
+            model.select(0)
+            setPinnedSeq(0)
+            setLatest(null)
+            out.push({ text: '收到的消息已清空', ok: true })
+            break
+          case 'branch':
+            if (selected) {
+              await doClearBranch(selected)
+              out.push({ text: '当前主题的消息已清空', ok: true })
+            }
+            break
+          case 'sendHistory':
+          case 'logs':
+            // 发送历史和日志是各自面板里的东西：清完记一笔，面板看着它重新取一遍
+            if (kind === 'sendHistory') await svc.ClearHistoryItems(connId)
+            else await svc.ClearLogs(connId)
+            useStore.setState((st) => ({ cleaned: { ...st.cleaned, [connId]: (st.cleaned[connId] ?? 0) + 1 } }))
+            out.push({ text: kind === 'sendHistory' ? '发送历史已清空' : '日志已清空', ok: true })
+            break
+          case 'localHistory':
+            await svc.ClearSessionHistory(connId)
+            out.push({ text: '这条连接的本地历史已清理', ok: true })
+            break
+          case 'allHistory':
+            await svc.ClearAllSessionHistory()
+            out.push({ text: '所有连接的本地历史已清理', ok: true })
+            break
+        }
+      } catch (e) {
+        out.push({ text: errMsg(e), ok: false })
+      }
+    }
+    await Promise.all([loadLocal(), refreshStats()])
+    return out
+  }
+
+  const onClean = async (kinds: CleanKind[]): Promise<CleanResult[]> => {
+    const out = await cleanKinds(kinds)
+    setCleanOpen(false)
+    toast(out.map((r) => r.text).join('；'), out.some((r) => !r.ok) ? 'error' : undefined)
+    return out
   }
 
   /** 清除一个主题上的保留消息：往它发一条内容为空的保留消息。这是协议规定的做法，发之前一定让用户确认。 */
@@ -712,7 +731,6 @@ export function SessionView({ connId }: { connId: string }) {
             title={filterProblem || '采集过滤：这条连接里匹配的消息在计数和存储之前就被丢弃'}
             onClick={() => setFilterOpen(true)}
           />
-          <IconButton icon="broom" title="清空这条连接的主题树和收到的历史消息" onClick={() => void clearMessages()} />
           {info?.error && (
             <span className="session-error ellipsis" title={info.error}>
               {info.error}
@@ -735,14 +753,10 @@ export function SessionView({ connId }: { connId: string }) {
               <Icon name="database" size={13} />
               本地保存
             </button>
-            <Menu chip icon="trash" label="清理" title="清理本地保存的历史：这条连接的，或者所有连接的">
-              <button type="button" onClick={() => void clearLocalHistory()}>
-                清理这条连接的（{fmtNum(local?.messages ?? 0)} 条）
-              </button>
-              <button type="button" onClick={() => void clearAllHistory()}>
-                清理所有连接的…
-              </button>
-            </Menu>
+            <button type="button" className="chip-btn clean-btn" title="清理：勾选要清空的内容（收到的消息、当前主题的消息、发送历史、本地历史、日志）" onClick={() => setCleanOpen(true)}>
+              <Icon name="trash" size={15} />
+              清理
+            </button>
             <span className="keep-stat" title={`保存在磁盘上的历史消息：${fmtNum(local?.messages ?? 0)} 条，${fmtBytes(local?.bytes ?? 0)}\n${local?.path ?? ''}`}>
               {fmtNum(local?.messages ?? 0)} 条 · {fmtBytes(local?.bytes ?? 0)}
             </span>
@@ -770,6 +784,7 @@ export function SessionView({ connId }: { connId: string }) {
             max={LAYOUT_LIMITS.tree[1]}
             onResize={(size) => saveLayout({ tree: clamp(size, LAYOUT_LIMITS.tree[0], LAYOUT_LIMITS.tree[1]) })}
           >
+            <PanelBoundary name="主题树">
             <TopicTree
               connId={connId}
               counts={counts}
@@ -796,6 +811,7 @@ export function SessionView({ connId }: { connId: string }) {
               onClearRetain={(topic) => void clearRetain(topic)}
               onRatesChanged={() => void refreshStats()}
             />
+            </PanelBoundary>
           </Drawer>
 
           {/* ③ 消息：默认收着，耗性能，要看的时候再抽出来 */}
@@ -807,7 +823,9 @@ export function SessionView({ connId }: { connId: string }) {
             max={LAYOUT_LIMITS.messages[1]}
             onResize={(size) => saveLayout({ messages: clamp(size, LAYOUT_LIMITS.messages[0], LAYOUT_LIMITS.messages[1]) })}
           >
-            <MessageList connId={connId} node={selected} selectedSeq={pinnedSeq} rates={rates} onClose={() => setUi(connId, { messages: false })} onSelect={onPickMessage} onReuse={onReuse} onClear={() => selected && void clearBranch(selected)} />
+            <PanelBoundary name="消息列表">
+              <MessageList connId={connId} node={selected} selectedSeq={pinnedSeq} rates={rates} onClose={() => setUi(connId, { messages: false })} onSelect={onPickMessage} onReuse={onReuse} />
+            </PanelBoundary>
           </Drawer>
 
           {/* ④ 详情（统计），下面是发布。这一列关着的时候显示概览 */}
@@ -822,15 +840,15 @@ export function SessionView({ connId }: { connId: string }) {
                   </div>
                 )}
                 {ui.pane === 'stats' ? (
-                  <StatsPanel connId={connId} node={selected} want={statWant} head={head} tail={tail} />
+                  <PanelBoundary name="统计"><StatsPanel connId={connId} node={selected} want={statWant} head={head} tail={tail} /></PanelBoundary>
                 ) : ui.pane === 'clients' ? (
-                  <ClientsPanel connId={connId} />
+                  <PanelBoundary name="客户端"><ClientsPanel connId={connId} /></PanelBoundary>
                 ) : ui.pane === 'record' ? (
-                  <RecordPanel connId={connId} preset={recordPreset} />
+                  <PanelBoundary name="录制"><RecordPanel connId={connId} preset={recordPreset} /></PanelBoundary>
                 ) : ui.pane === 'log' ? (
-                  <LogPanel connId={connId} onOpenClients={() => setUi(connId, { main: true, pane: 'clients' })} />
+                  <PanelBoundary name="日志"><LogPanel connId={connId} onOpenClients={() => setUi(connId, { main: true, pane: 'clients' })} /></PanelBoundary>
                 ) : (
-                  <DetailPanel
+                  <PanelBoundary name="详情"><DetailPanel
                     connId={connId}
                     node={selected}
                     latest={latest}
@@ -845,12 +863,12 @@ export function SessionView({ connId }: { connId: string }) {
                     onStatField={onStatField}
                     onSpecs={onSpecs}
                     onPickSeq={setPinnedSeq}
-                  />
+                  /></PanelBoundary>
                 )}
               </div>
             ) : (
               <div className="canvas-cell">
-                <Overview
+                <PanelBoundary name="概览"><Overview
                   connId={connId}
                   node={selected}
                   stats={stats}
@@ -863,7 +881,7 @@ export function SessionView({ connId }: { connId: string }) {
                   onRecord={onRecord}
                   onExport={() => setExporting({ scope: 'topic', node: selected })}
                   onOpenFilter={() => setFilterOpen(true)}
-                />
+                /></PanelBoundary>
               </div>
             )}
 
@@ -876,7 +894,7 @@ export function SessionView({ connId }: { connId: string }) {
               max={LAYOUT_LIMITS.publish[1]}
               onResize={(size) => saveLayout({ publish: clamp(size, LAYOUT_LIMITS.publish[0], LAYOUT_LIMITS.publish[1]) })}
             >
-              <PublishPanel
+              <PanelBoundary name="发布"><PublishPanel
                 connId={connId}
                 protocol={protocol}
                 live={live}
@@ -890,7 +908,7 @@ export function SessionView({ connId }: { connId: string }) {
                 // 内容框上面的横杠调的也是抽屉的高度
                 height={publishH}
                 onResize={(size) => saveLayout({ publish: clamp(size, LAYOUT_LIMITS.publish[0], LAYOUT_LIMITS.publish[1]) })}
-              />
+              /></PanelBoundary>
             </Drawer>
           </div>
         </div>
@@ -899,6 +917,9 @@ export function SessionView({ connId }: { connId: string }) {
       {filterOpen && conn && <FilterDialog connId={connId} filter={conn.filter} problem={filterProblem} onClose={() => setFilterOpen(false)} />}
       {exporting && <ExportDialog connId={connId} scope={exporting.scope} node={exporting.node} onClose={() => setExporting(null)} />}
       {topicsOpen && <BrokerTopicsDialog connId={connId} onClose={() => setTopicsOpen(false)} />}
+      {cleanOpen && (
+        <CleanDialog connId={connId} topic={selected} received={stats?.store?.usedMsgs ?? 0} local={local?.messages !== undefined ? { messages: local.messages, bytes: local.bytes } : null} onClose={() => setCleanOpen(false)} onClean={onClean} />
+      )}
     </div>
   )
 }

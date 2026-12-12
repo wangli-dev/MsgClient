@@ -1,6 +1,9 @@
 // Ctrl+F 的处理：把焦点送到当前正在看的那个面板的搜索框上。
 // 每个面板的搜索框写法不一样，这里按“弹窗 → 焦点所在的面板 → 右边当前这一页 → 消息、主题、连接”的顺序找一个看得见的。
 
+/** 会话页/详情之间交接“打开详情查找框”的事件名。Ctrl+F 落在详情上、或者 Ctrl+Shift+F 时发它。 */
+export const DETAIL_FIND = 'msgclient-detail-find'
+
 /** 元素在页面上看得见（没有 display:none、不在收起的面板里）。 */
 function visible(el: HTMLElement | null): el is HTMLElement {
   if (!el) return false
@@ -45,13 +48,9 @@ export function focusSearch(): boolean {
   if (pane === '日志' && focus(document.querySelector<HTMLInputElement>('.log-panel .inline-filter input'))) return true
   if (pane === '详情') {
     if (focus(document.querySelector<HTMLInputElement>('.detail-panel .j-find input'))) return true
-    // 查找框收着：点一下工具栏上的放大镜，打开之后再把焦点放进去
-    const btn = [...document.querySelectorAll<HTMLButtonElement>('.detail-tools button')].find((b) => (b.title || '').startsWith('查找'))
-    if (btn && visible(btn)) {
-      btn.click()
-      window.setTimeout(() => focus(document.querySelector<HTMLInputElement>('.detail-panel .j-find input')), 60)
-      return true
-    }
+    // 查找框收着：让详情自己打开（查找图标按钮已经没有了，2026-12-12）
+    window.dispatchEvent(new CustomEvent(DETAIL_FIND))
+    return true
   }
   // 再按消息、主题、连接列表的顺序找
   for (const sel of ['.msg-panel .msg-filter input', '.tree-panel .tree-filter input', '.conn-search input']) {

@@ -19,6 +19,7 @@ type PipelineStats struct {
 	Filtered  uint64  `json:"filtered"`  // 被采集过滤丢弃的消息数
 	QueueDrop uint64  `json:"queueDrop"` // 队列已满而丢弃的消息数
 	Rate      float64 `json:"rate"`      // 最近一秒的接收速率，条/秒
+	Panics    uint64  `json:"panics"`    // 处理消息时 panic 被接住的次数（只丢那一条，接收不中断）
 }
 
 // Pipeline 是一条连接的接入管道：适配器把消息塞进队列，一个后台协程批量取出，
@@ -39,6 +40,7 @@ type Pipeline struct {
 	queueDrop atomic.Uint64
 	rate      atomic.Uint64 // float64 的位表示，避免读取时撕裂数据
 	batch     atomic.Uint64 // 批次号，每处理完一批加一
+	panics    atomic.Uint64 // 处理消息时 panic 被接住的次数（只丢那一条）
 
 	cancel context.CancelFunc
 	wg     sync.WaitGroup
@@ -92,13 +94,13 @@ func (p *Pipeline) run(ctx context.Context) {
 		select {
 		case env := <-p.queue:
 			p.mu.Lock()
-			p.process(env)
+			p.safeProcess(env)
 			n := 1
 		drain:
 			for n < maxBatch {
 				select {
 				case e := <-p.queue:
-					p.process(e)
+					p.safeProcess(e)
 					n++
 				default:
 					break drain
@@ -110,6 +112,17 @@ func (p *Pipeline) run(ctx context.Context) {
 			return
 		}
 	}
+}
+
+// safeProcess 包一层 recover：一条畸形消息把处理逻辑弄panic时只丢这一条，
+// 不把整条连接的接收协程带崩（2026-12-13 健壮性）。 panic 次数记在统计里。
+func (p *Pipeline) safeProcess(env *Envelope) {
+	defer func() {
+		if r := recover(); r != nil {
+			p.panics.Add(1)
+		}
+	}()
+	p.process(env)
 }
 
 // process 处理一条消息。调用方已经持有写锁。
@@ -129,7 +142,7 @@ func (p *Pipeline) process(env *Envelope) {
 	// 流水号要先于主题树分配：树上的节点要记下名下最新一条消息的流水号，界面用它取内容
 	seq := p.store.NextSeq()
 	leaf := p.tree.Add(env.Addr, env.Retain, len(env.Payload), preview, env.Trans, env.RecvAt, seq)
-	p.store.Add(env, leaf, seq, preview, format)
+	p.store.Add(env, leaf, seq, format)
 	// 录制开着才把消息交给录制器。录制器有自己的协程和队列，这里只是把消息放进队列，不等写盘
 	if rec := p.recorder.Load(); rec != nil {
 		dir := RecordIn
@@ -156,12 +169,13 @@ func (p *Pipeline) ticker(ctx context.Context) {
 	for {
 		select {
 		case <-t.C:
-			p.mu.Lock()
-			// 频率统计关着时不算：这一步每秒要过一遍所有活跃的节点，主题多、消息密时是笔不小的开销
+			// 频率统计关着时不算，也不拿写锁：这一步每秒要过一遍所有活跃的节点，主题多、消息密时是笔不小的开销；
+			// 拿写锁还会挡住正在处理消息的协程。整条连接的速率只用原子变量算，不需要锁
 			if p.ratesOn.Load() {
+				p.mu.Lock()
 				p.tree.Tick(1)
+				p.mu.Unlock()
 			}
-			p.mu.Unlock()
 			cur := p.received.Load()
 			p.rate.Store(math.Float64bits(float64(cur - base)))
 			base = cur
@@ -188,12 +202,14 @@ func (p *Pipeline) Write(fn func(tree *Tree, store *Store)) {
 // SetRates 打开或关闭各主题的频率统计。打开时先把速率基准对齐到当前，
 // 这样第一个统计周期算出来的速率不会把关着期间的消息都算进去。
 func (p *Pipeline) SetRates(on bool) {
-	p.ratesOn.Store(on)
+	p.mu.Lock()
+	// 树这一侧的记账跟着开关走：关着时收消息不再往活跃节点列表里记
+	p.tree.SetRates(on)
 	if on {
-		p.mu.Lock()
 		p.tree.SyncRates()
-		p.mu.Unlock()
 	}
+	p.ratesOn.Store(on)
+	p.mu.Unlock()
 }
 
 // RatesOn 返回各主题的频率统计是否开着。
@@ -279,6 +295,7 @@ func (p *Pipeline) Stats() PipelineStats {
 		Filtered:  p.filtered.Load(),
 		QueueDrop: p.queueDrop.Load(),
 		Rate:      math.Float64frombits(p.rate.Load()),
+		Panics:    p.panics.Load(),
 	}
 }
 

@@ -138,8 +138,11 @@ type Tree struct {
 	byID   map[uint64]*Node
 	nextID uint64
 	active []*Node // 当前统计周期内计数变化过的节点，用来计算速率
+	rates  bool    // 各主题的频率统计开着。关着时不往 active 里记（见 touch）
 	tick   uint32
 	leaves uint32
+	// 整棵树的修订号：每收一条消息加一。只依赖“树变没变”的查询（例如平铺列表）用它判断能不能用上次的结果
+	rev uint64
 }
 
 // NewTree 创建一棵只有根节点的主题树。
@@ -165,6 +168,7 @@ func (t *Tree) Add(addr string, retain bool, size int, preview, trans string, at
 	// 修订号也要加一：界面盯着根节点，靠它的子节点数变化来发现新冒出来的顶层主题。
 	t.root.Total++
 	t.root.Mod++
+	t.rev++
 	n := t.root
 	a := 0
 	for {
@@ -232,6 +236,8 @@ func (t *Tree) Touch(addr string) *Node {
 			c = t.newNode(addr[a:b], addr[:b], n)
 			n.children.add(c)
 			t.touch(c)
+			// 新节点也算树变了：平铺列表的缓存按修订号认，不加的话建连时摸出来的主题进不了平铺视图
+			t.rev++
 		}
 		n = c
 		if b == len(addr) {
@@ -250,6 +256,7 @@ func (t *Tree) ClearBranch(id uint64) {
 		return
 	}
 	branchTotal, branchLeaves := start.Total, start.Leaves
+	t.rev++
 	var nodes []*Node
 	var walk func(n *Node)
 	walk = func(n *Node) {
@@ -318,27 +325,66 @@ func latestOutside(n *Node, skip map[*Node]bool) *Node {
 
 // touch 记录节点在本统计周期内变化过。
 func (t *Tree) touch(n *Node) {
-	if n.tickMark != t.tick {
+	// 频率统计关着时不往 active 里记：记了也没有人算，主题多的时候白占内存（每个节点一个指针，还要跟着扩容）。
+	// 修订号照常加：界面靠它发现这个节点变了
+	if t.rates && n.tickMark != t.tick {
 		n.tickMark = t.tick
 		t.active = append(t.active, n)
 	}
 	n.Mod++
 }
 
+// SetRates 打开或者关掉各主题的频率统计在树这一侧的记账。关着时 touch 不再记活跃节点。
+// 调用方要已经持有写锁；打开时另外调一次 SyncRates 对齐基准。
+func (t *Tree) SetRates(on bool) {
+	t.rates = on
+	if !on {
+		clear(t.active)
+		t.active = nil
+	}
+}
+
+// Rev 返回整棵树的修订号，每收一条消息加一。两次读到的数一样，说明这中间树没有变。
+func (t *Tree) Rev() uint64 {
+	return t.rev
+}
+
+// LastSeqUnder 返回一个节点及其所有下级里最新一条消息的流水号，没有消息时为 0。
+// id 是节点编号，0 表示整棵树。用它可以在拉增量之前先判断“有没有新消息”，不用把下级的主题都走一遍。
+// 调用方要已经持有读锁。
+func (t *Tree) LastSeqUnder(id uint64) uint64 {
+	n := t.byID[id]
+	if n == nil {
+		return 0
+	}
+	return n.lastSeq
+}
+
 // Tick 结束一个统计周期并计算速率，需要每个周期调用一次，例如每秒一次。
 // 参数 interval 是周期的秒数。
 func (t *Tree) Tick(interval float64) {
 	t.tick++
+	changed := false
 	keep := t.active[:0]
 	for _, n := range t.active {
-		n.rate = float64(n.Total-n.rateBase) / interval
+		rate := float64(n.Total-n.rateBase) / interval
 		n.rateBase = n.Total
+		// 速率没变（这个周期和上个周期都是 0）就不动修订号：界面不用为它重取、重画
+		if rate == n.rate && rate == 0 {
+			continue
+		}
+		n.rate = rate
 		n.Mod++
+		changed = true
 		if n.tickMark == t.tick {
 			keep = append(keep, n)
 		}
 	}
 	t.active = keep
+	// 真有节点的速率变了才加修订号：不然开着频率统计时平铺列表的缓存每秒都失效，闲着也重建排序
+	if changed {
+		t.rev++
+	}
 }
 
 // SyncRates 把所有节点的速率基准更新到当前的累计数。重新打开频率统计前调用一次，
@@ -532,4 +578,5 @@ func (t *Tree) Reset() {
 	clear(t.active)
 	t.active = nil
 	t.leaves = 0
+	t.rev++
 }

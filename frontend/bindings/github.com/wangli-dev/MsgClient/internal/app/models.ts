@@ -1010,6 +1010,32 @@ export interface ModbusPoint {
 }
 
 /**
+ * MsgFieldRule 是一条连接的一个主题在消息列表里“内容里的字段”的过滤设置：mode 是 pick 时只显示 Paths 里的字段，hide 时把它们去掉。
+ * 按主题记，换一个主题互不影响；改了立刻存盘，下次打开这条连接、选中这个主题还看得到。
+ */
+export interface MsgFieldRule {
+    /**
+     * 连接编号
+     */
+    "conn": string;
+
+    /**
+     * 选中的主题的完整地址
+     */
+    "topic": string;
+
+    /**
+     * pick 或 hide
+     */
+    "mode": string;
+
+    /**
+     * 字段路径
+     */
+    "paths": string[] | null;
+}
+
+/**
  * PublishRecord 是一条发送历史。
  */
 export interface PublishRecord {
@@ -1510,9 +1536,14 @@ export interface Settings {
     "detailTs": boolean;
 
     /**
-     * 消息详情的格式化视图里不显示实时翻译。实时翻译默认是开着的（每行内容后面跟着中文名和含义），所以这一项记“不显示”
+     * 实时动态展示：详情跟着最新消息走、主题树统计速率、面板里的计时和曲线每秒刷新。默认关着（2026-12-12 用户：性能优先），这些都要跟着每条消息重画；消息列表的刷新不算在内
      */
-    "detailTransOff": boolean;
+    "liveShow": boolean;
+
+    /**
+     * 消息详情的格式化视图里显示实时翻译（每行内容后面跟着中文名和含义）。默认关着：每条消息都要解析一遍内容并逐行生成翻译，消息量大时多占 CPU 和内存，用户想用再打开（2026-12-12 用户）
+     */
+    "detailTransOn": boolean;
 
     /**
      * 消息详情里要着色高亮的文字
@@ -1557,6 +1588,11 @@ export interface Settings {
      * mode 是 pick 或 hide 时起作用的字段路径
      */
     "msgPick": string[] | null;
+
+    /**
+     * 内容字段的过滤按“连接 + 主题”另外记一份（2026-12-12 用户：加了要自动保存，下次打开这条连接还看得到）。上面两项是没记过的主题用的默认值
+     */
+    "msgRules"?: MsgFieldRule[] | null;
 
     /**
      * 消息列表的字号，磅
@@ -1615,6 +1651,16 @@ export interface Settings {
 export interface SpecBatch {
     "results": SpecResult[] | null;
     "failed": string[] | null;
+}
+
+/**
+ * SpecGuideParts 是“规范说明”页分开排的几块：开头、JSON 模板、逐条写法要求。
+ * 整段文字（SpecGuideText）还是复制给 AI 用的那份，内容一样。
+ */
+export interface SpecGuideParts {
+    "head": string;
+    "template": string;
+    "rules": core$0.SpecGuideRule[] | null;
 }
 
 /**

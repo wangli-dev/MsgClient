@@ -2021,23 +2021,10 @@ select.input:focus {
 .tab-dot-connecting,
 .tab-dot-reconnecting {
   background: var(--warn);
-  animation: tab-dot-blink 1s steps(1, end) infinite;
 }
 
 .tab-dot-disconnected {
   background: var(--err);
-}
-
-/* 连接中 / 重连中的页签圆点：和状态点一样只做两档的离散闪烁，不做连续渐变（省 GPU，见 session.css 的 live-blink） */
-@keyframes tab-dot-blink {
-  0%,
-  49.99% {
-    opacity: 1;
-  }
-  50%,
-  100% {
-    opacity: 0.35;
-  }
 }
 
 .tab-name {

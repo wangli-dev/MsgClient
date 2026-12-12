@@ -20,9 +20,9 @@ type StoreConfig struct {
 // DefaultStoreConfig 返回默认的存储设置。
 func DefaultStoreConfig() StoreConfig {
 	return StoreConfig{
-		MaxMsgs:     20000,
-		HardMaxMsgs: 100000,
-		MaxBytes:    64 << 20,
+		MaxMsgs:     10000,
+		HardMaxMsgs: 30000,
+		MaxBytes:    32 << 20,
 		Reserve:     20,
 		PerTopicMax: 2000,
 		MaxPayload:  256 << 10,
@@ -84,7 +84,6 @@ type Stored struct {
 	Binary    bool   // 发送方是否声明为二进制数据
 	Out       bool   // 是不是本程序发出去的消息
 	Format    string // 粗略判断的格式：json、xml、text、binary
-	Preview   string // 缩略内容
 	Trans     string // 按翻译规则得出的文字，例如“设备状态: 运行”；没有时为空
 
 	refs int // 还被几个环形缓冲区引用，归零时从流水号索引里移除
@@ -408,7 +407,7 @@ func (s *Store) NextSeq() uint64 {
 // Add 把一条消息写入历史。leaf 是它在主题树里的末级节点，seq 是事先用 NextSeq 取好的流水号，
 // preview 和 format 是预先算好的缩略内容和格式。
 // 因字节预算不足没能进入主题历史的消息，仍可能出现在“最近消息”列表里。
-func (s *Store) Add(env *Envelope, leaf *Node, seq uint64, preview, format string) {
+func (s *Store) Add(env *Envelope, leaf *Node, seq uint64, format string) {
 	r := s.topics[leaf.ID]
 	if r == nil {
 		r = s.newRing(leaf)
@@ -423,7 +422,7 @@ func (s *Store) Add(env *Envelope, leaf *Node, seq uint64, preview, format strin
 	st := &Stored{
 		Seq: seq, Topic: env.Addr, Key: env.Key, RecvAt: env.RecvAt, QoS: env.QoS, Retain: env.Retain,
 		Size: len(env.Payload), Payload: payload, Truncated: truncated, Binary: env.Binary, Out: env.Out,
-		Preview: preview, Format: format, Trans: env.Trans,
+		Format: format, Trans: env.Trans,
 	}
 	s.push(r, st)
 	s.pushRecent(st)

@@ -1,12 +1,21 @@
 // 载荷的解码、格式化和显示上用到的小工具。
 
 /** 把字节按指定编码解码成文本。编码名不被浏览器支持时退回 UTF-8。 */
+// 解码器按编码缓存：每条消息都 new 一个 TextDecoder 会不停分配原生转换器，
+// 垃圾把 V8 堆撑大（2026-12-12 实测界面进程内存一直涨的来源之一）
+const decoders = new Map<string, TextDecoder>()
+
 export function decodeText(bytes: Uint8Array, encoding: string): string {
-  try {
-    return new TextDecoder(encoding).decode(bytes)
-  } catch {
-    return new TextDecoder().decode(bytes)
+  let d = decoders.get(encoding)
+  if (!d) {
+    try {
+      d = new TextDecoder(encoding)
+    } catch {
+      d = new TextDecoder()
+    }
+    decoders.set(encoding, d)
   }
+  return d.decode(bytes)
 }
 
 /** 生成十六进制查看器用的文本：偏移、十六进制、可打印字符。limit 是最多显示的字节数。 */

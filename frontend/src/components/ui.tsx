@@ -1,5 +1,5 @@
 // 几个通用的小控件。
-import { Children, isValidElement, useEffect, useLayoutEffect, useRef, useState, type ButtonHTMLAttributes, type CSSProperties, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react'
+import { Component, Children, isValidElement, useEffect, useLayoutEffect, useRef, useState, type ButtonHTMLAttributes, type CSSProperties, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react'
 import { clamp, svc } from '../api'
 import { Icon } from './Icon'
 
@@ -1030,12 +1030,15 @@ export function Popover({
   right = true,
   inset = false,
   width,
+  onOpenChange,
   children,
 }: {
   label?: string
   icon?: string
   title?: string
   active?: boolean
+  /** 面板打开、关上时告诉外面一声（有的面板一打开，外面就要去准备数据）。 */
+  onOpenChange?: (open: boolean) => void
   /** 按钮一直带着底色，和旁边几个常用按钮排在一起。 */
   strong?: boolean
   /** 面板靠右对齐（免得伸出抽屉的右边）。面板内容比较宽、按钮又靠左时关掉它。 */
@@ -1049,6 +1052,17 @@ export function Popover({
   const panelRef = useRef<HTMLDivElement>(null)
   // 面板贴着按钮，靠近窗口下边或者右边时会被裁掉：量一下位置，往里挪到看得见的地方
   const [shift, setShift] = useState({ x: 0, y: 0 })
+  // 打开、关上的变化告诉外面。第一次渲染不算
+  const notify = useRef(onOpenChange)
+  notify.current = onOpenChange
+  const firstOpen = useRef(true)
+  useEffect(() => {
+    if (firstOpen.current) {
+      firstOpen.current = false
+      return
+    }
+    notify.current?.(open)
+  }, [open])
   useDismiss(ref, open, () => setOpen(false))
   useLayoutEffect(() => {
     if (!open) {
@@ -1081,6 +1095,39 @@ export function Popover({
       )}
     </div>
   )
+}
+
+/** PanelBoundary 把每个面板圈起来：一个面板渲染出错时只坏那一块，给重试按钮，
+ *  不把整个界面换成白屏（2026-12-13 健壮性）。 */
+export class PanelBoundary extends Component<{ name: string; children: ReactNode }, { err: Error | null }> {
+  state: { err: Error | null } = { err: null }
+
+  static getDerivedStateFromError(err: Error) {
+    return { err }
+  }
+
+  componentDidCatch(err: Error) {
+    console.error('面板渲染出错：', this.props.name, err)
+  }
+
+  render() {
+    if (this.state.err) {
+      return (
+        <div className="panel-error">
+          <Icon name="warn" size={18} />
+          <div className="muted small">{this.props.name}这一块渲染出错了：{String(this.state.err.message || this.state.err)}</div>
+          <Button
+            onClick={() => {
+              this.setState({ err: null })
+            }}
+          >
+            重试
+          </Button>
+        </div>
+      )
+    }
+    return this.props.children
+  }
 }
 
 /** ConfirmOptions 是一个确认框要说的内容。 */

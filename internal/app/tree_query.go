@@ -2,6 +2,7 @@ package app
 
 import (
 	"errors"
+	"fmt"
 	"strings"
 
 	"github.com/wangli-dev/MsgClient/internal/core"
@@ -88,6 +89,9 @@ func (a *App) TreeByTopics(id string, topics []string) ([]core.NodeInfo, error) 
 // SetTreeRates 打开或关闭这个连接各主题的频率统计，并且记为以后新打开的连接的默认值。
 // 统计各主题的频率要每秒把所有活跃的节点过一遍，关着的时候桌面端不算。
 func (a *App) SetTreeRates(id string, on bool) error {
+	if on && !a.store.Settings().LiveShow {
+		return fmt.Errorf("各主题的频率属于“实时动态展示”，要先在设置 → 性能里打开它")
+	}
 	s, err := a.session(id)
 	if err != nil {
 		return err
@@ -113,6 +117,10 @@ func (a *App) LatestMessage(id string, node uint64, knownSeq uint64) (MessageDet
 	}
 	var out MessageDetail
 	s.pipe.Read(func(t *core.Tree, st *core.Store) {
+		// 和 MessagesAfter 一样的快速通道：名下最新的一条还是界面手上那条时，不必把下级主题走一遍
+		if t.LastSeqUnder(node) <= knownSeq {
+			return
+		}
 		var m *core.Stored
 		if node == 0 {
 			m = st.LatestOf()

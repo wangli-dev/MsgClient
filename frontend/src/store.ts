@@ -1,6 +1,6 @@
 // 全局状态：连接列表、页签、会话状态、各个会话开着哪些抽屉、弹窗和提示，以及界面布局的记住和恢复。
 import { create } from 'zustand'
-import { dropPayloads, errMsg, onEvent, svc } from './api'
+import { dropDraft, dropPayloads, errMsg, onEvent, svc } from './api'
 import { applySyntaxColors } from './palette'
 import { dropTree } from './tree'
 import type { Connection, Layout, ProbeReport, SessionInfo, SessionStats, Settings, SpecMeta } from './types'
@@ -66,6 +66,8 @@ export interface StoreState {
   recording: Record<string, boolean>
   /** 每个连接的消息被清空过几次。清空之后消息列表、详情都要跟着重来，它们看着这个数字。 */
   clears: Record<string, number>
+  /** 各连接被“清理”弹框清过东西（发送历史、日志）的次数。发送面板和日志面板看着它重新取一遍 */
+  cleaned: Record<string, number>
   /** 正在测试的连接，以桌面端发来的开始和结束事件为准。 */
   testing: Record<string, boolean>
   /** 每个“连接:主题”现在有没有统计结果。统计页签上的小圆点看它。 */
@@ -130,8 +132,21 @@ export interface StoreState {
 }
 
 let toastSeq = 0
+// 设置存到第几次了、存盘排队到哪了：见 saveSettings
+let settingsSeq = 0
+let settingsChain: Promise<void> = Promise.resolve()
 // 空白页签的编号。页签里没有连接，用 new: 开头的编号和连接编号区分开
 let newTabSeq = 0
+
+/** 界面轮询间隔：设置里的值为下限；流量大时自动放慢（2026-12-13 用户：性能优先）。
+ *  每秒几十条时还按 250ms 重画，界面进程的分配和重画量翻倍、内存跟着涨；放慢到 500ms/1s 人眼看不出差别。 */
+export function useRefreshMs(connId: string): number {
+  const base = useStore((s) => s.settings?.uiRefreshMs ?? 250)
+  const rate = useStore((s) => s.sessionStats[connId]?.pipe.rate ?? 0)
+  if (rate >= 30) return Math.max(base, 1000)
+  if (rate >= 10) return Math.max(base, 500)
+  return base
+}
 
 /** 把 system 换算成实际主题。 */
 function resolveTheme(theme: string): 'dark' | 'light' {
@@ -163,6 +178,7 @@ export const useStore = create<StoreState>((set, get) => ({
   sessionUi: {},
   recording: {},
   clears: {},
+  cleaned: {},
   testing: {},
   statsReady: {},
   specList: [],
@@ -177,6 +193,11 @@ export const useStore = create<StoreState>((set, get) => ({
   toasts: [],
 
   init: async () => {
+    // 定期整堆回收：V8 平时不主动缩堆，收消息跑久了界面进程内存一路涨（2026-12-13 实测：
+    // 停流量加一次整堆回收，committed 从 61MB 回到 13MB）。启动参数给了 --expose-gc（main.go memoryArgs），
+    // 这里每分钟收一次；一次几十毫秒，相对收消息的开销可忽略。没有这个函数（别的平台/旧构建）就跳过。
+    const gc = (globalThis as { gc?: () => void }).gc
+    if (typeof gc === 'function') window.setInterval(() => gc(), 60_000)
     try {
       set({ settings: await svc.GetSettings() })
     } catch (e) {
@@ -280,16 +301,8 @@ export const useStore = create<StoreState>((set, get) => ({
   },
 
   setTheme: async (theme) => {
-    const st = get().settings
-    if (!st) return
-    const next = { ...st, theme }
-    set({ settings: next })
-    get().applyTheme()
-    try {
-      await svc.SaveSettings(next)
-    } catch (e) {
-      get().toast(`保存设置失败：${errMsg(e)}`, 'error')
-    }
+    // 和别的设置走同一条保存队列，免得和排队中的保存互相盖
+    await get().saveSettings({ theme })
   },
 
   openTab: async (id) => {
@@ -327,6 +340,7 @@ export const useStore = create<StoreState>((set, get) => ({
     if (!blank) {
       dropTree(id)
       dropPayloads(id)
+      dropDraft(id)
     }
     set((s) => {
       const tabs = s.tabs.filter((t) => t !== id)
@@ -338,7 +352,9 @@ export const useStore = create<StoreState>((set, get) => ({
       delete clears[id]
       const sessionStats = { ...s.sessionStats }
       delete sessionStats[id]
-      return { tabs, sessionUi, recording, clears, sessionStats, activeTab: s.activeTab === id ? (tabs[tabs.length - 1] ?? null) : s.activeTab }
+      const cleaned = { ...s.cleaned }
+      delete cleaned[id]
+      return { tabs, sessionUi, recording, clears, cleaned, sessionStats, activeTab: s.activeTab === id ? (tabs[tabs.length - 1] ?? null) : s.activeTab }
     })
     if (blank) return
     try {
@@ -430,13 +446,21 @@ export const useStore = create<StoreState>((set, get) => ({
     if (!st) return
     const next = { ...st, ...patch }
     // 先按新的显示，不用等写盘
+    const seq = ++settingsSeq
     set({ settings: next })
     get().applyTheme()
     try {
-      await svc.SaveSettings(next)
-      // 桌面端存的时候会整理一遍（去掉空的高亮规则之类），以它存下来的为准；布局那一项界面手里的是最新的，不覆盖
+      // 一次接着一次存，后发的不会先到。队列本身要把失败吞掉：不然一次存失败（磁盘满、会话没了）
+      // 会让后面所有的保存都挂在这条已经拒绝的链上，再也不写盘（复查 2026-12-12 抓出）
+      const p = settingsChain.then(() => svc.SaveSettings(next))
+      settingsChain = p.catch(() => undefined)
+      await p
+      // 桌面端存的时候会整理一遍（去掉空的高亮规则之类），以它存下来的为准；布局那一项界面手里的是最新的，不覆盖。
+      // 存的途中又有新的保存时，这一份已经是旧的，不拿它盖回去：原来会盖，连续改两下（勾一个字段、马上点清空）
+      // 后一次的改动就在界面上被前一次取回来的设置撤掉了，存盘的却是新的，界面和存盘对不上（2026-12-12 用户：清除排除字段后没有恢复）
+      if (seq !== settingsSeq) return
       const saved = await svc.GetSettings()
-      if (saved) set((s) => ({ settings: { ...saved, layout: s.settings?.layout ?? saved.layout } }))
+      if (saved && seq === settingsSeq) set((s) => ({ settings: { ...saved, layout: s.settings?.layout ?? saved.layout } }))
     } catch (e) {
       get().toast(`保存设置失败：${errMsg(e)}`, 'error')
     }

@@ -13,6 +13,7 @@ func cleanMappings(rules []core.FieldMapping) ([]core.FieldMapping, error) {
 	out := make([]core.FieldMapping, 0, len(rules))
 	for i, r := range rules {
 		r.Topic, r.Field, r.Name = strings.TrimSpace(r.Topic), strings.TrimSpace(r.Field), strings.TrimSpace(r.Name)
+		r.Unit, r.Desc = strings.TrimSpace(r.Unit), strings.TrimSpace(r.Desc)
 		if r.Field == "" {
 			return nil, fmt.Errorf("第 %d 条规则还没有填字段", i+1)
 		}
@@ -26,8 +27,9 @@ func cleanMappings(rules []core.FieldMapping) ([]core.FieldMapping, error) {
 				values[k] = strings.TrimSpace(v)
 			}
 		}
-		if len(values) == 0 {
-			return nil, fmt.Errorf("第 %d 条规则还没有填任何一条翻译", i+1)
+		// 只写了单位、没有对照表的也算一条规则：数值本身就能看懂，翻译时原值后面带上单位
+		if len(values) == 0 && r.Unit == "" {
+			return nil, fmt.Errorf("第 %d 条规则还没有填任何一条翻译，也没有填单位", i+1)
 		}
 		r.Values = values
 		out = append(out, r)

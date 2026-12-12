@@ -122,6 +122,13 @@ func (h *History) List(connID string, limit int) []PublishRecord {
 	return out
 }
 
+// Count 返回一个连接存着多少条发送记录。清理弹框只要数量，不必把记录都搬一遍。
+func (h *History) Count(connID string) int {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return len(h.items[connID])
+}
+
 // ToggleStar 切换一条记录的收藏状态，返回更新后的记录。
 func (h *History) ToggleStar(connID string, seq int64) (PublishRecord, bool) {
 	h.mu.Lock()

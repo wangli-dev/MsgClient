@@ -2,10 +2,10 @@
 // 从顶栏的“翻译规范”按钮、详情里的齿轮、连接编辑窗口里打开，不挂在某一条连接上。
 // 三个页签：“规范库”管整份规范（导入、导出、停用、改名、删除），“逐条编辑”是一条一条地配规则（主题范围、字段、每个取值翻成什么），
 // “规范说明”是写给 AI 的说明——把它和协议文档一起交给 AI，让它生成规范，再粘贴或选文件导入。
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { errMsg, svc } from '../api'
 import { useStore, type SpecDialogState } from '../store'
-import { type FieldMapping, type FieldValue, type SpecResult } from '../types'
+import { type FieldMapping, type FieldValue, type SpecGuideParts, type SpecResult } from '../types'
 import { Icon } from './Icon'
 import { Alert, askConfirm, Button, ContextMenu, Field, IconButton, Modal, SegTabs, Select, SplitHandle, useSplit } from './ui'
 
@@ -39,6 +39,17 @@ function nameOf(r: FieldMapping): string {
 }
 
 /** SpecDialog 是全局的翻译规范窗口。initial 是打开时的参数（停在哪个页签、预先选中的规范和字段）。 */
+/** 说明文字里反引号包起来的例子排成代码小片，其余照原样。 */
+function renderGuideText(text: string) {
+  const out: ReactNode[] = []
+  const parts = text.split('`')
+  for (let i = 0; i < parts.length; i++) {
+    if (i % 2 === 1) out.push(<code key={i} className="mono spec-guide-code">{parts[i]}</code>)
+    else if (parts[i]) out.push(<span key={i}>{parts[i]}</span>)
+  }
+  return out
+}
+
 export function SpecDialog({ initial, onClose }: { initial: SpecDialogState; onClose: () => void }) {
   const toast = useStore((s) => s.toast)
   const list = useStore((s) => s.specList)
@@ -437,11 +448,25 @@ export function SpecDialog({ initial, onClose }: { initial: SpecDialogState; onC
 
   // —— 规范说明 ——
   const [guide, setGuide] = useState('')
+  // 分开排的几块：开头、JSON 模板、逐条写法要求（2026-12-13 用户：规范说明页面优化）
+  const [parts, setParts] = useState<SpecGuideParts | null>(null)
   useEffect(() => {
     svc.SpecGuideText()
       .then((g) => setGuide(g ?? ''))
       .catch(() => undefined)
+    svc.SpecGuideParts()
+      .then((p) => setParts(p ?? null))
+      .catch(() => undefined)
   }, [])
+
+  const copyTemplate = async () => {
+    try {
+      await svc.ClipboardSetText(parts?.template ?? '')
+      toast('JSON 模板已复制')
+    } catch (e) {
+      toast(errMsg(e), 'error')
+    }
+  }
 
   const copyGuide = async () => {
     try {
@@ -746,13 +771,22 @@ export function SpecDialog({ initial, onClose }: { initial: SpecDialogState; onC
                         </Button>
                       </Field>
                     </div>
+                    {/* 单位和备注（2026-12-12 用户：规范要能带备注、数值单位） */}
+                    <div className="grid-2">
+                      <Field label="单位" hint="数值的单位，例如 ℃、V、m/s。填了之后翻译里原值后面跟着单位；只填单位、不填对照表也算一条规则">
+                        <input className="input" value={rule.unit ?? ''} placeholder="例如 ℃" onChange={(e) => patch({ unit: e.target.value })} />
+                      </Field>
+                      <Field label="备注" hint="协议文档里对这个字段的补充说明（取值范围、什么时候更新……），鼠标停在翻译上能看到">
+                        <input className="input" value={rule.desc ?? ''} placeholder="例如 取值 0～100，每秒更新" onChange={(e) => patch({ desc: e.target.value })} />
+                      </Field>
+                    </div>
                     <div className="mapping-values">
                       <div className="mapping-values-head">
                         <span>原值</span>
                         <span>翻译</span>
                         <span />
                       </div>
-                      {rows.length === 0 && <div className="muted small mapping-empty">对照表还是空的。点上面的按钮收集，或者点下面“添加一行”自己填。</div>}
+                      {rows.length === 0 && <div className="muted small mapping-empty">对照表还是空的。点上面的按钮收集，或者点下面“添加一行”自己填；数值型的字段只填上面的单位也可以。</div>}
                       {rows.map((r, i) => (
                         <div key={i} className="mapping-value-row">
                           <input
@@ -807,10 +841,39 @@ export function SpecDialog({ initial, onClose }: { initial: SpecDialogState; onC
               </div>
             </div>
           )}
-          <div className="spec-guide">
-            <div className="spec-guide-title">规范说明（复制给 AI）</div>
-            <pre className="mono small">{guide || '正在读取…'}</pre>
-          </div>
+          {parts ? (
+            <div className="spec-guide-page">
+              <div className="muted small">{parts.head}</div>
+              <div className="spec-guide-block">
+                <div className="spec-guide-head">
+                  <span className="spec-guide-title">JSON 模板</span>
+                  <span className="spacer" />
+                  <Button icon="copy" onClick={() => void copyTemplate()}>
+                    复制模板
+                  </Button>
+                </div>
+                <pre className="mono small spec-guide-json">{parts.template}</pre>
+              </div>
+              <div className="spec-guide-block">
+                <div className="spec-guide-head">
+                  <span className="spec-guide-title">怎么写</span>
+                </div>
+                <div className="spec-guide-rules">
+                  {(parts.rules ?? []).map((r) => (
+                    <div key={r.term} className="spec-guide-rule">
+                      <span className="spec-guide-term mono">{r.term}</span>
+                      <span className="spec-guide-text">{renderGuideText(r.text)}</span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </div>
+          ) : (
+            <div className="spec-guide">
+              <div className="spec-guide-title">规范说明（复制给 AI）</div>
+              <pre className="mono small">{guide || '正在读取…'}</pre>
+            </div>
+          )}
         </div>
       )}
 

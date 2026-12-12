@@ -267,6 +267,18 @@ func (a *App) DeleteConnection(id string) error {
 		return err
 	}
 	a.history.Clear(id)
+	// 这个连接按主题记的内容字段过滤也跟着删掉，不然设置里越攒越多，还会在“其他主题设过的”里提示一个不存在的连接
+	st := a.store.Settings()
+	kept := make([]MsgFieldRule, 0, len(st.MsgRules))
+	for _, r := range st.MsgRules {
+		if r.Conn != id {
+			kept = append(kept, r)
+		}
+	}
+	if len(kept) != len(st.MsgRules) {
+		st.MsgRules = kept
+		_ = a.store.SaveSettings(st)
+	}
 	go trimMemory()
 	return nil
 }
@@ -433,7 +445,30 @@ func (a *App) GetSettings() Settings {
 
 // SaveSettings 保存全局设置。
 func (a *App) SaveSettings(st Settings) error {
-	return a.store.SaveSettings(st)
+	if err := a.store.SaveSettings(st); err != nil {
+		return err
+	}
+	// “实时动态展示”的开关可能变了：打开着的连接里，各主题的频率统计跟着开或者关
+	a.applyLive()
+	return nil
+}
+
+// applyLive 让各主题的频率统计和“实时动态展示”的开关对上：那一项关着时统计一律关（后台不再每秒算），
+// 打开时按“频率”那项自己的设置来。
+func (a *App) applyLive() {
+	want := a.store.Settings().TreeRates && a.store.Settings().LiveShow
+	a.mu.Lock()
+	all := make([]*session, 0, len(a.sessions))
+	for _, s := range a.sessions {
+		all = append(all, s)
+	}
+	a.mu.Unlock()
+	for _, s := range all {
+		if s.pipe.RatesOn() != want {
+			s.pipe.SetRates(want)
+			s.unvalidate()
+		}
+	}
 }
 
 // ClipboardSetText 把文字放进剪贴板。
@@ -868,6 +903,13 @@ func (a *App) TreeUnwatch(id string, ids []uint64) {
 	}
 }
 
+// TreeUnwatchAll 告诉服务端界面上不再显示任何节点（主题抽屉关掉了），不用再记着它们等刷新。
+func (a *App) TreeUnwatchAll(id string) {
+	if s, err := a.session(id); err == nil {
+		s.unwatchAll()
+	}
+}
+
 // TreeSearch 在整棵树里按关键字查找主题，不区分英文字母大小写。limit 是返回上限。
 func (a *App) TreeSearch(id string, query string, limit int) ([]core.NodeInfo, error) {
 	s, err := a.session(id)
@@ -903,8 +945,19 @@ func (a *App) TreeFlat(id string, limit int) ([]core.NodeInfo, error) {
 		limit = 3000
 	}
 	hideSys := a.store.Settings().HideSysTopics
+	// 界面在平铺视图下定时来取，取一次要把整棵树走一遍再排序。树从上次取过之后没有变（这期间没收到消息）
+	// 就直接给上一次的结果：闲着的时候不白算
+	rev := uint64(0)
+	s.pipe.Read(func(t *core.Tree, _ *core.Store) { rev = t.Rev() })
+	s.mu.Lock()
+	cached, hit := s.flatList, s.flatOK && s.flatLimit == limit && s.flatHide == hideSys && s.flatRev == rev
+	s.mu.Unlock()
+	if hit {
+		return cached, nil
+	}
 	var out []core.NodeInfo
 	s.pipe.Read(func(t *core.Tree, _ *core.Store) {
+		rev = t.Rev()
 		for _, n := range t.Flat(limit * 2) {
 			if hideSys && strings.HasPrefix(n.Full, "$") {
 				continue
@@ -915,6 +968,11 @@ func (a *App) TreeFlat(id string, limit int) ([]core.NodeInfo, error) {
 			}
 		}
 	})
+	s.mu.Lock()
+	if rev >= s.flatRev {
+		s.flatOK, s.flatRev, s.flatLimit, s.flatHide, s.flatList = true, rev, limit, hideSys, out
+	}
+	s.mu.Unlock()
 	return out, nil
 }
 
@@ -924,7 +982,9 @@ func (a *App) TreeFlat(id string, limit int) ([]core.NodeInfo, error) {
 func toInfo(m *core.Stored) MessageInfo {
 	return MessageInfo{
 		Seq: m.Seq, Topic: m.Topic, RecvAt: m.RecvAt.UnixMilli(), QoS: m.QoS, Retain: m.Retain,
-		Binary: m.Binary, Size: m.Size, Truncated: m.Truncated, Out: m.Out, Key: m.Key, Format: m.Format, Preview: m.Preview, Trans: m.Trans,
+		Binary: m.Binary, Size: m.Size, Truncated: m.Truncated, Out: m.Out, Key: m.Key, Format: m.Format,
+		// 缩略内容不再每条存一份（和载荷重复、是占堆的大头），取列表时按页现算
+		Preview: core.Preview(m.Payload), Trans: m.Trans,
 	}
 }
 
@@ -969,25 +1029,28 @@ func (a *App) MatchMessages(id string, seqs []uint64, query string) ([]MessageMa
 	if query == "" || len(seqs) == 0 {
 		return []MessageMatch{}, nil
 	}
-	// 界面上最多留几千条，再多就不找了，免得一次读太多
-	if len(seqs) > 8000 {
-		seqs = seqs[:8000]
+	// 最多找两千条：界面传的是从新到旧，截也要截旧的那头，不能把最新的丢掉
+	if len(seqs) > 2000 {
+		seqs = seqs[:2000]
 	}
 	lower := strings.ToLower(query)
 	ascii := isASCII(query)
-	out := make([]MessageMatch, 0)
+	// 锁里只取引用，转字符串和匹配在锁外做：几千条大载荷拿着读锁转字符串会挡住接收
+	refs := make([]*core.Stored, 0, len(seqs))
 	s.pipe.Read(func(_ *core.Tree, st *core.Store) {
 		for _, seq := range seqs {
-			m := st.Get(seq)
-			if m == nil || core.IsBinary(m.Payload) {
-				continue
-			}
-			snippet, ok := matchSnippet(string(m.Payload), query, lower, ascii)
-			if ok {
-				out = append(out, MessageMatch{Seq: seq, Snippet: snippet})
+			if m := st.Get(seq); m != nil && !core.IsBinary(m.Payload) {
+				refs = append(refs, m)
 			}
 		}
 	})
+	out := make([]MessageMatch, 0)
+	for _, m := range refs {
+		snippet, ok := matchSnippet(string(m.Payload), query, lower, ascii)
+		if ok {
+			out = append(out, MessageMatch{Seq: m.Seq, Snippet: snippet})
+		}
+	}
 	return out, nil
 }
 
@@ -1037,6 +1100,36 @@ func matchSnippet(text, query, lower string, ascii bool) (string, bool) {
 	return snippet, true
 }
 
+// MessageTexts 一次取回一批消息的内容文字（载荷按原样转成字符串），用来在界面上按字段筛内容：
+// 消息列表里带的缩略内容只有前 240 个字符，长一点的内容就解析不出字段。一批一次取，比一条一条取省事。
+// max 是每条最多取多少字节，不填按 256KB；超过的消息这一项给空串。
+func (a *App) MessageTexts(id string, seqs []uint64, max int) ([]string, error) {
+	s, err := a.session(id)
+	if err != nil {
+		return nil, err
+	}
+	if max <= 0 {
+		max = 256 << 10
+	}
+	if max > 4<<20 {
+		max = 4 << 20
+	}
+	// 锁里只取引用，拷贝到锁外面做：一批几十条、每条可能几百 KB，拿着读锁拷贝会挡住接收
+	refs := make([]*core.Stored, len(seqs))
+	s.pipe.Read(func(_ *core.Tree, st *core.Store) {
+		for i, seq := range seqs {
+			refs[i] = st.Get(seq)
+		}
+	})
+	out := make([]string, len(seqs))
+	for i, st := range refs {
+		if st != nil && len(st.Payload) <= max {
+			out[i] = string(st.Payload)
+		}
+	}
+	return out, nil
+}
+
 // MessagesAfter 返回一个主题里流水号大于 afterSeq 的消息，按时间从旧到新，最多一批。
 // 返回值里的 lastSeq 供下次接着拉取。node 是末级节点的编号。
 func (a *App) MessagesAfter(id string, node uint64, afterSeq uint64, limit int) (MessagePage, error) {
@@ -1049,6 +1142,11 @@ func (a *App) MessagesAfter(id string, node uint64, afterSeq uint64, limit int) 
 	}
 	page := MessagePage{LastSeq: afterSeq, Items: []MessageInfo{}}
 	s.pipe.Read(func(t *core.Tree, st *core.Store) {
+		// 界面每隔刷新间隔就来问一次“有没有新消息”，绝大多数时候没有。先看这个主题名下最新一条的流水号，
+		// 没有超过上次拉到的就到此为止：不用把下级的主题都走一遍、再到每个主题的历史里去找
+		if t.LastSeqUnder(node) <= afterSeq {
+			return
+		}
 		list := st.AfterMany(t.LeafIDs(node), afterSeq, limit)
 		page.Items = toInfos(list)
 		if len(list) > 0 {
@@ -1132,6 +1230,11 @@ func (a *App) SessionStats(id string) (SessionStats, error) {
 // ListHistory 返回一个连接最近的 limit 条发送记录，最新的在前。limit 不大于 0 表示全部。
 func (a *App) ListHistory(id string, limit int) []PublishRecord {
 	return a.history.List(id, limit)
+}
+
+// HistoryCount 返回一个连接存着多少条发送记录（清理弹框里显示数量用）。
+func (a *App) HistoryCount(id string) int {
+	return a.history.Count(id)
 }
 
 // ToggleHistoryStar 切换一条发送记录的收藏状态，收藏的记录不会被淘汰，可以当作模板反复使用。

@@ -6,7 +6,7 @@ import { Fragment, useEffect, useMemo, useRef, useState, type CSSProperties, typ
 import { chartTheme, fmtValue, MAX_CHART_SERIES, withAlpha, type ChartSeries, type ChartTheme } from '../chart'
 import { errMsg, svc } from '../api'
 import { fmtNum, fmtTime } from '../format'
-import { levelVar } from '../palette'
+import { LEVEL_COLORS, levelVar } from '../palette'
 import { useStore } from '../store'
 import { type FieldInfo, type FieldPoint, type FieldStat, type NodeInfo, type TopicSpec, type TopicStats, type TransField } from '../types'
 import { Icon } from './Icon'
@@ -196,6 +196,10 @@ interface VRow {
   bare?: boolean
   /** 逐行模式里对象/数组的收尾那一行（照格式化视图的样子） */
   close?: boolean
+  /** 这一行的括号用第几种层级色：同一层的兄弟容器按先后轮换（2026-12-12 用户：同等级的括号也用不同颜色） */
+  tone?: number
+  /** 从外到内每条缩进线的颜色序号 */
+  tones?: number[]
 }
 
 /** flattenTree 按展开的状态把树摊成一行一行。open 为真时不管收没收起全部列出来（过滤字段的时候用）。
@@ -211,31 +215,40 @@ function flattenTree(root: FieldNode, closed: Set<string>, open: boolean, flat: 
     if (hasBranch && !open && closed.has(n.path)) return []
     return n.kids.filter((k) => k.kids.length === 0)
   }
+  // 颜色按“层 + 同一层里兄弟容器的序号”轮换：同级的容器颜色各不相同，缩进线跟着它上面的容器走
   if (flat) {
     const base = root.leaf || root.array ? 1 : 0
-    if (root.leaf || root.array) out.push({ node: root, depth: 0, top: 0, chips: chipsOf(root) })
-    else if (chipsOf(root).length > 0) out.push({ node: root, depth: 0, top: 0, chips: chipsOf(root), bare: true })
-    const walk = (n: FieldNode, depth: number, top: number) => {
-      out.push({ node: n, depth, top, chips: chipsOf(n) })
+    if (root.leaf || root.array) out.push({ node: root, depth: 0, top: 0, chips: chipsOf(root), tone: 0, tones: [] })
+    else if (chipsOf(root).length > 0) out.push({ node: root, depth: 0, top: 0, chips: chipsOf(root), bare: true, tone: 0, tones: [] })
+    const walk = (n: FieldNode, depth: number, top: number, guideTones: number[], sib: number) => {
+      const tone = (depth + sib) % LEVEL_COLORS
+      out.push({ node: n, depth, top, chips: chipsOf(n), tone, tones: guideTones })
       if (!(open || !closed.has(n.path))) return
-      for (const k of n.kids) if (k.kids.length > 0) walk(k, depth + 1, top)
+      const childTones = [...guideTones, tone]
+      let cs = 0
+      for (const k of n.kids) if (k.kids.length > 0) walk(k, depth + 1, top, childTones, cs++)
     }
+    let sib = 0
     root.kids.forEach((k, i) => {
       if (k.kids.length === 0) return
-      walk(k, base, base + i)
+      walk(k, base, base + i, base >= 1 ? [0] : [], sib++)
     })
     return out
   }
   // 逐行：最外面一层一行，子字段各一行，收尾一行
-  out.push({ node: root, depth: 0, top: 0 })
-  const walk = (n: FieldNode, depth: number, top: number) => {
-    out.push({ node: n, depth, top })
+  out.push({ node: root, depth: 0, top: 0, tone: 0, tones: [] })
+  const walk = (n: FieldNode, depth: number, top: number, guideTones: number[], sib: number) => {
+    const tone = (depth + sib) % LEVEL_COLORS
+    out.push({ node: n, depth, top, tone, tones: guideTones })
     if (!(open || !closed.has(n.path))) return
-    n.kids.forEach((k) => walk(k, depth + 1, top))
-    if (n.kids.length > 0) out.push({ node: n, depth, top, close: true })
+    const childTones = [...guideTones, tone]
+    let cs = 0
+    n.kids.forEach((k) => walk(k, depth + 1, top, childTones, k.kids.length > 0 ? cs++ : cs))
+    if (n.kids.length > 0) out.push({ node: n, depth, top, close: true, tone, tones: guideTones })
   }
-  root.kids.forEach((k, i) => walk(k, 1, 1 + i))
-  if (root.kids.length > 0) out.push({ node: root, depth: 0, top: 0, close: true })
+  let sib = 0
+  root.kids.forEach((k, i) => walk(k, 1, 1 + i, [0], k.kids.length > 0 ? sib++ : sib))
+  if (root.kids.length > 0) out.push({ node: root, depth: 0, top: 0, close: true, tone: 0, tones: [] })
   return out
 }
 
@@ -717,7 +730,7 @@ export function StatsPanel({ connId, node, want, head, tail }: Props) {
             )}
             {!note && (
               <div className="ftree" onMouseLeave={leaveHover}>
-                {rows.map(({ node: n, depth, top, chips = [], bare, close }, i) => {
+                {rows.map(({ node: n, depth, top, chips = [], bare, close, tone = 0, tones = [] }, i) => {
                   // 同行展示：这个节点的叶子字段排在它这一行的横排里（chips）；bare 的那一行只有横排（根名下的顶层字段）
                   const flatHere = chips.length > 0
                   const branches = flat ? n.kids.filter((k) => k.kids.length > 0) : n.kids
@@ -757,10 +770,11 @@ export function StatsPanel({ connId, node, want, head, tail }: Props) {
                       >
                         {!bare && (
                           <>
-                            {/* 缩进线：每深一层一条，竖着贯穿这一行，上下行连起来。正停在的分组那一条用强调色 */}
+                            {/* 缩进线：每深一层一条，竖着贯穿这一行，上下行连起来。正停在的分组那一条用强调色。
+                                同行模式再多画一条“自己这一层”的线：它和字段块左边那条线、子对象行里代表本层的线是同一条竖线 */}
                             <span className="frow-guides" aria-hidden="true">
-                              {Array.from({ length: depth }, (_, d) => (
-                                <i key={d} className={kin && d + 1 === hover.split('.').length ? 'is-group' : ''} style={{ left: 16 + d * 24, background: kin && d + 1 === hover.split('.').length ? undefined : levelVar(d) }} />
+                              {Array.from({ length: flat ? depth + 1 : depth }, (_, d) => (
+                                <i key={d} className={kin && d + 1 === hover.split('.').length ? 'is-group' : ''} style={{ left: 16 + d * 24, background: kin && d + 1 === hover.split('.').length ? undefined : levelVar(d < tones.length ? tones[d] : tone) }} />
                               ))}
                             </span>
                             {!close && (
@@ -789,7 +803,7 @@ export function StatsPanel({ connId, node, want, head, tail }: Props) {
                               </>
                             )}
                             {close ? (
-                              <span className="j-punct frow-json-brace" style={{ color: levelVar(depth) }}>{n.array ? ']' : '}'}</span>
+                              <span className="j-punct frow-json-brace" style={{ color: levelVar(tone) }}>{n.array ? ']' : '}'}</span>
                             ) : !flat ? (
                               /* 逐行：照格式化视图的样子写 "键": 值，只是前面多一个勾选框（2026-12-11 用户） */
                               <span className="frow-json">
@@ -809,7 +823,7 @@ export function StatsPanel({ connId, node, want, head, tail }: Props) {
                                       "{n.name}"
                                     </span>
                                     <span className="j-punct">: </span>
-                                    {n.leaf ? <JsonValue info={n.leaf} /> : <span className="j-punct frow-json-brace" style={{ color: levelVar(depth) }}>{n.array ? '[' : '{'}</span>}
+                                    {n.leaf ? <JsonValue info={n.leaf} /> : <span className="j-punct frow-json-brace" style={{ color: levelVar(tone) }}>{n.array ? '[' : '{'}</span>}
                                   </>
                                 )}
                                 {isRoot && tree.leaf && <JsonValue info={tree.leaf} />}
@@ -835,7 +849,7 @@ export function StatsPanel({ connId, node, want, head, tail }: Props) {
                         )}
                         {/* 同行展示：这个对象的字段块在下面，缩进一层、带自己的缩进线 */}
                         {flatHere && (
-                          <span className={'frow-flat' + (bare ? ' is-root' : '')} style={{ '--lv': levelVar(depth) } as CSSProperties}>
+                          <span className={'frow-flat' + (bare ? ' is-root' : '')} style={{ '--lv': levelVar(tone) } as CSSProperties}>
                             {chips.map((k) => {
                               const kt = k.leaf ? names?.[k.leaf.path]?.name : undefined
                               const kOn = pickedSet.has(k.leaf?.path ?? '')

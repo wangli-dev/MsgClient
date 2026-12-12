@@ -284,6 +284,13 @@ export function GetSettings(): $CancellablePromise<$models.Settings> {
 }
 
 /**
+ * HistoryCount 返回一个连接存着多少条发送记录（清理弹框里显示数量用）。
+ */
+export function HistoryCount(id: string): $CancellablePromise<number> {
+    return $Call.ByID(39233519, id);
+}
+
+/**
  * ImportConnections 从一个文件导入连接，返回导入的连接。名称重复的会加序号，编号一律重新生成。用户取消时返回空。
  */
 export function ImportConnections(): $CancellablePromise<$models.Connection[] | null> {
@@ -410,6 +417,15 @@ export function MatchMessages(id: string, seqs: number[] | null, query: string):
  */
 export function MessagePayload(id: string, seq: number): $CancellablePromise<$models.MessageDetail> {
     return $Call.ByID(4130756383, id, seq);
+}
+
+/**
+ * MessageTexts 一次取回一批消息的内容文字（载荷按原样转成字符串），用来在界面上按字段筛内容：
+ * 消息列表里带的缩略内容只有前 240 个字符，长一点的内容就解析不出字段。一批一次取，比一条一条取省事。
+ * max 是每条最多取多少字节，不填按 256KB；超过的消息这一项给空串。
+ */
+export function MessageTexts(id: string, seqs: number[] | null, max: number): $CancellablePromise<string[] | null> {
+    return $Call.ByID(1191004881, id, seqs, max);
 }
 
 /**
@@ -667,6 +683,10 @@ export function Shutdown(): $CancellablePromise<void> {
     return $Call.ByID(2592209330);
 }
 
+export function SpecGuideParts(): $CancellablePromise<$models.SpecGuideParts> {
+    return $Call.ByID(2868221369);
+}
+
 /**
  * SpecGuideText 返回写给 AI 的规范说明。用户把它和协议文档一起交给 AI，让它生成翻译规范。
  */
@@ -844,6 +864,13 @@ export function TreeSummary(id: string): $CancellablePromise<$models.TreeSummary
  */
 export function TreeUnwatch(id: string, ids: number[] | null): $CancellablePromise<void> {
     return $Call.ByID(888707026, id, ids);
+}
+
+/**
+ * TreeUnwatchAll 告诉服务端界面上不再显示任何节点（主题抽屉关掉了），不用再记着它们等刷新。
+ */
+export function TreeUnwatchAll(id: string): $CancellablePromise<void> {
+    return $Call.ByID(434772681, id);
 }
 
 /**

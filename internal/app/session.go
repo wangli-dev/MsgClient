@@ -67,9 +67,17 @@ type session struct {
 	dialing bool // 正在重新建立连接
 	state   string
 	errMsg  string
-	subErr  bool // errMsg 是不是订阅失败记下的（订阅恢复正常后只清这一类，不动适配器报的错误）
+	subErr  bool                 // errMsg 是不是订阅失败记下的（订阅恢复正常后只清这一类，不动适配器报的错误）
 	upAt    time.Time            // 最近一次连上的时间
 	watched map[uint64]watchInfo // 正在被界面显示的节点
+
+	// 平铺列表上一次的结果和当时树的修订号。界面定时来取，树没变就直接给上一次的（见 app.go 的 TreeFlat）。
+	// 用 mu 保护
+	flatOK    bool
+	flatRev   uint64
+	flatLimit int
+	flatHide  bool
+	flatList  []core.NodeInfo
 
 	clientsMu    sync.Mutex
 	clientEvents bool                   // 是不是在监听 Broker 的客户端上下线事件
@@ -99,8 +107,9 @@ func (a *App) newSession(c Connection, password string) (*session, error) {
 	s.pipe.SetFilter(&c.Filter)
 	// 这条连接用得上的翻译规范拆成规则装进管道：配了规则才解析载荷；进来之前先把规则装好，第一条消息就能带上翻译
 	s.pipe.SetMappings(a.connRulesFor(&c))
-	// 各主题的频率统计默认是关的：它每秒要把所有活跃的节点过一遍，消息密、主题多时开销不小
-	s.pipe.SetRates(a.store.Settings().TreeRates)
+	// 各主题的频率统计默认是关的：它每秒要把所有活跃的节点过一遍，消息密、主题多时开销不小。
+	// 它属于“实时动态展示”，那一项关着时这里也不开（2026-12-12 用户：性能优先，关掉的功能不要后台处理）
+	s.pipe.SetRates(a.store.Settings().TreeRates && a.store.Settings().LiveShow)
 	s.pipe.Start()
 	// “历史保存到本地”开着时，把上次存下的消息装回内存，并开始把新消息写进文件。
 	// 装不装得动都不影响连接：装回的条数和失败的原因写进操作日志
@@ -487,6 +496,13 @@ func (s *session) unwatch(ids []uint64) {
 	for _, id := range ids {
 		delete(s.watched, id)
 	}
+	s.mu.Unlock()
+}
+
+// unwatchAll 把显示集合清空：主题抽屉关掉之后界面不再来取刷新，这里也不用再记着它们。
+func (s *session) unwatchAll() {
+	s.mu.Lock()
+	s.watched = make(map[uint64]watchInfo)
 	s.mu.Unlock()
 }
 

@@ -2,14 +2,14 @@
 // 从上到下是标题栏、主题和参数、内容编辑框，最下面才是“历史”和“发送”：挨着编辑框，写完就能发；历史在更下面，展开时往下长。
 // 支持变量替换（时间戳、自增数、随机数）和定时发送。
 import { type MouseEvent as ReactMouseEvent, useEffect, useMemo, useRef, useState } from 'react'
-import { errMsg, hexToBytes, svc } from '../api'
+import { draftOf, errMsg, hexToBytes, setDraft, svc } from '../api'
 import { fmtBytes, fmtDateTime, fmtTime, tryJson } from '../format'
 import { useStore } from '../store'
 import { treeOf } from '../tree'
 import { LAYOUT_DEFAULTS, type PublishRecord, type PublishRequest } from '../types'
 import { Icon } from './Icon'
 import { CodeEditor } from './CodeEditor'
-import { Select, askConfirm, Button, CopyButton, IconButton } from './ui'
+import { Select, askConfirm, Button, CopyButton, IconButton, useDismiss } from './ui'
 
 type Mode = 'text' | 'json' | 'hex'
 
@@ -34,20 +34,7 @@ interface Props {
   onResize: (height: number) => void
 }
 
-/** 编辑框里的内容，抽屉收起来再打开还在。每个连接一份。 */
-interface Draft {
-  topic: string
-  payload: string
-  mode: Mode
-  qos: number
-  retain: boolean
-  binary: boolean
-  key: string
-  /** 拖过内容框上面的横杠之后内容框的高度。只在打开发送历史时用得上：那时内容框和历史分抽屉的高度 */
-  editorH?: number
-}
-
-const drafts = new Map<string, Draft>()
+/** 草稿存在 api.ts 里（关页签时一起清掉），这里只取用。 */
 
 /** 打开着发送历史时，历史至少留这么高，再往下拖内容框就是抽屉跟着长高 */
 const HISTORY_MIN = 72
@@ -76,7 +63,7 @@ function expandVars(text: string, counter: number): string {
 
 /** PublishPanel 是底部的发布抽屉。 */
 export function PublishPanel({ connId, protocol, live, topicHint, reuse, onClose, onHistoryToggle, height, onResize }: Props) {
-  const saved = drafts.get(connId)
+  const saved = draftOf(connId)
   const [topic, setTopic] = useState(saved?.topic ?? '')
   const [payload, setPayload] = useState(saved?.payload ?? '')
   // 串口发出去的多半是文本或者十六进制的指令，默认用文本；别的协议默认 JSON
@@ -94,6 +81,11 @@ export function PublishPanel({ connId, protocol, live, topicHint, reuse, onClose
   const [timerOn, setTimerOn] = useState(false)
   const [interval, setIntervalSec] = useState(1)
   const [topicOptions, setTopicOptions] = useState<string[]>([])
+  // 主题的候选列表：自绘的下拉（原来是系统的 datalist，颜色和界面不搭，2026-12-12 用户）
+  const [suggestOpen, setSuggestOpen] = useState(false)
+  const [sugIdx, setSugIdx] = useState(-1)
+  const topicWrapRef = useRef<HTMLSpanElement>(null)
+  useDismiss(topicWrapRef, suggestOpen, () => setSuggestOpen(false))
   // 用户自己改过主题之后就不再跟着主题树自动填
   const topicEdited = useRef(false)
   const lastReuse = useRef(0)
@@ -108,7 +100,7 @@ export function PublishPanel({ connId, protocol, live, topicHint, reuse, onClose
 
   // 编辑框里的内容记一份，抽屉收起来再打开还在
   useEffect(() => {
-    drafts.set(connId, { topic, payload, mode, qos, retain, binary, key, editorH })
+    setDraft(connId, { topic, payload, mode, qos, retain, binary, key, editorH })
   }, [connId, topic, payload, mode, qos, retain, binary, key, editorH])
 
   const loadHistory = async () => {
@@ -120,9 +112,12 @@ export function PublishPanel({ connId, protocol, live, topicHint, reuse, onClose
     }
   }
 
+  // 打开时取一次；“清理”弹框清掉发送历史之后（cleaned 变了）再取一次
+  const cleaned = useStore((s) => s.cleaned[connId] ?? 0)
   useEffect(() => {
     void loadHistory()
-  }, [connId])
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [connId, cleaned])
 
   useEffect(() => {
     if (topicHint !== null && !topicEdited.current) setTopic(topicHint)
@@ -199,7 +194,7 @@ export function PublishPanel({ connId, protocol, live, topicHint, reuse, onClose
       window.clearInterval(timer)
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [timerOn, interval, live, connId, topic, payload, mode, qos, retain, binary, varsOn])
+  }, [timerOn, interval, live, connId, topic, payload, mode, qos, retain, binary, varsOn, key])
 
   /** 从历史里取出一条记录填进表单。 */
   const fill = (rec: PublishRecord) => {
@@ -272,6 +267,19 @@ export function PublishPanel({ connId, protocol, live, topicHint, reuse, onClose
     setTopicOptions([...set].sort())
   }
 
+  // 候选的主题：按输入的内容筛（不分大小写），最多列 40 个
+  const suggestList = useMemo(() => {
+    const q = topic.trim().toLowerCase()
+    return topicOptions.filter((t) => q === '' || t.toLowerCase().includes(q)).slice(0, 40)
+  }, [topicOptions, topic])
+
+  const pickSuggest = (t: string) => {
+    topicEdited.current = true
+    setTopic(t)
+    setSuggestOpen(false)
+    setSugIdx(-1)
+  }
+
   /** 在内容框上面那条横杠上按下并拖动，调整内容框的高度：往上拖变高，往下拖变矮，松手时停。
    *  没打开发送历史时内容框占满抽屉，改的是抽屉的高度；打开历史后两者分抽屉的高度，
    *  先只改内容框的，历史让出地方，历史只剩一小条时再往上拖，抽屉跟着长高，内容框还是跟着鼠标变高。 */
@@ -317,25 +325,65 @@ export function PublishPanel({ connId, protocol, live, topicHint, reuse, onClose
         <span className="panel-title">发布</span>
         {!noTopic && (
           <>
-            <input
-              className="input mono publish-topic"
-              list={'pub-topics-' + connId}
-              placeholder={protocol === 'modbus' ? '写入哪里，例如 modbus/1/holding/100' : '主题'}
-              spellCheck={false}
-              value={topic}
-              onFocus={listTopics}
-              onChange={(e) => {
-                topicEdited.current = true
-                setTopic(e.target.value)
-              }}
-            />
+            <span className="topic-wrap" ref={topicWrapRef}>
+              <input
+                className="input mono publish-topic"
+                role="combobox"
+                aria-expanded={suggestOpen && suggestList.length > 0}
+                aria-controls={'pub-suggest-' + connId}
+                aria-activedescendant={sugIdx >= 0 ? `pub-suggest-${connId}-${sugIdx}` : undefined}
+                placeholder={protocol === 'modbus' ? '写入哪里，例如 modbus/1/holding/100' : '主题'}
+                spellCheck={false}
+                value={topic}
+                onFocus={() => {
+                  listTopics()
+                  setSuggestOpen(true)
+                  setSugIdx(-1)
+                }}
+                onChange={(e) => {
+                  topicEdited.current = true
+                  setTopic(e.target.value)
+                  setSugIdx(-1)
+                }}
+                onKeyDown={(e) => {
+                  if (!suggestOpen) return
+                  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+                    e.preventDefault()
+                    if (suggestList.length === 0) return
+                    const step = e.key === 'ArrowDown' ? 1 : -1
+                    setSugIdx((i) => (i + step + suggestList.length + 2) % (suggestList.length + 1) - 1)
+                  } else if (e.key === 'Enter' && sugIdx >= 0 && sugIdx < suggestList.length) {
+                    e.preventDefault()
+                    pickSuggest(suggestList[sugIdx])
+                  } else if (e.key === 'Escape') {
+                    setSuggestOpen(false)
+                  }
+                }}
+              />
+              {/* 候选的主题：树上出现过的、发送历史里发过的。颜色跟着界面走（2026-12-12 用户：系统的下拉框和主题颜色不匹配） */}
+              {suggestOpen && suggestList.length > 0 && (
+                <div className="topic-suggest" id={'pub-suggest-' + connId} role="listbox">
+                  {suggestList.map((t, i) => (
+                    <button
+                      key={t}
+                      type="button"
+                      role="option"
+                      aria-selected={i === sugIdx}
+                      id={`pub-suggest-${connId}-${i}`}
+                      className={'topic-suggest-item mono' + (i === sugIdx ? ' is-on' : '')}
+                      title={t}
+                      // 不让按下时先把输入框的焦点抢走
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={() => pickSuggest(t)}
+                    >
+                      {t}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </span>
             {/* 主题后面跟一个复制的小图标，填了主题才出来 */}
             <CopyButton text={topic.trim()} />
-            <datalist id={'pub-topics-' + connId}>
-              {topicOptions.map((t) => (
-                <option key={t} value={t} />
-              ))}
-            </datalist>
             {/* 消息的键只有 Kafka 有这个概念：同一个键的消息落进同一个分区，保证顺序 */}
             {(protocol === 'kafka' || protocol === 'rocketmq') && (
               <input
@@ -388,32 +436,37 @@ export function PublishPanel({ connId, protocol, live, topicHint, reuse, onClose
             <Icon name="format" size={13} />
             变量
           </button>
-          <button
-            type="button"
-            className={'chip-btn' + (timerOn ? ' is-on' : '')}
-            title="定时发送：按设定的间隔反复发送，发失败了或者连接断了就停"
-            disabled={!live}
-            onClick={() => setTimerOn((v) => !v)}
-          >
-            <Icon name="timer" size={13} />
-            定时发送
-          </button>
-          {timerOn && (
-            <span className="timer-setup" title="每隔多少秒发一次">
-              每
-              <input
-                className="input input-sm input-num"
-                type="number"
-                min={0.2}
-                step={0.2}
-                value={interval}
-                onChange={(e) => setIntervalSec(Number(e.target.value) || 1)}
-              />
-              秒
-            </span>
-          )}
-          <IconButton className="is-close" icon="close" title="收起发布抽屉" onClick={onClose} />
+          {/* 定时发送和它的间隔是一组（2026-12-12 用户：点了定时发送之后发送面板要优化）：
+              开着时“每 N 秒”紧贴在开关后面，一眼看得出这两个是一回事 */}
+          <span className="timer-group">
+            <button
+              type="button"
+              className={'chip-btn' + (timerOn ? ' is-on' : '')}
+              title="定时发送：按设定的间隔反复发送，发失败了或者连接断了就停"
+              disabled={!live}
+              onClick={() => setTimerOn((v) => !v)}
+            >
+              <Icon name="timer" size={13} />
+              定时发送
+            </button>
+            {timerOn && (
+              <span className="timer-setup" title="每隔多少秒发一次">
+                每
+                <input
+                  className="input input-sm input-num"
+                  type="number"
+                  min={0.2}
+                  step={0.2}
+                  value={interval}
+                  onChange={(e) => setIntervalSec(Number(e.target.value) || 1)}
+                />
+                秒
+              </span>
+            )}
+          </span>
         </span>
+        {/* 收起：固定在标题行的右上角，不占排版的位（和消息面板一样，2026-12-12 用户） */}
+        <IconButton className="is-close pub-close" icon="close" title="收起发布抽屉" onClick={onClose} />
       </div>
       <div className="publish-form">
         <div className="publish-editor" ref={editorRef} style={historyOpen && editorH !== undefined ? { height: editorH } : undefined}>
@@ -492,9 +545,12 @@ export function PublishPanel({ connId, protocol, live, topicHint, reuse, onClose
               <Icon name="star" size={13} />
               只看收藏
             </button>
+            {/* 发送历史自己的清空按钮保留（2026-12-13 用户：发送历史支持清空按钮）；会话工具栏的“清理”里也有同一项 */}
             <button
               type="button"
               className="chip-btn"
+              disabled={history.length === 0}
+              title="清空这个连接的发送历史，收藏的模板也一起删"
               onClick={() => {
                 void askConfirm({ title: '清空发送历史', body: '清空这个连接的发送历史？收藏的模板也会一起删掉，删掉之后收不回来。', ok: '清空', danger: true }).then((ok) => {
                   if (!ok) return

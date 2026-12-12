@@ -1,6 +1,7 @@
 // 调用桌面端服务的小工具，以及载荷编解码。
 import { Events } from '@wailsio/runtime'
 import * as svc from '../bindings/github.com/wangli-dev/MsgClient/internal/app/app'
+import { decodeText } from './format'
 
 export { svc }
 
@@ -106,6 +107,89 @@ export function dropPayloads(connId: string): void {
       payloadCacheBytes -= v.byteLength
     }
   }
+  for (const [key, text] of textCache) {
+    if (key.startsWith(connId + ':')) {
+      textCache.delete(key)
+      textCacheBytes -= text.length
+    }
+  }
+}
+
+/** 一批消息的内容文字，按“连接:流水号”缓存。消息列表按字段筛内容时要看完整的文字（列表里带的缩略内容只有前 240 个字符），
+ *  一批一次取回来，之后只取还没取过的那些。max 是每条最多取多少字节。 */
+const textCache = new Map<string, string>()
+const TEXT_CACHE_MAX = 800
+const TEXT_CACHE_BYTES = 8 * 1024 * 1024
+let textCacheBytes = 0
+
+export async function loadTexts(connId: string, seqs: number[], max = 0): Promise<Map<number, string>> {
+  const out = new Map<number, string>()
+  const need: number[] = []
+  for (const seq of seqs) {
+    const key = `${connId}:${seq}`
+    const hit = textCache.get(key)
+    if (hit !== undefined) {
+      // 取过就排到末尾：常看的行不容易被挤掉（和载荷缓存同一套办法）
+      textCache.delete(key)
+      textCache.set(key, hit)
+      out.set(seq, hit)
+    } else if (!need.includes(seq)) need.push(seq)
+  }
+  if (need.length > 0) {
+    const got = (await svc.MessageTexts(connId, need, max)) ?? []
+    for (let i = 0; i < need.length; i++) {
+      let text = got[i] ?? ''
+      // 批量接口对超过上限的消息给空串：这种少数几条单独取完整载荷，不能让它永远空白/筛不动
+      if (text === '') {
+        try {
+          text = decodeText(await loadPayload(connId, need[i]), 'utf-8')
+        } catch {
+          text = ''
+        }
+      }
+      out.set(need[i], text)
+      const key = `${connId}:${need[i]}`
+      const old = textCache.get(key)
+      if (old !== undefined) textCacheBytes -= old.length
+      textCache.set(key, text)
+      textCacheBytes += text.length
+    }
+    // 只留最近取回的几百条，而且总量不超过 8MB：内容可能很长，不能一路攒
+    while (textCache.size > TEXT_CACHE_MAX || textCacheBytes > TEXT_CACHE_BYTES) {
+      const oldest = textCache.keys().next().value
+      if (oldest === undefined) break
+      textCacheBytes -= textCache.get(oldest)?.length ?? 0
+      textCache.delete(oldest)
+    }
+  }
+  return out
+}
+
+/** 发布表单的草稿：抽屉收起来再打开还在，每个连接一份。放在这里是为了关页签时能一起清掉（不引入组件间的循环依赖）。 */
+export interface PublishDraft {
+  topic: string
+  payload: string
+  mode: 'text' | 'json' | 'hex'
+  qos: number
+  retain: boolean
+  binary: boolean
+  key: string
+  editorH?: number
+}
+
+const drafts = new Map<string, PublishDraft>()
+
+export function draftOf(connId: string): PublishDraft | undefined {
+  return drafts.get(connId)
+}
+
+export function setDraft(connId: string, d: PublishDraft): void {
+  drafts.set(connId, d)
+}
+
+/** 关页签之后这份草稿也没用了。 */
+export function dropDraft(connId: string): void {
+  drafts.delete(connId)
 }
 
 /** 把数字限制在 lo 和 hi 之间。 */

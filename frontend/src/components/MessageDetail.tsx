@@ -4,7 +4,7 @@
 // 可以查找（上一个、下一个），还能按自己配的规则把某些文字着色高亮。
 // 最上面一行是右边这一列的页签（详情、统计）、这条消息的主题和几项数据、这一列的导出和收起；第二行是查看方式和各种操作
 // （2026-12-10 用户：上边三行功能区合成两行，客户端、录制、日志是连接级的，不放在这里的页签里）。
-import { createContext, useContext, useEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent, type ReactNode, type UIEvent } from 'react'
+import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent, type ReactNode, type UIEvent } from 'react'
 import { b64ToBytes, bytesToB64, clamp, svc } from '../api'
 import { decodeText, diffLines, fmtDateTime, fmtTimestampValue, hexDump, prettyJson, tryJson, type DiffLine } from '../format'
 import { useStore } from '../store'
@@ -13,10 +13,13 @@ import type { Highlight, MessageDetail as MessageDetailModel, MessageInfo, NodeI
 import { TopicPath } from './bits'
 import { Icon } from './Icon'
 import { HighlightRules } from './HighlightRules'
-import { levelVar } from '../palette'
-import { Select, ContextMenu, CopyButton, IconButton, Modal, Popover, SegTabs, Switch, useDismiss, type MenuItem } from './ui'
+import { LEVEL_COLORS, levelVar } from '../palette'
+import { DETAIL_FIND } from '../search'
+import { Button, Select, ContextMenu, CopyButton, IconButton, Modal, Popover, SegTabs, Switch, useDismiss, type MenuItem } from './ui'
 
 type View = 'pretty' | 'text' | 'hex' | 'b64' | 'diff' | 'trans'
+
+
 type Encoding = 'utf-8' | 'gb18030'
 
 /** 默认展开的层数能调的范围。 */
@@ -25,7 +28,7 @@ const DEPTH_MAX = 12
 /** 一个对象或数组超过这么多项时先收成一行，点一下才全部列出，免得一个几千项的数组把界面拖住。 */
 const MAX_ITEMS = 300
 /** 格式化视图里一次最多画这么多行。再多的内容只列出前面这些，把展开层数调小一点就都列出来了。 */
-const MAX_ROWS = 20000
+const MAX_ROWS = 6000
 
 /** 翻译页签里左栏占的宽度比例记在本机的这个名字下面（拖中间的分隔条会改它）。 */
 const SPLIT_KEY = 'msgclient.detailSplit'
@@ -102,8 +105,8 @@ export function MessageDetail({ connId, node, latest, pinnedSeq, paused, onToggl
   const zebra = useStore((s) => s.settings?.detailZebra ?? false)
   // 内容里的时间戳要不要换成年月日时分秒（开关在工具栏上，随设置保存）。只在格式化和翻译两个视图里生效
   const tsOn = useStore((s) => s.settings?.detailTs ?? false)
-  // 实时翻译（2026-12-11 用户：翻译拆成实时翻译和对比翻译）：开着时格式化视图里每一行的内容后面直接跟着中文名和含义。默认开着
-  const transOn = useStore((s) => s.settings?.detailTransOff !== true)
+  // 实时翻译（2026-12-11 用户：翻译拆成实时翻译和对比翻译；2026-12-12 用户：改成开关、默认关闭）：开着时格式化视图里每一行的内容后面直接跟着中文名和含义
+  const transOn = useStore((s) => s.settings?.detailTransOn ?? false)
   const fmtTs = tsOn && (view === 'pretty' || view === 'trans')
   // 选择器里不写 `?? []`（空时每次返回新数组，组件会不停重渲染），用同一个固定的空数组
   const highlights = useStore((s) => s.settings?.highlights ?? NO_HIGHLIGHTS)
@@ -142,9 +145,9 @@ export function MessageDetail({ connId, node, latest, pinnedSeq, paused, onToggl
   const bytes = pinnedSeq ? (pinned?.bytes ?? null) : latestBytes
   const topic = info?.topic ?? ''
 
-  // 换了主题，或者换了一条停在上面的消息，就按内容挑一个合适的查看方式。
-  // 跟着最新走的时候来新消息不换，不然用户刚挑好的方式一下子就被改回去了。
-  const pickKey = pinnedSeq ? `p:${pinnedSeq}` : `t:${topic}`
+  // 只有换了主题才按内容挑一个合适的查看方式。上一条/下一条、停在这一条/回到最新、暂停/继续
+  // 都不换查看方式，也不清折起的状态——用户刚挑好的方式不能被这些按钮改回去（2026-12-12 用户）。
+  const pickKey = topic
   useEffect(() => {
     if (!info || pickKey === lastPick.current) return
     lastPick.current = pickKey
@@ -181,7 +184,7 @@ export function MessageDetail({ connId, node, latest, pinnedSeq, paused, onToggl
   }, [view, prevBytes, bytes, encoding, text, pretty])
 
   /** 现在生效的高亮规则。总开关关着，或者一条都没配时是空的。 */
-  const rules: Highlight[] = hlOn ? highlights : []
+  const rules: Highlight[] = hlOn ? highlights : NO_HIGHLIGHTS
 
   // 翻译用的规范按这条消息自己的主题取（选的是父主题时，这条消息可能来自某个子主题）：换了主题再取，不把整份规范发给界面。
   // 规范是全局的、按主题匹配，桌面端已经把这条连接用得上的几份合好
@@ -317,31 +320,25 @@ export function MessageDetail({ connId, node, latest, pinnedSeq, paused, onToggl
     document.addEventListener('mouseup', up)
   }
 
-  // Ctrl+Shift+F 把焦点送到这里的查找框上（Ctrl+F 是主题树的过滤框）
+  // 打开查找框：快捷键的判定在会话页（它一直挂着，详情切到别的页时也在），这里只响应事件
   useEffect(() => {
-    const key = (e: KeyboardEvent) => {
-      if (!(e.ctrlKey || e.metaKey) || !e.shiftKey || e.key.toLowerCase() !== 'f') return
-      const tag = ((e.target as HTMLElement).tagName ?? '').toLowerCase()
-      if (tag === 'textarea') return
-      e.preventDefault()
-      useStore.getState().setUi(connId, { main: true, pane: 'detail' })
+    const open = () => {
       // 查找框平时收着，先展开，等它画出来再把焦点放进去
       setFinding(true)
       window.setTimeout(() => findRef.current?.focus(), 60)
     }
-    document.addEventListener('keydown', key)
-    return () => document.removeEventListener('keydown', key)
+    window.addEventListener(DETAIL_FIND, open)
+    return () => window.removeEventListener(DETAIL_FIND, open)
   }, [connId])
 
   /** 在当前主题的消息里往前或往后走一条。 */
   const stepMessage = async (dir: number) => {
     if (!node || !info) return
     try {
-      const list = await svc.ListMessages(connId, node.id, 500)
-      const seqs = (list ?? []).map((m) => m.seq)
-      const i = seqs.indexOf(info.seq)
-      const next = i >= 0 ? seqs[i + dir] : undefined
-      if (next !== undefined) onPickSeq(next)
+      // 只取相邻的一条：停在那种“加载全部”翻出来的旧消息上时，最新 500 条里没有它，原来会点了没反应
+      const page = dir < 0 ? await svc.MessagesBefore(connId, node.id, info.seq, 1) : await svc.MessagesAfter(connId, node.id, info.seq, 1)
+      const next = (page.items ?? [])[0]
+      if (next) onPickSeq(next.seq)
     } catch {
       // 消息已经被淘汰时不用提示
     }
@@ -518,6 +515,20 @@ export function MessageDetail({ connId, node, latest, pinnedSeq, paused, onToggl
     body = <span className="muted">这是这个主题在历史里最早的一条，没有可以对比的消息。</span>
   }
 
+  // 内容框的滚动位置：用户滚到哪儿就记在哪儿。同一条内容刷新（跟着最新走、内容没变）时不动它，
+  // 内容变了才回到最上面（2026-12-12 用户：滚动位置不变，除非消息内容变了）
+  const scrollPos = useRef(0)
+  const onBodyScroll = (e: UIEvent<HTMLDivElement>) => {
+    scrollPos.current = e.currentTarget.scrollTop
+  }
+  useLayoutEffect(() => {
+    const el = bodyRef.current
+    if (!el) return
+    // 内容变了也保持用户看的位置（2026-12-12 用户：滚动位置内容变更也不会到顶部）；
+    // 内容变短了浏览器自己会夹到能滚到的地方
+    if (el.scrollTop !== scrollPos.current) el.scrollTop = scrollPos.current
+  }, [text])
+
   return (
     <div className="detail-panel">
       {/* 第一行：这一列的页签（详情、统计）、显示的是哪个主题、跟不跟着最新走、这条消息的几项数据、这一列的导出和收起。
@@ -566,7 +577,7 @@ export function MessageDetail({ connId, node, latest, pinnedSeq, paused, onToggl
           在“翻译”页签里左右分栏着看（2026-12-10 用户：不要展示在详细信息顶部） */}
       {info && (
         // 东西都排在一行里：查找框打开时铺满这一行，其余的控件先让开。is-pretty 表示带着展开层数那一组控件
-        <div className={'detail-tools' + (finding && canSearch ? ' is-finding' : '') + (treeish ? ' is-pretty' : '')}>
+        <div className={'detail-tools' + (treeish ? ' is-pretty' : '')}>
           {/* 查看方式：格式化、文本、十六进制、Base64、对比，翻译排在最后（和格式化同级，2026-12-10 用户） */}
           <SegTabs<View>
             value={view}
@@ -586,10 +597,10 @@ export function MessageDetail({ connId, node, latest, pinnedSeq, paused, onToggl
               },
             ]}
           />
-          {/* 管“内容怎么显示”的一组：展开的层数、全部展开和收起、时间戳格式化、显示方式。
-              包成一组不折开（2026-12-11 用户：注意所有面板的换行问题）——窄了整组一起到下一行，不会把“全部展开/全部收起”拆到两行 */}
-          {(treeish || searchable) && (
-            <span className="detail-view">
+          {/* 管“内容怎么显示”的一组：展开的层数、全部展开和收起、显示方式。不常用的几样收进“显示方式”里
+              （字段排序、文本编码、着色高亮、翻译规范；2026-12-12 用户：很多按钮可以收到显示方式面板）。
+              这一组在不在只看视图，不看内容——内容一变就重新算按钮的状态很费（2026-12-12 用户）。包成一组不折开 */}
+          <span className="detail-view">
               {treeish && (
                 <>
                   <span className="depth-step" title="展开的层数：前几层按层展开、格式化，更深的层收成一行能换行的文字">
@@ -610,41 +621,80 @@ export function MessageDetail({ connId, node, latest, pinnedSeq, paused, onToggl
                       setMode('none')
                     }}
                   />
-                  {/* 时间戳格式化和展开那一组挨着：都是管内容怎么显示的 */}
-                  <IconButton
-                    className="tool-strong"
-                    icon="timer"
-                    active={tsOn}
-                    title="时间戳格式化：把内容里的时间戳换成年月日时分秒。秒、毫秒、微秒、纳秒的数字，常见写法的时间字符串都认；鼠标停上去能看到原值"
-                    onClick={() => void saveSettings({ detailTs: !tsOn })}
-                  />
                 </>
               )}
-              {/* 行号、斑马纹和时间戳的开关挨着它们管的内容（展开那一组），“显示方式”用眼睛图标，改了就记下来 */}
+              <Popover
+                icon="eye"
+                active={!lineNo || zebra || tsOn || transOn || keySort !== 'default' || encoding !== 'utf-8' || (hlOn && highlights.length > 0)}
+                title="显示方式：行号、斑马纹、时间戳格式化、实时翻译、字段排序、文本编码、着色高亮"
+                width={360}
+              >
+                <Switch checked={lineNo} onChange={(on) => void saveSettings({ detailLinesOff: !on })} label="行号" />
+                <Switch checked={zebra} onChange={(on) => void saveSettings({ detailZebra: on })} label="斑马纹" hint="隔一行铺一层淡底色，看长内容时不容易串行" />
+                <Switch checked={tsOn} onChange={(on) => void saveSettings({ detailTs: on })} label="时间戳格式化" hint="把内容里的时间戳换成年月日时分秒。秒、毫秒、微秒、纳秒的数字，常见写法的时间字符串都认；鼠标停上去能看到原值" />
+                <Switch checked={transOn} onChange={(on) => void saveSettings({ detailTransOn: on })} label="实时翻译" hint="格式化视图里每一行的内容后面跟着翻译规范里的中文名和含义，例如 // 机场状态: 空闲中。每条消息都要解析一遍内容并逐行生成翻译，消息量大时会多占一些 CPU 和内存，所以默认关闭，需要时再打开；左右分栏对照的在“对比翻译”页签里" />
+                <div className="settings-sub-title">字段与编码</div>
+                <div className="settings-row">
+                  <span className="settings-label">字段名排序</span>
+                  <Select className="input input-sm detail-sort" title="按内容本来的顺序，或者按名称升序、降序。只换同一层里字段的先后" value={keySort} onChange={pickKeySort}>
+                    <option value="default">不排序</option>
+                    <option value="az">A→Z</option>
+                    <option value="za">Z→A</option>
+                  </Select>
+                </div>
+                <div className="settings-row">
+                  <span className="settings-label">文本编码</span>
+                  <Select className="input input-sm" title="按哪种编码把字节读成文字" value={encoding} onChange={(v) => setEncoding(v as Encoding)}>
+                    <option value="utf-8">UTF-8</option>
+                    <option value="gb18030">GB18030</option>
+                  </Select>
+                </div>
+                <div className="settings-row">
+                  <Button icon="gear" title="导入协议规范、管理规范库。规范是全局的，按主题匹配" onClick={() => onSpecs(topic)}>
+                    翻译规范…
+                  </Button>
+                  <span className="muted small nowrap">查找：Ctrl+F</span>
+                </div>
+              </Popover>
+              {/* 常用的两个放出来（2026-12-12 用户：常用按钮放出来几个，不要太多）：时间戳格式化、着色高亮 */}
+              {treeish && (
+                <IconButton
+                  className="tool-strong"
+                  icon="timer"
+                  active={tsOn}
+                  title="时间戳格式化：把内容里的时间戳换成年月日时分秒。秒、毫秒、微秒、纳秒的数字，常见写法的时间字符串都认；鼠标停上去能看到原值"
+                  onClick={() => void saveSettings({ detailTs: !tsOn })}
+                />
+              )}
               {searchable && (
-                <Popover icon="eye" active={!lineNo || zebra || tsOn || !transOn} title="显示方式：行号、斑马纹、时间戳格式化、实时翻译" width={320}>
-                  <Switch checked={lineNo} onChange={(on) => void saveSettings({ detailLinesOff: !on })} label="行号" />
-                  <Switch checked={zebra} onChange={(on) => void saveSettings({ detailZebra: on })} label="斑马纹" hint="隔一行铺一层淡底色，看长内容时不容易串行" />
-                  <Switch checked={tsOn} onChange={(on) => void saveSettings({ detailTs: on })} label="时间戳格式化" hint="把内容里的时间戳换成年月日时分秒。秒、毫秒、微秒、纳秒的数字，常见写法的时间字符串都认；鼠标停上去能看到原值" />
-                  <Switch checked={transOn} onChange={(on) => void saveSettings({ detailTransOff: !on })} label="实时翻译" hint="格式化视图里每一行的内容后面跟着翻译规范里的中文名和含义，例如 // 机场状态: 空闲中。左右分栏对照的在“对比翻译”页签里" />
+                <Popover strong icon="highlighter" active={hlOn && highlights.length > 0} title="着色高亮：把指定的文字换成别的颜色，方便在一大段内容里一眼找到" width={360}>
+                  <Switch checked={hlOn} onChange={setHlOn} label="着色高亮" hint="只改文字的颜色，不铺底色。规则在下面，随设置保存" />
+                  {hlOn && <HighlightRules value={highlights} onChange={(next) => void saveSettings({ highlights: next })} />}
                 </Popover>
               )}
-              {/* 键名排序：内容本来的顺序，或者按名称升序、降序（格式化和翻译两个视图用） */}
-              <Select className="input input-sm detail-sort" title="字段名排序：按内容本来的顺序，或者按名称升序、降序。只换同一层里字段的先后" value={keySort} onChange={pickKeySort}>
-                <option value="default">不排序</option>
-                <option value="az">A→Z</option>
-                <option value="za">Z→A</option>
-              </Select>
-            </span>
-          )}
-          {/* 详情不够宽、一行放不下时从这里分成两行：上面是视图和展开，下面是查找到发送。够宽时它不占地方 */}
+          </span>
+          {/* 详情不够宽、一行放不下时从这里分成两行 */}
           <span className="tools-break" />
-          {canSearch && !finding && (
-            // 查找框收着的样子：还在查找中（有关键字）时亮着
-            <IconButton className="tool-strong" icon="search" active={find !== ''} title="查找（Ctrl+Shift+F）" onClick={() => setFinding(true)} />
+          {/* 字段对照表只在对比翻译里出现 */}
+          {view === 'trans' && specRows.length > 0 && (
+            <IconButton className="tool-strong" icon="list" active={tableOpen} title={`字段对照表：这个主题有 ${specRows.length} 个字段配了翻译`} onClick={() => setTableOpen(true)} />
           )}
-          {canSearch && finding && (
-            <div className="j-find">
+          {/* 右边这几个是一组（上一条下一条、复制、发送）：详情窄了要折行时整组一起折 */}
+          <span className="detail-actions">
+            <IconButton icon="arrowLeftSm" title="上一条消息" onClick={() => void stepMessage(-1)} />
+            <IconButton icon="arrowRightSm" title="下一条消息" onClick={() => void stepMessage(1)} />
+            {/* 复制内容：直接放剪贴板 */}
+            <IconButton icon="copy" title="复制这条消息的内容" onClick={() => void svc.ClipboardSetText(text)} />
+            <IconButton icon="send" title="用作发送内容：把这条消息的主题和内容填进发布抽屉" onClick={() => onReuse(info.topic, text, info.format === 'json' ? 'json' : 'text')} />
+          </span>
+        </div>
+      )}
+      <div className={'detail-body' + (view === 'trans' && info && bytes && tree ? ' is-split' : '')} ref={bodyRef} onScroll={onBodyScroll}>
+        {/* 查找框浮在内容框的右上角（2026-12-12 用户：不要放在工具栏挡别的按钮）。
+            零高度的一行 sticky：不占内容的位置，往下滚也一直贴在内容框顶上 */}
+        {canSearch && finding && (
+          <div className="j-find-float">
+              <div className="j-find">
               <Icon name="search" size={13} />
               <input
                 ref={findRef}
@@ -677,41 +727,8 @@ export function MessageDetail({ connId, node, latest, pinnedSeq, paused, onToggl
               )}
               <IconButton icon="close" title="关闭查找" onClick={() => (setFind(''), setFinding(false))} />
             </div>
-          )}
-          {/* 着色高亮挨着查找：都是找内容用的。规则放在它的弹出面板里，随设置保存 */}
-          {searchable && (
-            <Popover
-              strong
-              icon="highlighter"
-              active={hlOn && highlights.length > 0}
-              title="着色高亮：把指定的文字换成别的颜色，方便在一大段内容里一眼找到"
-              width={360}
-            >
-              <Switch checked={hlOn} onChange={setHlOn} label="着色高亮" hint="只改文字的颜色，不铺底色。规则在下面，随设置保存" />
-              {hlOn && <HighlightRules value={highlights} onChange={(next) => void saveSettings({ highlights: next })} />}
-            </Popover>
-          )}
-          {/* 翻译规范和字段对照表跟在查找、高亮后面（2026-12-11 用户：不要两边对齐——原来中间一个占位把这几颗顶到最右边，
-              折行的时候就和左边的按钮隔着一大段空白）。它们管的是“按什么翻译”，和看消息的操作分开 */}
-          {view === 'trans' && specRows.length > 0 && (
-            <IconButton className="tool-strong" icon="list" active={tableOpen} title={`字段对照表：这个主题有 ${specRows.length} 个字段配了翻译`} onClick={() => setTableOpen(true)} />
-          )}
-          {/* 右边这几个是一组（翻译规范、上一条下一条、编码、复制、发送）：详情窄了要折行时整组一起折，不会把一两个图标单独甩到下一行 */}
-          <span className="detail-actions">
-            <IconButton className="tool-strong" icon="gear" title="翻译规范：导入协议规范、管理规范库。规范是全局的，按主题匹配" onClick={() => onSpecs(topic)} />
-            <IconButton icon="arrowLeftSm" title="上一条消息" onClick={() => void stepMessage(-1)} />
-            <IconButton icon="arrowRightSm" title="下一条消息" onClick={() => void stepMessage(1)} />
-            <Select className="input input-sm" title="文本编码" value={encoding} onChange={(v) => setEncoding(v as Encoding)}>
-              <option value="utf-8">UTF-8</option>
-              <option value="gb18030">GB18030</option>
-            </Select>
-            {/* 复制内容：直接放剪贴板 */}
-            <IconButton icon="copy" title="复制这条消息的内容" onClick={() => void svc.ClipboardSetText(text)} />
-            <IconButton icon="send" title="用作发送内容：把这条消息的主题和内容填进发布抽屉" onClick={() => onReuse(info.topic, text, info.format === 'json' ? 'json' : 'text')} />
-          </span>
-        </div>
-      )}
-      <div className={'detail-body' + (view === 'trans' && info && bytes && tree ? ' is-split' : '')} ref={bodyRef}>
+          </div>
+        )}
         {info && model.truncated && <div className="j-note">内容太大，只列出了前 {MAX_ROWS} 行。把“展开”的层数调小一点，或者全部收起后再单独展开要看的部分。</div>}
         <MenuCtx.Provider value={openMenu}>{body}</MenuCtx.Provider>
       </div>
@@ -861,7 +878,10 @@ function valuesAt(v: JsonValue, segs: string[]): string[] {
 /** 把几个原值按对照表翻成含义，用顿号连起来。有一个对不上就记下来，界面上标成琥珀色。 */
 function translateValues(f: TransField, texts: string[]): { text: string; unmapped: boolean } {
   const values = f.values
-  if (!values || texts.length === 0) return { text: '', unmapped: false }
+  const unit = f.unit?.trim() ?? ''
+  if (texts.length === 0) return { text: '', unmapped: false }
+  // 只有单位没有对照表：原值后面带单位，和对比翻译、实时翻译一致
+  if (!values) return { text: unit ? texts.map((t) => t + ' ' + unit).join('、') : '', unmapped: false }
   let unmapped = false
   const out = texts.map((t) => {
     const hit = values[t]
@@ -873,6 +893,7 @@ function translateValues(f: TransField, texts: string[]): { text: string; unmapp
         if (k.trim() !== '' && !Number.isNaN(Number(k)) && String(Number(k)) === n && values[k]) return values[k] as string
       }
     }
+    if (unit) return t + ' ' + unit
     unmapped = true
     return '?' + t
   })
@@ -885,6 +906,8 @@ interface RowTrans {
   value: string
   /** 这个值在规范的对照表里没找到（显示成 ?原值），提醒用户规范还缺这一项。 */
   unmapped: boolean
+  /** 规范里这个字段的备注，鼠标停上去看。 */
+  desc: string
 }
 
 /** 按翻译规范算出一个字段名的翻译。路径用规范里的写法（见 specPath）。 */
@@ -897,9 +920,12 @@ function transValue(fields: Record<string, TransField | undefined> | null | unde
   const f = fields?.[specKey]
   const values = f?.values
   const name = f?.name?.trim() ?? ''
-  if (!values) return { name, value: '', unmapped: false }
+  // 数值的单位（2026-12-12 用户：规范要能带备注、单位）：对照表里没有的取值，原值后面带上单位，不算“没翻译”
+  const unit = f?.unit?.trim() ?? ''
+  const desc = f?.desc?.trim() ?? ''
   const raw = v === null ? 'null' : typeof v === 'object' ? JSON.stringify(v) : typeof v === 'string' ? v.trim() : String(v)
-  if (raw === '') return { name, value: '', unmapped: false }
+  if (raw === '') return { name, value: '', unmapped: false, desc }
+  if (!values) return { name, value: unit ? raw + ' ' + unit : '', unmapped: false, desc }
   let hit = values[raw]
   if ((hit === undefined || hit === '') && !Number.isNaN(Number(raw))) {
     // 规范里原值写的是数字、消息里是文本（或者反过来）时也能对上：01、1.0 和 1 当成同一个值
@@ -911,8 +937,8 @@ function transValue(fields: Record<string, TransField | undefined> | null | unde
       }
     }
   }
-  if (hit === undefined) return { name, value: '?' + raw, unmapped: true }
-  return { name, value: hit, unmapped: false }
+  if (hit === undefined) return { name, value: unit ? raw + ' ' + unit : '?' + raw, unmapped: !unit, desc }
+  return { name, value: hit, unmapped: false, desc }
 }
 
 /** DetailRow 是内容里的一行（格式化视图的、文本视图的都算）。 */
@@ -922,6 +948,10 @@ interface DetailRow {
   path: string
   /** 缩进几层：最外面一层键是 1，整个内容自己的括号是 0。 */
   depth: number
+  /** 这一行自己的括号用第几种层级色：同一层里的兄弟容器按先后轮换（2026-12-12 用户：同等级的括号也用不同颜色）。文本、对比视图的行没有。 */
+  tone?: number
+  /** 从外到内每条层级线的颜色序号，个数等于 depth-1。 */
+  tones?: number[]
   /** 键名的文字（已经带引号）；数组的元素、收尾的括号和文本视图的行没有。 */
   label: string
   /** head 是展开着的容器那一行（键名加开括号），close 是它收尾的括号那一行。 */
@@ -1009,42 +1039,54 @@ function buildTree(root: JsonValue, st: TreeState, find: string, rules: Highligh
     for (const m of row.textMarks) if (m.find) matches.push({ row: rows.length - 1, mark: m })
     for (const m of row.labelMarks) if (m.find) matches.push({ row: rows.length - 1, mark: m })
   }
-  const walk = (v: JsonValue, path: string, level: number, key: string | null, depth: number) => {
+  // guideTones 是从外到内各层容器的颜色序号（画在这一行左边的层级线就用它们）；sib 是这个容器在同一层兄弟容器里排第几。
+  // 容器的颜色按“层 + 兄弟序号”轮换：同一层的兄弟容器颜色各不相同，嵌套的也和上一层不一样（2026-12-12 用户：同等级的括号也用不同颜色）
+  const walk = (v: JsonValue, path: string, level: number, key: string | null, depth: number, guideTones: number[], sib = 0) => {
     if (truncated) return
     const label = key === null ? '' : JSON.stringify(key)
+    const ownTone = (depth + sib) % LEVEL_COLORS
     if (isPrimitive(v)) {
       // 时间戳换成 年-月-日 时:分:秒：数字的不带引号、字符串的带引号，看得出原来是哪一种
       const ts = fmtTs ? fmtTimestampValue(v) : null
-      push({ path, depth, label, kind: 'leaf', text: ts === null ? valueText(v) : typeof v === 'string' ? JSON.stringify(ts) : ts, value: v, time: ts !== null })
+      push({ path, depth, tone: ownTone, tones: guideTones, label, kind: 'leaf', text: ts === null ? valueText(v) : typeof v === 'string' ? JSON.stringify(ts) : ts, value: v, time: ts !== null })
       return
     }
     const isArray = Array.isArray(v)
     const count = isArray ? v.length : Object.keys(v).length
     if (count === 0) {
-      push({ path, depth, label, kind: 'empty', text: isArray ? '[]' : '{}', value: v })
+      push({ path, depth, tone: ownTone, tones: guideTones, label, kind: 'empty', text: isArray ? '[]' : '{}', value: v })
       return
     }
     // 项数太多的先收成一行：一个几千项的数组展开会把界面拖住。点一下才全部列出
     const big = count > MAX_ITEMS && !st.showAll.has(path)
     const open = isOpen(path, level) && !big
     if (!open) {
-      push({ path, depth, label, kind: 'inline', text: inlineText(v, fmtTs, sort), count, big, value: v })
+      push({ path, depth, tone: ownTone, tones: guideTones, label, kind: 'inline', text: inlineText(v, fmtTs, sort), count, big, value: v })
       return
     }
     // 开括号跟着键名在同一行，项数写在括号后面当提示
-    push({ path, depth, label, kind: 'head', text: '', count, open: true, value: v })
+    push({ path, depth, tone: ownTone, tones: guideTones, label, kind: 'head', text: '', count, open: true, value: v })
     const childLevel = key !== null ? level + 1 : level
+    // 整个内容自己的括号（depth 0）下面不画线，所以它的颜色不进 guideTones
+    const childTones = depth >= 1 ? [...guideTones, ownTone] : guideTones
+    let childSib = 0
     if (isArray) {
-      for (let i = 0; i < v.length && !truncated; i++) walk(v[i], `${path}[${i}]`, childLevel, null, depth + 1)
+      for (let i = 0; i < v.length && !truncated; i++) {
+        const val = v[i]
+        if (!isPrimitive(val)) childSib++
+        walk(val, `${path}[${i}]`, childLevel, null, depth + 1, childTones, childSib - 1)
+      }
     } else {
       for (const k of sortedKeys(v as { [k: string]: JsonValue }, sort)) {
         if (truncated) break
-        walk((v as { [k: string]: JsonValue })[k], path === '$' ? k : `${path}.${k}`, childLevel, k, depth + 1)
+        const val = (v as { [k: string]: JsonValue })[k]
+        if (!isPrimitive(val)) childSib++
+        walk(val, path === '$' ? k : `${path}.${k}`, childLevel, k, depth + 1, childTones, childSib - 1)
       }
     }
-    if (!truncated) push({ path, depth, label: '', kind: 'close', text: isArray ? ']' : '}', value: v })
+    if (!truncated) push({ path, depth, tone: ownTone, tones: guideTones, label: '', kind: 'close', text: isArray ? ']' : '}', value: v })
   }
-  walk(root, '$', 0, null, 0)
+  walk(root, '$', 0, null, 0, [])
   return { rows, matches, truncated }
 }
 
@@ -1101,6 +1143,8 @@ interface TransRow {
   value: string
   /** 这个取值在规范的对照表里没找到（显示成 ?原值），提醒用户规范还缺这一项。 */
   unmapped: boolean
+  /** 规范里这个字段的备注，鼠标停在中文名或者注释上看。 */
+  desc: string
   labelMarks: Mark[]
   textMarks: Mark[]
 }
@@ -1120,6 +1164,7 @@ function buildTrans(rows: DetailRow[], fields: Record<string, TransField | undef
       keyRaw: r.label !== '' && name === '',
       value: tv?.value ?? '',
       unmapped: !!tv?.unmapped,
+      desc: tv?.desc ?? (key ? (fields?.[key]?.desc?.trim() ?? '') : ''),
       labelMarks: [],
       textMarks: [],
     }
@@ -1151,15 +1196,10 @@ interface RowsProps {
   onStat: (path: string) => void
 }
 
-/** 层级线的画法：count 条线，每条一个 1 像素宽的色条，第 k 条在 k×14 像素处。一条线一种颜色——第 k 条线是“第 k+1 层的容器”下面的线，
- *  用那一层的层级色（和主题树的层级色同一套，2026-12-11 用户）；容器自己的括号也是这个颜色。 */
-function guideLayers(count: number): string {
-  const layers: string[] = []
-  for (let k = 0; k < count; k++) {
-    const c = levelVar(k + 1)
-    layers.push(`linear-gradient(${c}, ${c}) ${k * 14}px 0 / 1px 100% no-repeat`)
-  }
-  return layers.join(', ')
+/** 层级线的画法：tones 里一个序号一条线，每条一个 1 像素宽的色条，第 k 条在 k×14 像素处。
+ *  一条线一种颜色：这条线是它上面那个容器下面的线，用那个容器的颜色——同一层的兄弟容器颜色各不相同（2026-12-12 用户）。 */
+function guideLayers(tones: number[]): string {
+  return tones.map((t, k) => `linear-gradient(${levelVar(t)}, ${levelVar(t)}) ${k * 14}px 0 / 1px 100% no-repeat`).join(', ')
 }
 
 /** TreeRows 画出内容树的各行（文本视图的各行、对比翻译页签右栏的各行也走这里）。隔行铺底色；最左边一栏是加入统计、行号和展开的箭头，
@@ -1182,12 +1222,15 @@ function TreeRows({ model, view, lineNo, zebra, trans, inlineTrans, cur, curRow,
         // 值和容器能拿去统计；收尾的括号、文本视图的行不行。翻译栏里不放这个按钮，位置照留，两栏的内容才对得齐
         const canStat = !trans && r.path !== '' && r.kind !== 'plain' && r.kind !== 'close'
         const t = trans?.[i]
+        // 这一行自己的括号和左边各条层级线用哪几种颜色。文本、对比视图的行没有记，按层数退回去
+        const tones = r.tones ?? Array.from({ length: Math.max(0, r.depth - 1) }, (_, k) => k + 1)
+        const ownTone = r.tone ?? r.depth
         // 键名：原始栏是带引号的原字段名，点一下复制路径、右键有菜单；翻译栏是规范里的中文名（没配的写原字段名，淡一些）
         const keyNode =
           r.label === ''
             ? null
             : trans ? (
-                <span className={'j-key' + (t && t.keyRaw ? ' is-raw' : '')} title={r.path} onClick={() => void svc.ClipboardSetText(r.path)}>
+                <span className={'j-key' + (t && t.keyRaw ? ' is-raw' : '')} title={t?.desc ? `${t.desc}\n${r.path}` : r.path} onClick={() => void svc.ClipboardSetText(r.path)}>
                   <Marked text={t ? t.key : r.label} marks={t?.labelMarks ?? []} current={hit ? cur.mark : undefined} />
                 </span>
               ) : (
@@ -1207,13 +1250,18 @@ function TreeRows({ model, view, lineNo, zebra, trans, inlineTrans, cur, curRow,
           )
         // 实时翻译的注释：跟在内容后面，写成 // 中文名: 含义。只给配了中文名的行；取值在对照表里对不上时注释是琥珀色的，提醒规范还缺这一项
         const it = inlineTrans?.[i]
+        // 只写了单位、没写中文名的字段也要出注释（用原字段名），不然实时翻译里看不到单位
         const note =
-          it && !it.keyRaw && it.key !== ''
+          it && it.key !== '' && (it.value !== '' || !it.keyRaw)
             ? it.value !== ''
               ? `${it.key}: ${it.value}`
               : it.key
             : ''
-        const transNote = note ? <span className={'j-trans-note' + (it?.unmapped ? ' is-unmapped' : '')}>{note}</span> : null
+        const transNote = note ? (
+          <span className={'j-trans-note' + (it?.unmapped ? ' is-unmapped' : '')} title={it?.desc || undefined}>
+            {note}
+          </span>
+        ) : null
         // 键名后面的那一段：值、开括号和项数、收成一行的内容
         const valuePart = (
           <>
@@ -1221,7 +1269,7 @@ function TreeRows({ model, view, lineNo, zebra, trans, inlineTrans, cur, curRow,
             {r.kind === 'empty' && <span className="j-punct">{r.text}</span>}
             {r.kind === 'head' && (
               <>
-                <span className="j-brace" style={{ color: levelVar(r.depth) }}>{Array.isArray(r.value) ? '[' : '{'}</span>
+                <span className="j-brace" style={{ color: levelVar(ownTone) }}>{Array.isArray(r.value) ? '[' : '{'}</span>
                 <span className="j-count">{fmtCount(r.count ?? 0)}</span>
               </>
             )}
@@ -1290,9 +1338,9 @@ function TreeRows({ model, view, lineNo, zebra, trans, inlineTrans, cur, curRow,
             {/* 层级线：这一行上面每两层之间一条，画在上一层内容和这一层内容的正中间，上下行连起来，看得出哪几行是同一个键下面的。
                 深度是 d 的行画 d-1 条（第二层 1 条、第三层 2 条）。宽度按 (d-2)×14+1 给：再宽 1 像素，渐变就会多画一条，正好压在这一行自己文字的第一个字符上。
                 它是这一行的直接子元素、上下撑满，行高有一点出入（21 或 22 像素）时线也不会断开；画在文字的下面，折行以后的文字压过它 */}
-            {r.depth > 1 && <i className="j-guides" style={{ left: pad + 21, width: (r.depth - 2) * 14 + 1, background: guideLayers(r.depth - 1) }} />}
+            {r.depth > 1 && <i className="j-guides" style={{ left: pad + 21, width: (r.depth - 2) * 14 + 1, background: guideLayers(tones) }} />}
             {/* 收尾的括号自己占一行，和开括号缩进相同 */}
-            {r.kind === 'close' && <span className="j-brace" style={{ color: levelVar(r.depth) }}>{r.text}</span>}
+            {r.kind === 'close' && <span className="j-brace" style={{ color: levelVar(ownTone) }}>{r.text}</span>}
             {/* 没有键名的行：最外面一层的括号、数组里的一项。只有括号、值，或者收成一行的内容 */}
             {r.kind !== 'close' && r.kind !== 'plain' && r.label === '' && valuePart}
             {/* 有键名的行：键名、冒号、后面的内容，都是行内元素。换行以后的文字靠这一行的左内边距对齐到值的开头 */}

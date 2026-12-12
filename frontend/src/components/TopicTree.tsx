@@ -6,7 +6,7 @@ import { memo, useEffect, useMemo, useRef, useState, type KeyboardEvent } from '
 import { useVirtualizer } from '@tanstack/react-virtual'
 import { errMsg, svc } from '../api'
 import { fmtNum, fmtRate } from '../format'
-import { useStore } from '../store'
+import { useRefreshMs, useStore } from '../store'
 import { levelColor, useTree } from '../tree'
 import { isCompact, treeRowHeights } from '../density'
 import { branchFilter, leafOf, type NodeInfo, type Settings } from '../types'
@@ -75,7 +75,9 @@ export const TopicTree = memo(function TopicTree({
   onExport, onClearBranch, onShowMessages, onRecord, onClearRetain, onRatesChanged, treeQuery, onScope, onSubscribe,
 }: Props) {
   const model = useTree(connId)
-  const refreshMs = useStore((s) => s.settings?.uiRefreshMs ?? 250)
+  const refreshMs = useRefreshMs(connId)
+  // 实时动态展示（设置 → 性能）：关着时不统计各主题的速率
+  const liveShow = useStore((s) => s.settings?.liveShow ?? false)
   const hideSys = useStore((s) => s.settings?.hideSysTopics ?? false)
   const theme = useStore((s) => s.theme)
   const palette = useStore((s) => s.palette)
@@ -105,6 +107,15 @@ export const TopicTree = memo(function TopicTree({
   // 正在取变化摘要的那一批流水号，上一批没回来之前不发新的
   const searching = query.trim() !== ''
   const rowH = last ? heights.two : heights.one
+
+  // 抽屉关掉（或者换了连接）之后告诉桌面端：界面上不再显示任何节点，不用再记着它们等刷新
+  // （2026-12-12 用户：关着的模块不要后台处理）。重新打开时把展开着的节点重新登记一遍，
+  // 不然树模型还在、子节点都“取过”，桌面端那边却已经清空，计数和最新消息就不刷新了
+  useEffect(() => {
+    model.rewatch()
+    return () => void svc.TreeUnwatchAll(connId).catch(() => undefined)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [connId])
 
   // 轮询桌面端：补取展开节点的子节点，刷新有变化的节点，再取回收藏主题的状态。按设置的刷新间隔来。
   useEffect(() => {
@@ -438,7 +449,7 @@ export const TopicTree = memo(function TopicTree({
           width={270}
         >
           <Switch checked={counts} onChange={(on) => saveSetting({ treeCounts: on })} label="消息数" hint="每个主题收到了多少条" />
-          <Switch checked={rates} onChange={(on) => void toggleRates(on)} label="频率" hint="最近的速率。主题多、消息密时很占处理器，看完记得关" />
+          <Switch checked={rates} disabled={!liveShow} onChange={(on) => void toggleRates(on)} label="频率" hint={liveShow ? '最近的速率。主题多、消息密时很占处理器，看完记得关' : '要先在 设置 → 性能 里打开“实时动态展示”'} />
           <Switch checked={last} onChange={(on) => saveSetting({ treeLast: on })} label="最新消息" hint="每一行下面显示名下最新的一条消息" />
           <Switch checked={!hideSys} onChange={(on) => saveSetting({ hideSysTopics: !on })} label="系统主题" hint="$ 开头的主题，是 Broker 自己的状态消息" />
         </Popover>

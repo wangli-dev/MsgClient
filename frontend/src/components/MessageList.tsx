@@ -3,11 +3,12 @@
 // 默认最新的排在最上面（时间倒序），这几样显示方式都能改，改了记下来：顺序、显示不显示主题、显示不显示内容、字号、内容的长度、要不要悬浮预览。
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { useVirtualizer } from '@tanstack/react-virtual'
-import { loadPayload, svc } from '../api'
+import { loadPayload, loadTexts, svc } from '../api'
 import { UI_BASE_FONT, msgBodyLineHeight, msgHeadHeight } from '../density'
 import { decodeText, fmtClock, fmtNum, fmtRate } from '../format'
-import { useStore } from '../store'
-import { MSG_FIELDS, type MessageInfo, type NodeInfo } from '../types'
+import { useRefreshMs, useStore } from '../store'
+import { MSG_FIELDS, type MessageInfo, type MsgFieldRule, type NodeInfo } from '../types'
+import { topicMatch, topicSpecificity } from '../mqtt'
 import { TopicPath } from './bits'
 import { Icon } from './Icon'
 import { Select, ContextMenu, CopyButton, IconButton, Menu, Popover, Switch, type MenuItem } from './ui'
@@ -25,12 +26,11 @@ interface Props {
   onSelect: (seq: number) => void
   /** 用户要把一条消息的主题和内容填进发布表单。 */
   onReuse: (topic: string, text: string, format: string) => void
-  /** 清空当前选中主题（含下级）的消息，和主题树右键菜单里的“清空这个分支的消息”是同一件事。 */
-  onClear: () => void
 }
 
-/** 列表里最多留多少条，超过后最早的被挤出去。活跃主题的新消息不断追加，封在这里才不会越堆越多（2026-12-10 用户：最多 100 条）。 */
-const MAX_ITEMS = 100
+/** 列表里最多留多少条，超过后最早的被挤出去。活跃主题的新消息不断追加，封在这里才不会越堆越多
+ *  （2026-12-10 用户：最多 100 条；2026-12-12 用户：性能优先，改成 50 条）。 */
+const MAX_ITEMS = 50
 
 /** 消息的方向筛选。只画箭头，收起来是个不带边框的小菜单（2026-12-11 用户：顶部的按钮只要图标、挨紧一点，省出地方显示主题）。 */
 const DIRS: { id: Direction; label: string; icon: string }[] = [
@@ -38,11 +38,12 @@ const DIRS: { id: Direction; label: string; icon: string }[] = [
   { id: 'in', label: '只看收到的', icon: 'arrowDown' },
   { id: 'out', label: '只看本机发出的', icon: 'arrowUp' },
 ]
-/** 一屏先取多少条历史：默认最新的 100 条，“加载更早”每次再往前翻 100 条，不一次把几千条全搬进界面。 */
-const PAGE_SIZE = 100
+/** 一屏先取多少条历史：默认最新的 50 条，“加载更早”每次再往前翻 50 条，不一次把几千条全搬进界面。 */
+const PAGE_SIZE = 50
 /** 字号能选的范围。 */
-/** 空列表的一个固定引用：设置里没有这一项时用它，免得每次渲染都造一个新的。 */
+/** 空列表的固定引用：设置里没有这一项时用它，免得每次渲染都造一个新的。 */
 const EMPTY: string[] = []
+const EMPTY_RULES: MsgFieldRule[] = []
 
 /** 消息按方向筛选：全部、只看收到的、只看本机发出去的。 */
 type Direction = 'all' | 'in' | 'out'
@@ -90,8 +91,8 @@ function topicDiffText(topic: string, selected: string): string {
   return rest === '' ? '(本级)' : `~/${rest}`
 }
 
-export const MessageList = memo(function MessageList({ connId, node, selectedSeq, rates, onClose, onSelect, onReuse, onClear }: Props) {
-  const refreshMs = useStore((s) => s.settings?.uiRefreshMs ?? 250)
+export const MessageList = memo(function MessageList({ connId, node, selectedSeq, rates, onClose, onSelect, onReuse }: Props) {
+  const refreshMs = useRefreshMs(connId)
   const desc = useStore((s) => s.settings?.msgDesc ?? true)
   const showContent = useStore((s) => s.settings?.msgContent ?? true)
   const density = useStore((s) => s.density)
@@ -107,8 +108,31 @@ export const MessageList = memo(function MessageList({ connId, node, selectedSeq
   // 组件就会一遍遍地重渲染（在渲染里触发更新，React 直接报错 #185 把界面换成错误页）。先取设置对象，再从它上面读
   const settings = useStore((s) => s.settings)
   const hidden: readonly string[] = settings?.msgFields ?? EMPTY
-  const pickMode = settings?.msgPickMode ?? 'off'
-  const pickList: readonly string[] = settings?.msgPick ?? EMPTY
+  // 内容字段的过滤按“连接 + 主题”记（2026-12-12 用户：加了要自动保存，下次打开这条连接还看得到）。
+  // 这个主题记过就用它自己的；没记过用全局的默认值（MsgPickMode、MsgPick）
+  const topicFull = node?.full ?? ''
+  const rules: readonly MsgFieldRule[] = settings?.msgRules ?? EMPTY_RULES
+  // 管当前主题的规则：主题范围可以写通配符（+ / #）。几条都匹配时挑最具体的，一样具体时后记的为准
+  const ownRule = useMemo(() => {
+    let best: MsgFieldRule | null = null
+    let bestScore = -1
+    for (const r of rules) {
+      if (r.conn !== connId || !topicMatch(r.topic, topicFull)) continue
+      const score = r.topic === topicFull ? 100000 : topicSpecificity(r.topic)
+      if (score >= bestScore) {
+        best = r
+        bestScore = score
+      }
+    }
+    return best
+  }, [rules, connId, topicFull])
+  // 面板里先选了模式、还没勾字段时的临时状态：不写盘（没有字段的记录后端会丢掉），
+  // 但下拉框要停在用户选的模式上、字段列表要出来让人勾（2026-12-13 用户：排除选中点了没反应）
+  const [modeDraft, setModeDraft] = useState<'off' | 'pick' | 'hide' | null>(null)
+  useEffect(() => setModeDraft(null), [connId, topicFull])
+  const pickMode = modeDraft ?? ownRule?.mode ?? settings?.msgPickMode ?? 'off'
+  // 记了“不过滤”的主题就是不过滤，不再落回全局默认或通配符规则（2026-12-13 复查抓出）
+  const pickList: readonly string[] = ownRule ? (ownRule.mode === 'off' ? EMPTY : (ownRule.paths ?? EMPTY)) : (settings?.msgPick ?? EMPTY)
   const noTime = hidden.includes('time')
   const noGap = hidden.includes('gap')
   const noTags = hidden.includes('tags')
@@ -122,8 +146,8 @@ export const MessageList = memo(function MessageList({ connId, node, selectedSeq
   const pickModeTyped = pickMode === 'pick' || pickMode === 'hide' ? pickMode : 'off'
   // 按到达的先后排着（旧的在前），显示时再按顺序设置决定要不要倒过来
   const [items, setItems] = useState<MessageInfo[]>([])
-  // 给“显示方式”里挑字段用的：最新 200 条消息的预览。按消息的流水号记下来，消息没变就不重新造数组
-  const fieldPreviews = useMemo(() => items.slice(-200).map((m) => m.preview), [items.length, items[items.length - 1]?.seq])
+  // “显示方式”里“内容里的字段”那一块正开着：开着时要把最近一些消息的完整内容取回来，从里面认出有哪些字段
+  const [fieldsOpen, setFieldsOpen] = useState(false)
   const [paused, setPaused] = useState(false)
   const [filter, setFilter] = useState('')
   const [dir, setDir] = useState<Direction>('all')
@@ -181,24 +205,17 @@ export const MessageList = memo(function MessageList({ connId, node, selectedSeq
   const loadOlder = async () => {
     const el = parentRef.current
     if (!node || loadingMore || items.length === 0) return
+    const g = gen.current
     setLoadingMore(true)
-    const beforeTop = el?.scrollTop ?? 0
     try {
       const page = await svc.MessagesBefore(connId, node.id, items[0].seq, PAGE_SIZE)
+      if (g !== gen.current) return
       const got = page.items ?? []
       if (got.length === 0) {
         setNoMore(true)
         return
       }
-      prepended.current += got.length
-      loadedMore.current += got.length
-      setItems((old) => got.concat(old))
-      if (!desc && el) {
-        const added = got.length
-        window.requestAnimationFrame(() => {
-          el.scrollTop = beforeTop + added * ROW
-        })
-      }
+      prepend(got, el)
     } catch {
       toast('加载更早的消息失败，它们可能已经被淘汰出历史', 'error')
     } finally {
@@ -284,7 +301,7 @@ export const MessageList = memo(function MessageList({ connId, node, selectedSeq
     // 每敲一个字就查一遍太费，停一下再查
     const t = window.setTimeout(() => {
       svc
-        .MatchMessages(connId, items.map((m) => m.seq), query)
+        .MatchMessages(connId, items.slice(-2000).map((m) => m.seq).reverse(), query)
         .then((list) => {
           if (g !== matchGen.current) return
           setFieldHits(new Map((list ?? []).map((x) => [x.seq, x.snippet])))
@@ -295,6 +312,51 @@ export const MessageList = memo(function MessageList({ connId, node, selectedSeq
     }, 180)
     return () => window.clearTimeout(t)
   }, [connId, filter, items])
+
+  // 给“显示方式”里认字段用的：手上那几条消息的完整内容（接口取回来的文字），按取回的先后
+  const fieldTexts = useMemo(() => [...fullTexts.values()].slice(-40), [fullTexts])
+
+  /** 改这个主题的内容字段过滤：记到这个主题自己名下（下次打开这条连接还看得到），同时当成以后新打开的主题的默认值。
+   *  改完立刻存盘。 */
+  const savePick = (mode: 'off' | 'pick' | 'hide', list: string[], pattern?: string) => {
+    const st = useStore.getState().settings
+    if (!st) return
+    const pat = (pattern ?? ownRule?.topic ?? topicFull).trim()
+    const rest = (st.msgRules ?? []).filter((r) => !(r.conn === connId && r.topic === pat))
+    // 不过滤、也没选字段：这条范围不用留记录。只记这条范围，不动全局默认——
+    // 在一个主题上排除字段不该悄悄改掉别的主题的显示（复查 2026-12-12 指出）
+    // “不过滤”也留一条记录（墓碑）：不然盖不住全局默认和通配符规则，用户在这个主题上关不掉过滤
+    const msgRules = [...rest, { conn: connId, topic: pat, mode, paths: mode === 'off' ? [] : list }]
+    void saveSettings({ msgRules })
+  }
+
+  /** 把当前这套过滤设成“没单独设置过的主题”的默认值。显式点才改全局。 */
+  const savePickAsDefault = () => {
+    void saveSettings({ msgPickMode: pickModeTyped, msgPick: [...pickList] })
+  }
+
+  // 筛过的内容按“流水号 + 模式 + 字段”记一份：同一条消息在同一种筛法下只解析一次，
+  // 别的状态变化引起的重画不再重复解析（2026-12-12 用户：性能优先）
+  const filteredCache = useRef(new Map<string, string>())
+  const filteredBytes = useRef(0)
+  const filterKey = `${fieldMode}|${pickList.join(',')}`
+  const filteredText = (seq: number, text: string): string => {
+    if (fieldMode === 'off') return text
+    const key = `${seq}|${filterKey}`
+    const hit = filteredCache.current.get(key)
+    if (hit !== undefined) return hit
+    const out = filterPreview(text)
+    // 按字节限（4MB）：每条可能是几百 KB 的完整内容，按条数限会撑爆 V8 上限
+    filteredCache.current.set(key, out)
+    filteredBytes.current += out.length
+    while (filteredBytes.current > 4 * 1024 * 1024) {
+      const oldest = filteredCache.current.keys().next().value
+      if (oldest === undefined) break
+      filteredBytes.current -= filteredCache.current.get(oldest)?.length ?? 0
+      filteredCache.current.delete(oldest)
+    }
+    return out
+  }
 
   /** 按内容字段的过滤设置处理一段预览文本：mode 是 pick 时只留下选中的字段，hide 时去掉选中的字段。
    *  内容看着是 JSON 才动手（和发送框的着色判断同一套思路），不是 JSON 原样返回。 */
@@ -369,39 +431,54 @@ export const MessageList = memo(function MessageList({ connId, node, selectedSeq
   })
   const virtualItems = virtualizer.getVirtualItems()
 
-  // 显示全部内容时，给看得见的那几行取回完整载荷，取回来之后虚拟列表自己会重新量高度
+  // 要看完整内容的几种情况，都只给看得见的那几行取（一批一次取回）：“全部”行数、内容按字段筛、
+  // “显示方式”里的字段那一块开着（这时再带上最新的几十条，用来认字段）。取回来之后虚拟列表自己会重新量高度。
+  // 按字段筛必须看完整的文字：列表里带的缩略内容只有前 240 个字符，长一点的内容解析不出字段，筛不动（2026-12-12 用户：字段排除不起作用）
+  const needTexts = allContent || fieldMode !== 'off' || fieldsOpen
   useEffect(() => {
-    if (!allContent) return
-    const need = virtualItems.map((v) => shown[v.index]).filter((m): m is MessageInfo => !!m && !fullTexts.has(m.seq))
-    if (need.length === 0) return
+    if (!needTexts) return
+    const want = virtualItems.map((v) => shown[v.index]).filter((m): m is MessageInfo => !!m && !fullTexts.has(m.seq))
+    // 只是打开“显示方式”看看顺序、行数时不必取完整内容；配了过滤才多取最新几十条用来认字段
+    if (fieldsOpen && pickModeTyped !== 'off') {
+      for (let i = items.length - 1; i >= 0 && i >= items.length - 40; i--) {
+        const m = items[i]
+        if (!fullTexts.has(m.seq) && !want.includes(m)) want.push(m)
+      }
+    }
+    if (want.length === 0) return
     let cancelled = false
-    void Promise.all(
-      need.map((m) =>
-        loadPayload(connId, m.seq)
-          .then((bytes) => [m.seq, decodeText(bytes, 'utf-8')] as const)
-          .catch(() => null),
-      ),
-    ).then((got) => {
-      if (cancelled) return
-      const add = got.filter((x): x is readonly [number, string] => !!x)
-      if (add.length === 0) return
-      setFullTexts((old) => {
-        const next = new Map(old)
-        for (const [seq, text] of add) next.set(seq, text)
-        // 只留最近取回的几百条：内容可能很长，一路滚下去不能都攒在手里
-        while (next.size > 400) {
-          const oldest = next.keys().next().value
-          if (oldest === undefined) break
-          next.delete(oldest)
-        }
-        return next
+    void loadTexts(connId, want.map((m) => m.seq))
+      .then((got) => {
+        if (cancelled || got.size === 0) return
+        setFullTexts((old) => {
+          const next = new Map(old)
+          for (const [seq, text] of got) next.set(seq, text)
+          // 只留最近取回的几百条、总量不超过 4MB：内容可能很长，一路滚下去不能都攒在手里
+          let bytes = 0
+          for (const t of next.values()) bytes += t.length
+          const visible = new Set(virtualItems.map((v) => shown[v.index]?.seq))
+          while (next.size > 400 || bytes > 4 * 1024 * 1024) {
+            // 看得见的行不挤掉：挤掉了又不会重取，会退回到 240 字符的缩略内容
+            let oldest: number | undefined
+            for (const k of next.keys()) {
+              if (!visible.has(k)) {
+                oldest = k
+                break
+              }
+            }
+            if (oldest === undefined) break
+            bytes -= next.get(oldest)?.length ?? 0
+            next.delete(oldest)
+          }
+          return next
+        })
       })
-    })
+      .catch(() => undefined)
     return () => {
       cancelled = true
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [allContent, virtualItems.map((v) => shown[v.index]?.seq).join(',')])
+  }, [needTexts, fieldsOpen, virtualItems.map((v) => shown[v.index]?.seq).join(',')])
 
   // 字号或者“显示内容”变了，行高跟着变，让虚拟列表按新的行高重新量一遍
   useLayoutEffect(() => {
@@ -495,6 +572,62 @@ export const MessageList = memo(function MessageList({ connId, node, selectedSeq
   // 还有多少更早的消息没加载：用这个主题名下（含下级）的总条数减去手上的估算。
   // 历史可能已经被淘汰，所以只是个约数；真取回来是空的就当作翻到最早了
   const olderLeft = node ? Math.max(0, node.total - items.length) : 0
+  /** 一次把这个主题名下存着的历史都接上（最多一万条，再早的继续用“加载更早”）。 */
+  /** 把一批更早的消息接到旧的一头；正序时按实际高度差补滚动位置（行高不统一，不能按条数估）。 */
+  const prepend = (got: MessageInfo[], el: HTMLDivElement | null) => {
+    prepended.current += got.length
+    loadedMore.current += got.length
+    // 跟着最新走的人不要补：补了会把人从底部拽走
+    const follow = stick.current
+    const h0 = el?.scrollHeight ?? 0
+    const t0 = el?.scrollTop ?? 0
+    setItems((old) => got.concat(old))
+    if (!desc && el && !follow) {
+      window.requestAnimationFrame(() => {
+        el.scrollTop = t0 + (el.scrollHeight - h0)
+      })
+    }
+  }
+
+  const loadAll = async () => {
+    const el = parentRef.current
+    if (!node || loadingMore || items.length === 0) return
+    const g = gen.current
+    setLoadingMore(true)
+    try {
+      let before = items[0].seq
+      let acc: MessageInfo[] = []
+      let capped = false
+      for (;;) {
+        const page = await svc.MessagesBefore(connId, node.id, before, 500)
+        if (g !== gen.current) return
+        const got = page.items ?? []
+        if (got.length === 0) {
+          setNoMore(true)
+          break
+        }
+        acc = got.concat(acc)
+        before = got[0].seq
+        if (got.length < 500) {
+          setNoMore(true)
+        }
+        if (acc.length >= 10000) {
+          capped = acc.length > 10000
+          acc = acc.slice(acc.length - 10000)
+          break
+        }
+        if (got.length < 500) break
+      }
+      if (g !== gen.current) return
+      if (acc.length > 0) prepend(acc, el)
+      if (capped) toast('一次最多加载一万条，更早的再用“加载更早”翻')
+    } catch {
+      toast('加载全部消息失败，它们可能已经被淘汰出历史', 'error')
+    } finally {
+      setLoadingMore(false)
+    }
+  }
+
   const canMore = !!node && items.length > 0 && !noMore && olderLeft > 0
 
   /** 翻页条：放在滚动区内部更早的那一头（倒序在下、正序在上），跟着内容滚，
@@ -502,10 +635,16 @@ export const MessageList = memo(function MessageList({ connId, node, selectedSeq
   const moreBar = (
     <div className="msg-more msg-more-in">
       {canMore ? (
-        <button type="button" className="btn" disabled={loadingMore} onClick={() => void loadOlder()}>
-          <Icon name={desc ? 'arrowUp' : 'arrowDown'} size={13} />
-          {loadingMore ? '加载中…' : `加载更早的消息（约还有 ${fmtNum(olderLeft)} 条）`}
-        </button>
+        <>
+          <button type="button" className="btn" disabled={loadingMore} onClick={() => void loadOlder()}>
+            <Icon name={desc ? 'arrowUp' : 'arrowDown'} size={13} />
+            {loadingMore ? '加载中…' : `加载更早的消息（约还有 ${fmtNum(olderLeft)} 条）`}
+          </button>
+          <button type="button" className="btn" disabled={loadingMore} title="把这个主题名下存着的历史一次都接上（最多一万条）" onClick={() => void loadAll()}>
+            <Icon name="expandAll" size={13} />
+            加载全部
+          </button>
+        </>
       ) : (
         node && <span className="muted small">已经是这个主题最早的消息了</span>
       )}
@@ -529,7 +668,8 @@ export const MessageList = memo(function MessageList({ connId, node, selectedSeq
           icon="eye"
           title="显示方式：顺序、字段、内容、字号、内容行数"
           active={!desc || !showContent || msgLines !== 2 || hidden.length > 0 || fieldMode !== 'off'}
-          width={300}
+          width={340}
+          onOpenChange={setFieldsOpen}
         >
           <Switch checked={desc} onChange={(on) => void saveSettings({ msgDesc: on })} label="时间倒序" hint="最新的排在最上面；关掉就是最新的在最下面" />
           <Switch checked={showContent} onChange={(on) => void saveSettings({ msgContent: on })} label="消息内容" hint="每一行显示内容的前一段" />
@@ -569,9 +709,29 @@ export const MessageList = memo(function MessageList({ connId, node, selectedSeq
               )
             })}
           </div>
-          <ContentFields mode={pickModeTyped} pick={pickList} previews={fieldPreviews} onChange={(mode, list) => void saveSettings({ msgPickMode: mode, msgPick: list })} />
+          <ContentFields
+            mode={pickModeTyped}
+            pick={pickList}
+            texts={fieldTexts}
+            rules={rules}
+            connId={connId}
+            topic={topicFull}
+            ruleTopic={ownRule?.topic ?? topicFull}
+            onApply={(r) => {
+              setModeDraft(null)
+              savePick(r.mode === 'pick' ? 'pick' : 'hide', [...(r.paths ?? [])], topicFull)
+            }}
+            onChange={(m, list, pat) => {
+              // 先选模式、还没勾字段：模式只留在面板里（没有字段的记录存不住），勾了字段才落盘
+              setModeDraft(list.length === 0 ? m : null)
+              savePick(m, list, pat)
+            }}
+            onMakeDefault={savePickAsDefault}
+            globalMode={settings?.msgPickMode ?? 'off'}
+            globalCount={settings?.msgPick?.length ?? 0}
+          />
         </Popover>
-          {/* 速率：这个主题最近每秒几条，不到 0.5 条不显示。条数不显示（列表最多 100 条，“100”没有信息量） */}
+          {/* 速率：这个主题最近每秒几条，不到 0.5 条不显示。条数不显示（列表最多 50 条，“50”没有信息量） */}
           {rates && node && node.rate >= 0.5 && <span className="rate" title="这个主题最近的速率">{fmtRate(node.rate)}</span>}
         </div>
         {/* 第二行：关键字过滤框，后面紧跟暂停刷新、清空、方向（2026-12-11 用户）。这一行不折行，过滤框跟着面板伸缩 */}
@@ -590,7 +750,6 @@ export const MessageList = memo(function MessageList({ connId, node, selectedSeq
             {filter && <IconButton icon="close" title="清除" onClick={() => setFilter('')} />}
           </div>
           <IconButton icon={paused ? 'play' : 'pause'} active={paused} title={paused ? '继续接收新消息' : '暂停刷新，方便往上翻看'} onClick={() => setPaused((p) => !p)} />
-          <IconButton icon="broom" title="清空这个主题的消息" disabled={!node || node.total === 0} onClick={onClear} />
           <Menu chip icon={DIRS.find((d) => d.id === dir)?.icon ?? 'arrowsBoth'} title="显示哪些消息：全部、只显示收到的、只显示本机发出的">
             {DIRS.map((d) => (
               <button key={d.id} type="button" className={dir === d.id ? 'is-checked' : ''} onClick={() => setDir(d.id)}>
@@ -624,7 +783,14 @@ export const MessageList = memo(function MessageList({ connId, node, selectedSeq
           {virtualItems.map((row) => {
             const m = shown[row.index]
             // 完整内容里命中时用桌面端给的那一段，命中处才看得见；否则显示缩略内容
-            const body = showContent ? (allContent ? filterPreview(fullTexts.get(m.seq) ?? m.preview ?? '(空)') : fieldHits.get(m.seq) || snippet(filterPreview(m.preview || '(空)'))) : ''
+            // 按字段筛的时候用完整的文字（还没取回来的那几行先空着，不闪一下没筛过的缩略内容）
+            const full = fullTexts.get(m.seq)
+            const body = showContent
+              ? allContent
+                ? filteredText(m.seq, full || m.preview || '(空)')
+                : fieldHits.get(m.seq) ||
+                  (fieldMode !== 'off' && full === undefined ? '' : snippet(filteredText(m.seq, fieldMode !== 'off' ? full || m.preview || '(空)' : m.preview || '(空)')))
+              : ''
             // 主题这一格：和选中的主题比一比。一样（选的是末级主题）只写最后一段；
             // 不一样（选的是父主题）把公共的前缀折成 ~/，只写多出来的那一段，例如选中 thing/product、消息
             // thing/product/1581/osd 时写 ~/1581/osd
@@ -716,86 +882,219 @@ export const MessageList = memo(function MessageList({ connId, node, selectedSeq
   )
 })
 
+/** 从一段完整内容的文字里认出字段路径，按出现的先后交给 add。只认 JSON 对象和数组，最深 4 层。
+ *  数组统一记成 []（和过滤时的写法一致），例如 items[].id。 */
+function pathsOfText(raw: string, add: (p: string) => void) {
+  const t = raw.trim()
+  if (t[0] !== '{' && t[0] !== '[') return
+  let root: unknown
+  try {
+    root = JSON.parse(t)
+  } catch {
+    return
+  }
+  const walk = (v: unknown, prefix: string, depth: number) => {
+    if (depth > 4 || v === null || typeof v !== 'object') return
+    const isArray = Array.isArray(v)
+    for (const [k, val] of Object.entries(v as Record<string, unknown>)) {
+      const path = isArray ? `${prefix}[]` : prefix === '' ? k : `${prefix}.${k}`
+      add(path)
+      walk(val, path, depth + 1)
+    }
+  }
+  walk(root, '', 0)
+}
+
 /** ContentFields 是“显示方式”里管内容字段的那个块：内容是 JSON 时，可以只显示选中的字段，或者把选中的去掉。
- *  字段从当前列表里的消息的预览自动收集（保留出现的先后），也允许手敲（回车加一个）。 */
-function ContentFields({ mode, pick, previews, onChange }: { mode: 'off' | 'pick' | 'hide'; pick: readonly string[]; previews: string[]; onChange: (mode: 'off' | 'pick' | 'hide', list: string[]) => void }) {
-  // 从预览里收集字段：最新的 200 条里出现过的路径，按出现的先后
+ *  字段是从最近几条消息的**完整内容**里认出来的（2026-12-12 用户：原来认不出字段——用的是缩略内容，长一点的内容解析不了）；
+ *  手动加上的字段列在后面，别的主题设过的也提示一下，一点就能套用。改了立刻按主题存盘。 */
+function ContentFields({
+  mode,
+  pick,
+  texts,
+  rules,
+  connId,
+  topic,
+  ruleTopic,
+  onApply,
+  onChange,
+  onMakeDefault,
+  globalMode,
+  globalCount,
+}: {
+  mode: 'off' | 'pick' | 'hide'
+  pick: readonly string[]
+  /** 手上那几条消息的完整内容 */
+  texts: string[]
+  /** 各个主题已经记下的过滤 */
+  rules: readonly MsgFieldRule[]
+  connId: string
+  topic: string
+  /** 管当前主题的那条规则写的主题范围（可能是通配符） */
+  ruleTopic: string
+  /** 把别的主题的那一份套用到这个主题 */
+  onApply: (rule: MsgFieldRule) => void
+  onChange: (mode: 'off' | 'pick' | 'hide', list: string[], pattern?: string) => void
+  /** 把当前这套设成没单独设置过的主题的默认值 */
+  onMakeDefault: () => void
+  globalMode: string
+  globalCount: number
+}) {
+  // 从完整内容里认出的字段，按出现的先后，最多 120 个。同一段文字只解析一次（消息不断进来时不重复解析整窗）
+  const pathsCache = useRef(new Map<string, string[]>())
+  const pathsBytes = useRef(0)
   const known = useMemo(() => {
     const seen: string[] = []
     const has = new Set<string>()
-    const add = (p: string) => {
-      if (!has.has(p)) {
-        has.add(p)
-        seen.push(p)
-      }
-    }
-    for (const raw of previews) {
-      const t = raw.trim()
-      if (t[0] !== '{') continue
-      let root: unknown
-      try {
-        root = JSON.parse(t)
-      } catch {
-        continue
-      }
-      const walk = (v: unknown, prefix: string, depth: number) => {
-        if (depth > 4) return
-        if (v === null || typeof v !== 'object') return
-        const isArray = Array.isArray(v)
-        for (const [k, val] of Object.entries(v as Record<string, unknown>)) {
-          const path = isArray ? `${prefix}[]` : prefix === '' ? k : `${prefix}.${k}`
-          add(path)
-          walk(val, path, depth + 1)
+    for (const raw of texts) {
+      let ps = pathsCache.current.get(raw)
+      if (!ps) {
+        ps = []
+        pathsOfText(raw, (p) => ps!.push(p))
+        // 键是完整内容文字，按字节限（4MB），不然几百条大消息就把 V8 上限撑爆
+        pathsCache.current.set(raw, ps)
+        pathsBytes.current += raw.length
+        while (pathsBytes.current > 4 * 1024 * 1024) {
+          const oldest = pathsCache.current.keys().next().value
+          if (oldest === undefined) break
+          pathsBytes.current -= oldest.length
+          pathsCache.current.delete(oldest)
         }
       }
-      walk(root, '', 0)
+      for (const p of ps) {
+        if (!has.has(p)) {
+          has.add(p)
+          seen.push(p)
+        }
+      }
       if (seen.length >= 120) break
     }
     return seen
-  }, [previews])
+  }, [texts])
+  // 手动加上、最近的消息里还没见到的字段：也要列出来，不然看不到自己加了什么，也没法去掉
+  const manual = pick.filter((p) => !known.includes(p))
+  // 别的主题（别的连接的也在内）已经设过的：最近记下的四个在前面
+  const others = useMemo(
+    () => rules.filter((r) => r.mode !== 'off' && (r.paths?.length ?? 0) > 0 && !(r.conn === connId && r.topic === topic)).slice(-4).reverse(),
+    [rules, connId, topic],
+  )
 
   const [typing, setTyping] = useState('')
+  // 字段多的时候（几十上百个）靠搜 narrowing，不然一屏翻不完（2026-12-13 用户：截图页易用性）
+  const [fieldQuery, setFieldQuery] = useState('')
+  // 这条规则管的主题范围：默认是当前主题，可以改成通配符（thing/product/+/osd、thing/#），
+  // 改了就按这个范围记，匹配到的主题都用这套过滤（2026-12-13 用户：主题支持写通配符）
+  const [pat, setPat] = useState(ruleTopic)
+  useEffect(() => setPat(ruleTopic), [ruleTopic])
   const toggle = (path: string) => {
     const next = pick.includes(path) ? pick.filter((x) => x !== path) : [...pick, path]
     // 勾选、取消勾选都不改模式；模式只由上面那个下拉框决定。一个都没勾时不起过滤作用
-    onChange(mode, next)
+    onChange(mode, next, pat)
   }
+  const last = (t: string) => t.slice(t.lastIndexOf('/') + 1) || t
   return (
     <div className="content-fields">
       <div className="settings-sub-title">内容里的字段</div>
       <div className="settings-row">
-        <Select className="input input-sm" value={mode} onChange={(v) => onChange(v as 'off' | 'pick' | 'hide', [...pick])}>
+        <Select className="input input-sm" value={mode} onChange={(v) => onChange(v as 'off' | 'pick' | 'hide', [...pick], pat)}>
           <option value="off">不过滤</option>
           <option value="pick">只显示选中的</option>
           <option value="hide">排除选中的</option>
         </Select>
-        <span className="muted small nowrap">{mode === 'off' ? '内容是 JSON 时可以按字段筛' : pick.length > 0 ? `已选 ${pick.length} 个` : '在下面勾选字段'}</span>
-        {pick.length > 0 && <IconButton icon="broom" title="清空选中的字段" onClick={() => onChange('off', [])} />}
+        <input
+          className="input input-sm mono field-pattern"
+          spellCheck={false}
+          title="主题范围：这套过滤管哪些主题。可以写通配符，+ 匹配一级、# 匹配剩下的所有级；留空表示这条连接的所有主题"
+          placeholder={topic}
+          value={pat}
+          onChange={(e) => setPat(e.target.value)}
+          onBlur={() => {
+            if (pat.trim() !== ruleTopic && (pick.length > 0 || mode !== 'off')) onChange(mode, [...pick], pat.trim())
+          }}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') onChange(mode, [...pick], pat.trim())
+            if (e.key === 'Escape') e.stopPropagation()
+          }}
+        />
+        {pick.length > 0 && <IconButton icon="broom" title="清空选中的字段" onClick={() => onChange('off', [], pat)} />}
+      </div>
+      <div className="settings-row field-default-row">
+        <span className="muted small ellipsis" title="没单独设置过的主题用哪套过滤">
+          {globalMode === 'off' || globalCount === 0 ? '没单独设置过的主题：不过滤' : `没单独设置过的主题：${globalMode === 'hide' ? '排除' : '只显示'} ${globalCount} 个`}
+        </span>
+        <IconButton icon="bookmark" title="把当前这套过滤设成没单独设置过的主题的默认值" onClick={onMakeDefault} />
       </div>
       {mode !== 'off' && (
         <>
+          {/* 选中的字段一个个列出来：点一下就去掉 */}
+          {pick.length > 0 && (
+            <div className="field-chosen">
+              {pick.map((p) => (
+                <button key={p} type="button" className="field-chip" title={`${p}（点一下去掉）`} onClick={() => toggle(p)}>
+                  <span className="mono ellipsis">{p}</span>
+                  <Icon name="close" size={11} />
+                </button>
+              ))}
+            </div>
+          )}
+          <input
+            className="input input-sm content-fields-filter"
+            placeholder="搜字段路径…"
+            value={fieldQuery}
+            onChange={(e) => setFieldQuery(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Escape') {
+                e.stopPropagation()
+                setFieldQuery('')
+              }
+            }}
+          />
           <div className="content-fields-list">
-            {known.length === 0 && <div className="muted small">当前消息的内容不是 JSON，或者还没有消息。</div>}
-            {known.map((p) => (
+            {known.length === 0 && <div className="muted small">{texts.length === 0 ? '正在从最近的消息里认字段…' : '最近的消息里没有认出 JSON 字段。可以在下面按路径手动加上'}</div>}
+            {known.filter((p) => fieldQuery.trim() === '' || p.toLowerCase().includes(fieldQuery.trim().toLowerCase())).map((p) => (
               <label key={p} className={'field-pick' + (pick.includes(p) ? ' is-on' : '')} title={p}>
                 <input type="checkbox" checked={pick.includes(p)} onChange={() => toggle(p)} />
                 <span className="mono ellipsis">{p}</span>
               </label>
             ))}
+            {manual.filter((p) => fieldQuery.trim() === '' || p.toLowerCase().includes(fieldQuery.trim().toLowerCase())).map((p) => (
+              <label key={p} className={'field-pick is-manual' + (pick.includes(p) ? ' is-on' : '')} title={`${p}（手动添加的，最近的消息里还没见到）`}>
+                <input type="checkbox" checked onChange={() => toggle(p)} />
+                <span className="mono ellipsis">{p}</span>
+                <span className="muted small nowrap">手动</span>
+              </label>
+            ))}
           </div>
           <input
             className="input input-sm content-fields-input"
-            placeholder="字段路径，回车加上"
+            placeholder="字段路径，回车加上，例如 data.state、items[].id"
             value={typing}
             onChange={(e) => setTyping(e.target.value)}
             onKeyDown={(e) => {
               if (e.key === 'Enter' && typing.trim() !== '') {
-                toggle(typing.trim())
+                if (!pick.includes(typing.trim())) toggle(typing.trim())
                 setTyping('')
               }
-              if (e.key === 'Escape') setTyping('')
+              if (e.key === 'Escape') {
+                // 只清输入框，不把整个“显示方式”面板关掉（和 Select 的 Esc 约定一致）
+                e.stopPropagation()
+                setTyping('')
+              }
             }}
           />
+          {others.length > 0 && (
+            <div className="field-others">
+              <div className="muted small">其他主题设过的（点一下套用到这里）：</div>
+              {others.map((r) => (
+                <button key={r.conn + '|' + r.topic} type="button" className="field-other" title={`${r.topic || '(根)'}：${(r.paths ?? []).join('、')}`} onClick={() => onApply(r)}>
+                  <span className="ellipsis">{last(r.topic) || '(根)'}</span>
+                  <span className="muted small nowrap">
+                    {r.mode === 'hide' ? '排除' : '只显示'} {r.paths?.length ?? 0} 个
+                  </span>
+                </button>
+              ))}
+            </div>
+          )}
         </>
       )}
     </div>

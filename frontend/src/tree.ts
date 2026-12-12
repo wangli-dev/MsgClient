@@ -147,6 +147,13 @@ export class TreeModel {
   }
 
   /** 让根节点的子节点在下一轮轮询里重新取一遍。换了显示系统主题之类的设置之后用。 */
+  /** 抽屉重新打开（或者换回这个页签）时把展开着的节点标成“子节点没取过”：下一轮轮询重新取一遍，
+   *  桌面端也重新把它们记进“正在显示”的集合——关抽屉时那边清过，不重取的话计数和最新消息就不刷新了。 */
+  rewatch(): void {
+    for (const id of this.expanded) this.loaded.delete(id)
+    this.loaded.delete(0)
+  }
+
   reloadRoot(): void {
     this.loaded.delete(0)
   }

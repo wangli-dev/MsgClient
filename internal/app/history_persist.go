@@ -49,11 +49,13 @@ func (a *App) attachHistory(s *session, c Connection) (int, error) {
 				m := &msgs[i]
 				// 流水号重新分配：文件里记的是上一次会话的编号，要接着现在内存里的往下编
 				m.Seq = st.NextSeq()
-				leaf := t.Add(m.Topic, m.Retain, m.Size, m.Preview, m.Trans, m.RecvAt, m.Seq)
+				// 缩略内容现算：内存里不再每条存一份
+				pv := core.Preview(m.Payload)
+				leaf := t.Add(m.Topic, m.Retain, m.Size, pv, m.Trans, m.RecvAt, m.Seq)
 				st.Add(&core.Envelope{
 					Addr: m.Topic, Key: m.Key, Payload: m.Payload, Trans: m.Trans,
 					QoS: m.QoS, Retain: m.Retain, Binary: m.Binary, Out: m.Out, RecvAt: m.RecvAt,
-				}, leaf, m.Seq, m.Preview, m.Format)
+				}, leaf, m.Seq, m.Format)
 			}
 		})
 		loaded = len(msgs)

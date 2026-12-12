@@ -21,10 +21,12 @@ const (
 // 它是翻译规范在接入管道这一侧的样子（规范里的一个带取值对照表的字段拆成一条），由 CompileMappings 编译后交给接入管道，
 // 每条消息进来时翻译一次，翻译结果跟着消息进历史、录制文件和导出文件。
 type FieldMapping struct {
-	Topic  string            `json:"topic"`  // 主题过滤器，写法同 MQTT 的主题过滤器（+、#），为空表示整条连接
-	Field  string            `json:"field"`  // 字段路径，例如 data.state，数组元素记作 []；$ 表示整个载荷
-	Name   string            `json:"name"`   // 这个字段给人看的名字，例如“设备状态”；为空时用字段路径的最后一段
-	Values map[string]string `json:"values"` // 原值到翻译的对应
+	Topic  string            `json:"topic"`          // 主题过滤器，写法同 MQTT 的主题过滤器（+、#），为空表示整条连接
+	Field  string            `json:"field"`          // 字段路径，例如 data.state，数组元素记作 []；$ 表示整个载荷
+	Name   string            `json:"name"`           // 这个字段给人看的名字，例如“设备状态”；为空时用字段路径的最后一段
+	Values map[string]string `json:"values"`         // 原值到翻译的对应
+	Unit   string            `json:"unit,omitempty"` // 数值的单位。只有单位、没有对照表的字段也算一条规则：翻译时原值后面跟着单位
+	Desc   string            `json:"desc,omitempty"` // 这个字段的备注，只给人看（鼠标停上去）
 }
 
 // Translator 是编译好的一组翻译规则。没有规则时 Translate 不花任何代价。
@@ -45,6 +47,7 @@ type compiledMapping struct {
 	whole  bool              // $：整个载荷
 	name   string            // 显示用的名字
 	values map[string]string // 整理过的原值到翻译的对应
+	unit   string            // 数值的单位，没有时为空
 	group  int               // 主题过滤器相同的规则归为一组，这是组的下标
 	key    string            // 主题范围加字段路径，用来认出重复的规则
 }
@@ -56,10 +59,12 @@ func CompileMappings(rules []FieldMapping) *Translator {
 	seen := make(map[string]bool)
 	for _, r := range rules {
 		field := strings.TrimSpace(r.Field)
-		if field == "" || len(r.Values) == 0 {
+		unit := strings.TrimSpace(r.Unit)
+		// 没有取值对照、也没有单位的字段翻译不出任何东西，不收
+		if field == "" || (len(r.Values) == 0 && unit == "") {
 			continue
 		}
-		c := compiledMapping{topic: strings.TrimSpace(r.Topic), name: strings.TrimSpace(r.Name)}
+		c := compiledMapping{topic: strings.TrimSpace(r.Topic), name: strings.TrimSpace(r.Name), unit: unit}
 		if field == "$" {
 			c.whole = true
 		} else {
@@ -205,6 +210,10 @@ func (c *compiledMapping) item(text, num string) string {
 			return name + ": " + s
 		}
 	}
+	// 对照表里没有、但这个字段写了单位：数值本身就能看懂，原值后面带上单位
+	if c.unit != "" {
+		return name + ": " + text + " " + c.unit
+	}
 	return name + ": ?" + text
 }
 
@@ -226,6 +235,10 @@ func (c *compiledMapping) items(texts []string) string {
 				out[i] = s
 				continue
 			}
+		}
+		if c.unit != "" {
+			out[i] = t + " " + c.unit
+			continue
 		}
 		out[i] = "?" + t
 	}

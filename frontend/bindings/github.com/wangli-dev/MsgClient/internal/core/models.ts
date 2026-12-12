@@ -93,6 +93,16 @@ export interface FieldMapping {
      * 原值到翻译的对应
      */
     "values": { [_ in string]?: string } | null;
+
+    /**
+     * 数值的单位。只有单位、没有对照表的字段也算一条规则：翻译时原值后面跟着单位
+     */
+    "unit"?: string;
+
+    /**
+     * 这个字段的备注，只给人看（鼠标停上去）
+     */
+    "desc"?: string;
 }
 
 /**
@@ -260,6 +270,19 @@ export interface PipelineStats {
      * 最近一秒的接收速率，条/秒
      */
     "rate": number;
+
+    /**
+     * 处理消息时 panic 被接住的次数（只丢那一条，接收不中断）
+     */
+    "panics": number;
+}
+
+/**
+ * SpecGuideRule 是说明里的一条写法要求：左边是词条，右边是解释（解释里用反引号包例子）。
+ */
+export interface SpecGuideRule {
+    "term": string;
+    "text": string;
 }
 
 /**
@@ -424,6 +447,11 @@ export interface TransField {
      * 原值 → 含义，例如 {"1": "运行", "2": "停机"}
      */
     "values"?: { [_ in string]?: string } | null;
+
+    /**
+     * 数值的单位，例如 ℃、V、m/s。写了单位的字段，翻译里原值后面跟着单位（2026-12-12 用户：规范要能带备注、单位）
+     */
+    "unit"?: string;
 }
 
 /**

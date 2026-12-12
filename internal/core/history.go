@@ -9,6 +9,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"sync"
@@ -179,7 +180,7 @@ func (h *HistoryStore) writeOne(st *Stored) {
 		QoS: st.QoS, Retain: st.Retain, Size: st.Size,
 		Payload:   encodePayload(st.Payload),
 		Truncated: st.Truncated, Binary: st.Binary, Out: st.Out,
-		Format: st.Format, Preview: st.Preview, Trans: st.Trans,
+		Format: st.Format, Preview: Preview(st.Payload), Trans: st.Trans,
 	}
 	buf, err := json.Marshal(line)
 	if err == nil {
@@ -321,13 +322,15 @@ func LoadFile(path string) ([]Stored, int, error) {
 			QoS: l.QoS, Retain: l.Retain, Size: l.Size,
 			Payload:   decodePayload(l.Payload),
 			Truncated: l.Truncated, Binary: l.Binary, Out: l.Out,
-			Format: l.Format, Preview: l.Preview, Trans: l.Trans,
+			Format: l.Format, Trans: l.Trans,
 		})
 	}
 	return out, bad, nil
 }
 
 // FileStats 返回一个历史文件的占用情况。文件不存在时 Messages 和 Bytes 是 0。
+// 条数按行数算，要读整个文件。界面会定时来问占用，所以记着上次数过的结果：文件的大小和修改时间都没变就直接用，
+// 不再读一遍（本地保存关着、文件留在磁盘上时，原来每两秒就把整个文件读一次）。
 func FileStats(path string) HistoryStats {
 	st := HistoryStats{Path: path}
 	info, err := os.Stat(path)
@@ -335,11 +338,60 @@ func FileStats(path string) HistoryStats {
 		return st
 	}
 	st.Bytes = info.Size()
-	// 条数按行数算。文件大时这一步要读整个文件，只占用统计里才调，不是接收路径
-	if raw, err := os.ReadFile(path); err == nil {
-		st.Messages = bytes.Count(raw, []byte{'\n'})
+	mtime := info.ModTime().UnixNano()
+	fileStatMu.Lock()
+	c, ok := fileStatCache[path]
+	fileStatMu.Unlock()
+	if ok && c.size == info.Size() && c.mtime == mtime {
+		st.Messages = c.lines
+		return st
 	}
+	lines, ok := countLines(path)
+	if !ok {
+		// 读失败（文件正被删、占用）不缓存：不然会把 0 条对着当前的大小记下来，直到文件再变
+		return st
+	}
+	st.Messages = lines
+	fileStatMu.Lock()
+	if len(fileStatCache) >= 64 {
+		clear(fileStatCache)
+	}
+	fileStatCache[path] = fileStat{size: info.Size(), mtime: mtime, lines: st.Messages}
+	fileStatMu.Unlock()
 	return st
+}
+
+type fileStat struct {
+	size  int64
+	mtime int64
+	lines int
+}
+
+var (
+	fileStatMu    sync.Mutex
+	fileStatCache = map[string]fileStat{}
+)
+
+var newline = []byte{'\n'}
+
+// countLines 数一个文件里的换行符。一次读 64KB，不把整个文件读进内存。第二个返回值表示读成功了。
+func countLines(path string) (int, bool) {
+	f, err := os.Open(path)
+	if err != nil {
+		return 0, false
+	}
+	defer f.Close()
+	buf := make([]byte, 64<<10)
+	n := 0
+	for {
+		k, err := f.Read(buf)
+		if k > 0 {
+			n += bytes.Count(buf[:k], newline)
+		}
+		if err != nil {
+			return n, err == io.EOF
+		}
+	}
 }
 
 // ClearFile 清空一个历史文件的内容，保留文件本身（之后的新消息接着写）。

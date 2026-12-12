@@ -38,10 +38,12 @@ export function Overview({ connId, node, stats, latest, onOpenMain, onOpenMessag
   const [rates, setRates] = useState<number[]>([])
   const rate = stats?.pipe.rate ?? 0
 
-  // 每秒记一个速率，留最近的一分钟
+  // 每秒记一个速率，留最近的一分钟。“实时动态展示”关着时不记：曲线不动，省掉每秒一次的重画（2026-12-12 用户）
+  const liveShow = useStore((s) => s.settings?.liveShow ?? false)
   useEffect(() => {
+    if (!liveShow) return
     setRates((old) => [...old.slice(-(RATE_SECONDS - 1)), rate])
-  }, [rate])
+  }, [rate, liveShow])
 
   const st = stats?.store
   const pipe = stats?.pipe

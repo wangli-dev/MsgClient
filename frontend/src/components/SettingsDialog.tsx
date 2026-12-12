@@ -9,7 +9,7 @@ import { MSG_FIELDS, HIGHLIGHT_NAMES, type DataDirs, type Settings } from '../ty
 import { HighlightRules } from './HighlightRules'
 import { Select, Button, FormRow, SideModal, Switch } from './ui'
 
-type Page = 'look' | 'tree' | 'messages' | 'detail' | 'store' | 'data'
+type Page = 'look' | 'tree' | 'messages' | 'detail' | 'perf' | 'store' | 'data'
 
 /** 界面字体的几个预设。“自定义…”不在保存的值里，它只是让输入框出现。 */
 const FONT_PRESETS = [
@@ -101,6 +101,7 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
         { value: 'tree', label: '主题树', icon: 'tree' },
         { value: 'messages', label: '消息列表', icon: 'messages' },
         { value: 'detail', label: '消息详情', icon: 'panelRight' },
+        { value: 'perf', label: '性能', icon: 'gauge' },
         { value: 'store', label: '默认存储', icon: 'database' },
         { value: 'data', label: '数据目录', icon: 'folderOpen' },
       ]}
@@ -225,7 +226,7 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
         <div className="settings-page">
           <div className="settings-intro">主题树里显示什么。这几项是以后新打开的连接的默认样子；当前这条连接上，主题抽屉右上角的“显示”里也能改。</div>
           <Switch checked={draft.treeCounts} onChange={(on) => set({ treeCounts: on })} label="消息数" hint="每个主题收到了多少条。数量本来就有，显示出来不花额外的力气" />
-          <Switch checked={draft.treeRates} onChange={(on) => set({ treeRates: on })} label="频率" hint="每个主题最近的速率。统计要每秒把活跃的主题都过一遍，主题多、消息密时很占处理器，看完记得关" />
+          <Switch checked={draft.treeRates} onChange={(on) => set({ treeRates: on })} label="频率" hint="每个主题最近的速率。统计要每秒把活跃的主题都过一遍，主题多、消息密时很占处理器，看完记得关。要先打开“性能”里的实时动态展示才生效" />
           <Switch checked={draft.treeLast} onChange={(on) => set({ treeLast: on })} label="最新消息" hint="每一行下面显示名下最新的一条消息。关着时一行只有一个主题，更清爽" />
           <Switch checked={!draft.hideSysTopics} onChange={(on) => set({ hideSysTopics: !on })} label="系统主题" hint="显示 $ 开头的主题，例如 $SYS/broker/…，那是 Broker 自己的状态消息" />
         </div>
@@ -321,6 +322,19 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
             。
           </div>
           <HighlightRules value={draft.highlights ?? []} onChange={(next) => set({ highlights: next })} />
+        </div>
+      )}
+
+      {page === 'perf' && (
+        <div className="settings-page">
+          <div className="settings-intro">哪些地方让界面自己动起来。关着的功能后台也不算、不取；消息列表的刷新不算在内，一直是开着的。</div>
+          <Switch
+            checked={draft.liveShow}
+            onChange={(on) => set({ liveShow: on })}
+            label="实时动态展示"
+            hint="打开后这些地方会跟着消息实时变化：详情跟着最新的一条走、主题树统计各主题的速率、客户端和录制面板里的计时和概览里的曲线每秒刷新。每来一条消息都要重新解析、重画一遍，消息量大时明显多占处理器和内存，所以默认关闭。关着时详情停在选中的那条，点详情上的“跟随最新”可以单独打开"
+          />
+          <div className="muted small">主题树的“频率”要这里打开之后才生效；格式化视图里的实时翻译在详情的“显示方式”里单独开关。</div>
         </div>
       )}
 

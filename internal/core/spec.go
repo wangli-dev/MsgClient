@@ -35,6 +35,7 @@ type TransField struct {
 	Name   string            `json:"name"`             // 字段给人看的名字，例如“设备状态”；可以不填
 	Desc   string            `json:"desc,omitempty"`   // 这个字段的说明，只给人看
 	Values map[string]string `json:"values,omitempty"` // 原值 → 含义，例如 {"1": "运行", "2": "停机"}
+	Unit   string            `json:"unit,omitempty"`   // 数值的单位，例如 ℃、V、m/s。写了单位的字段，翻译里原值后面跟着单位（2026-12-12 用户：规范要能带备注、单位）
 }
 
 // SpecProblem 是导入规范时发现的一处问题，告诉用户错在哪。
@@ -102,7 +103,7 @@ func FromMappings(rules []FieldMapping) TransSpec {
 			spec.Rules = append(spec.Rules, TransRule{Topic: topic, Fields: make(map[string]TransField)})
 		}
 		field := strings.TrimSpace(r.Field)
-		spec.Rules[i].Fields[field] = TransField{Name: strings.TrimSpace(r.Name), Values: r.Values}
+		spec.Rules[i].Fields[field] = TransField{Name: strings.TrimSpace(r.Name), Values: r.Values, Unit: strings.TrimSpace(r.Unit), Desc: strings.TrimSpace(r.Desc)}
 	}
 	return spec
 }
@@ -113,7 +114,7 @@ func (s TransSpec) ToMappings() []FieldMapping {
 	var out []FieldMapping
 	for _, r := range s.Rules {
 		for path, f := range r.Fields {
-			out = append(out, FieldMapping{Topic: r.Topic, Field: path, Name: f.Name, Values: f.Values})
+			out = append(out, FieldMapping{Topic: r.Topic, Field: path, Name: f.Name, Values: f.Values, Unit: f.Unit, Desc: f.Desc})
 		}
 	}
 	return out
@@ -140,13 +141,13 @@ func tidySpec(spec TransSpec) (TransSpec, []SpecProblem) {
 				problems = append(problems, SpecProblem{Where: where, Text: "有一个字段没有写路径，已经忽略"})
 				return
 			}
-			field := TransField{Name: strings.TrimSpace(f.Name), Desc: strings.TrimSpace(f.Desc), Values: make(map[string]string)}
+			field := TransField{Name: strings.TrimSpace(f.Name), Desc: strings.TrimSpace(f.Desc), Unit: strings.TrimSpace(f.Unit), Values: make(map[string]string)}
 			for k, v := range f.Values {
 				if k = strings.TrimSpace(k); k != "" {
 					field.Values[k] = strings.TrimSpace(v)
 				}
 			}
-			if field.Name == "" && len(field.Values) == 0 {
+			if field.Name == "" && len(field.Values) == 0 && field.Unit == "" {
 				return
 			}
 			rule.Fields[path] = field
@@ -160,7 +161,7 @@ func tidySpec(spec TransSpec) (TransSpec, []SpecProblem) {
 			add(p, r.Fields[p])
 		}
 		if len(rule.Fields) == 0 {
-			problems = append(problems, SpecProblem{Where: where, Text: "这条规则里没有有用的字段（既没有名字也没有取值对照），已经忽略"})
+			problems = append(problems, SpecProblem{Where: where, Text: "这条规则里没有有用的字段（没有名字、没有取值对照、也没有单位），已经忽略"})
 			continue
 		}
 		out.Rules = append(out.Rules, rule)
@@ -170,33 +171,61 @@ func tidySpec(spec TransSpec) (TransSpec, []SpecProblem) {
 
 // SpecGuide 是写给 AI 看的规范说明：把它和协议文档一起交给 AI，让它照着生成翻译规范。
 // 界面上“复制给 AI 的说明”拿的就是这段文字。
-const SpecGuide = `你要把一份 MQTT 通讯协议整理成 MsgClient 的“翻译规范”。规范是一个 JSON 文件，格式如下，不要输出 JSON 以外的内容，不要用 Markdown 代码块以外的说明文字。
+// SpecGuideHead 是说明的开头：告诉 AI 要产出什么。
+const SpecGuideHead = `你要把一份 MQTT 通讯协议整理成 MsgClient 的“翻译规范”。规范是一个 JSON 文件，模板见下；只输出 JSON 本身，不要输出 Markdown 代码块以外的说明文字。`
 
-{
+// SpecGuideTemplate 是规范文件的 JSON 模板。界面上单独展示它，复制给 AI 的说明里也带它。
+const SpecGuideTemplate = `{
   "version": 1,
   "name": "协议的名称",
   "rules": [
     {
-      "topic": "主题过滤器，例如 farm/+/status；写法同 MQTT 的主题过滤器（+ 匹配一级，# 只能放在末尾匹配剩下的所有级）；留空字符串表示所有主题",
+      "topic": "主题过滤器，例如 farm/+/status；+ 匹配一级，# 只能放在末尾匹配剩下的所有级；留空字符串表示所有主题",
       "desc": "这类消息的说明（可以省略）",
       "fields": {
         "字段的路径": {
           "name": "这个字段给人看的名字，例如 设备状态",
-          "desc": "这个字段的说明（可以省略）",
+          "desc": "这个字段的说明、备注（可以省略）",
+          "unit": "数值的单位，例如 ℃、V、m/s（可以省略；只给数值型的字段写）",
           "values": { "原值": "含义", "1": "运行", "2": "停机" }
         }
       }
     }
   ]
+}`
+
+// SpecGuideRule 是说明里的一条写法要求：左边是词条，右边是解释（解释里用反引号包例子）。
+type SpecGuideRule struct {
+	Term string `json:"term"`
+	Text string `json:"text"`
 }
 
-字段的路径：从消息内容（JSON）的顶层往下写，每一级用点连接，例如 data.state、data.body.temperature。数组统一写成 []，例如 items[].id 表示 items 数组里每个元素的 id。
-values 是“原值 → 含义”的对照表，只给取值是代码、枚举、缩写这类不好懂的字段写；数值、文本这类本身就能看懂的字段不用写 values，只写 name。
-原值写成消息里出现的样子：数字直接写数字（1，不是 "1" 或者 "01"），字符串不带引号。位域（例如 bit0~bit3 各表示一种状态）请拆成多个字段，
-用路径分别指出每一位所在的字段，并在 name 里写明是哪一位；含义要写清楚，用中文，不要只写代码。
-协议里有的每一种消息都要有一条规则；同一种消息的字段放在同一条规则里，不要拆成多条。
-另外，同一个主题范围里字段很多时，优先保证字段名（name）齐全，values 只给需要翻译的字段写。
-输出前自己检查一遍：JSON 能被解析、没有注释、没有多余的逗号、每个字段都有路径。`
+// SpecGuideRules 是写法要求，界面上逐条排出来，比一大段文字好读。
+var SpecGuideRules = []SpecGuideRule{
+	{"字段的路径", "从消息内容（JSON）的顶层往下写，每一级用点连接，例如 `data.state`、`data.body.temperature`。数组统一写成 `[]`，例如 `items[].id` 表示 items 数组里每个元素的 id。"},
+	{"values", "“原值 → 含义”的对照表，只给取值是代码、枚举、缩写这类不好懂的字段写；数值、文本这类本身就能看懂的字段不用写 values，只写 name。"},
+	{"unit", "数值的单位：协议文档里写了单位的数值字段都要写（电压 V、温度 ℃、速度 m/s、时间 ms 等），界面上会在数值后面带上单位。单位写符号或者常用的中文都可以，不要带空格。"},
+	{"desc", "字段的备注：协议文档里对这个字段的补充说明（取值范围、精度、什么时候更新、和别的字段的关系）写在这里，一句话，不要重复 name。"},
+	{"原值的写法", "写成消息里出现的样子：数字直接写数字（1，不是 \"1\" 或者 \"01\"），字符串不带引号。位域（例如 bit0~bit3 各表示一种状态）请拆成多个字段，用路径分别指出每一位所在的字段，并在 name 里写明是哪一位；含义要写清楚，用中文，不要只写代码。"},
+	{"一种消息一条规则", "协议里有的每一种消息都要有一条规则；同一种消息的字段放在同一条规则里，不要拆成多条。"},
+	{"字段很多时", "同一个主题范围里字段很多时，优先保证字段名（name）齐全，values 只给需要翻译的字段写。"},
+	{"输出前自查", "JSON 能被解析、没有注释、没有多余的逗号、每个字段都有路径。"},
+}
+
+// SpecGuide 是复制给 AI 的完整说明：开头 + 模板 + 逐条写法要求。
+var SpecGuide = func() string {
+	var b strings.Builder
+	b.WriteString(SpecGuideHead)
+	b.WriteString("\n\n")
+	b.WriteString(SpecGuideTemplate)
+	for _, r := range SpecGuideRules {
+		b.WriteString("\n")
+		b.WriteString(r.Term)
+		b.WriteString("：")
+		b.WriteString(strings.ReplaceAll(r.Text, "`", ""))
+	}
+	return b.String()
+}()
 
 // TopicSpec 是一个主题实际用到的翻译：所有匹配这个主题的规则合并成一张“字段路径 → 翻译”的表。
 // 详情打开某个主题时只取这一份，换主题再取，不用把整份规范发给界面。
@@ -261,7 +290,9 @@ func MergeMappings(spec TransSpec, rules []FieldMapping) TransSpec {
 			// 规范里这个字段逐条编辑改不了（只有字段名、没有对照表）时原样留着；能改的换成规则里的新名字和新对照表
 			if m, ok := byTopic[topic][path]; ok {
 				f.Name, f.Values = strings.TrimSpace(m.Name), m.Values
-			} else if len(f.Values) > 0 {
+				f.Unit, f.Desc = strings.TrimSpace(m.Unit), strings.TrimSpace(m.Desc)
+			} else if len(f.Values) > 0 || f.Unit != "" {
+				// 带对照表或者带单位的字段都能在逐条编辑里改：编辑后的规则里没有它，就是删掉了
 				continue
 			}
 			rule.Fields[path] = f
@@ -270,7 +301,7 @@ func MergeMappings(spec TransSpec, rules []FieldMapping) TransSpec {
 			if _, ok := rule.Fields[path]; ok {
 				continue
 			}
-			rule.Fields[path] = TransField{Name: strings.TrimSpace(m.Name), Values: m.Values}
+			rule.Fields[path] = TransField{Name: strings.TrimSpace(m.Name), Values: m.Values, Unit: strings.TrimSpace(m.Unit), Desc: strings.TrimSpace(m.Desc)}
 		}
 		if len(rule.Fields) > 0 {
 			merged.Rules = append(merged.Rules, rule)
