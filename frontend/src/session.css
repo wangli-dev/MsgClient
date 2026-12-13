@@ -3704,6 +3704,35 @@ button.topic-pop-item.is-active {
   text-align: center;
 }
 
+/* 主滚动区固定滚动条槽位：有没有滚动条宽度都一样，内容变化不左右跳（2026-12-13 用户） */
+.msg-body,
+.tree-body,
+.detail-body,
+.stats-body,
+.log-body,
+.history-list,
+.mapping-items,
+.content-fields-list {
+  scrollbar-gutter: stable;
+}
+
+/* 对比翻译的分栏容器自己不滚（两栏各自滚），不留槽位，免得挤窄两栏（2026-12-13 复查） */
+.detail-body.is-split {
+  scrollbar-gutter: auto;
+}
+
+.j-split-pane {
+  scrollbar-gutter: stable;
+}
+
+.msg-body,
+.tree-body,
+.detail-body,
+.stats-body,
+.log-body {
+  overflow-y: scroll;
+}
+
 /* 消息面板的“显示方式”：内容多，小标题和开关上下的留白比设置窗口里收紧一些 */
 .msg-tools .settings-pop .settings-sub-title {
   margin: 10px 0 2px;
@@ -6230,3 +6259,93 @@ body[data-splitting] .split-handle::after {
   opacity: 0.55;
 }
 
+
+/* ---------- 第三十八轮：弹框/设置/逐条编辑/显示方式的排版收紧（2026-12-13 用户） ---------- */
+
+/* 说明文字小一号、行距紧一点：长提示不再占半屏 */
+.switch-hint,
+.form-hint,
+.field-hint {
+  font-size: calc(11px * var(--font-scale));
+  line-height: 1.45;
+}
+
+.settings-page {
+  max-width: 760px;
+}
+
+.settings-page .switch {
+  padding: 6px 10px;
+  margin: 1px 0;
+}
+
+.settings-page .switch-hint {
+  max-width: 640px;
+  line-height: 1.45;
+}
+
+.settings-intro {
+  margin-bottom: 10px;
+  line-height: 1.55;
+}
+
+.settings-sub-title {
+  margin: 12px 0 4px;
+  padding-bottom: 4px;
+}
+
+/* 显示方式弹框：开关和说明收紧，整块不高过窗口 */
+.settings-pop .switch {
+  padding: 4px 6px;
+  margin: 0;
+}
+
+.settings-pop .switch-hint {
+  max-width: 300px;
+  font-size: calc(10.5px * var(--font-scale));
+  line-height: 1.4;
+}
+
+.settings-pop .settings-sub-title {
+  margin: 8px 0 3px;
+  padding-bottom: 3px;
+}
+
+.settings-pop .settings-row {
+  margin: 3px 0;
+}
+
+/* 逐条编辑：左列规则条目单行化、右列表单提示收紧 */
+.mapping-item {
+  margin: 0 6px 2px;
+  padding: 4px 9px;
+  gap: 0;
+}
+
+.mapping-item-topic {
+  font-size: calc(10.5px * var(--font-scale));
+  line-height: 1.3;
+}
+
+.mapping-edit .form-row {
+  margin-bottom: 8px;
+}
+
+.mapping-edit .form-hint {
+  max-width: 520px;
+}
+
+.mapping-edit .form-label {
+  margin-bottom: 2px;
+}
+
+/* 服务器上的主题：提示段收紧成紧凑的说明块 */
+.topics-intro-item {
+  line-height: 1.5;
+  margin-bottom: 4px;
+}
+
+/* 日志面板后面还有一条 overflow:auto 会盖掉上面的固定滚动条，这里再声明一次（2026-12-13 复查） */
+.log-body {
+  overflow-y: scroll;
+}

@@ -167,7 +167,7 @@ export function newConnection(protocol: string = 'mqtt'): Connection {
           ]
         : [],
     // 存储设置全填 0，表示用默认值，保存时由桌面端补齐
-    store: { maxMsgs: 0, hardMaxMsgs: 0, maxBytes: 0, reserve: 0, perTopicMax: 0, maxPayload: 0, recentSize: 0 },
+    store: { maxMsgs: 0, hardMaxMsgs: 0, maxBytes: 0, reserve: 0, perTopicMax: 0, maxPayload: 0, recentSize: 0, maxTopics: 0 },
     filter: { include: [], exclude: [], containsAny: [], regex: '', minSize: 0, maxSize: 0, expr: '' },
     hasPassword: false,
     group: '',

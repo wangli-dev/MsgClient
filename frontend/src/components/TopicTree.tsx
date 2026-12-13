@@ -2,7 +2,7 @@
 // 下面是名下最新的一条消息（和它的翻译）。
 // 树形视图不铺斑马纹，平铺列表视图铺；选中的行是蓝色，来了新消息的行闪一下青绿色，两种颜色分得开，连续来消息的行不会一直闪。
 // 订阅在页签下的工具栏（SubsBar）里管理；这个抽屉可以在树形 / 平铺列表两种视图间切换。收藏的主题排在最上面（树形视图）。
-import { memo, useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
+import { memo, useEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent as ReactMouseEvent } from 'react'
 import { useVirtualizer } from '@tanstack/react-virtual'
 import { errMsg, svc } from '../api'
 import { fmtNum, fmtRate } from '../format'
@@ -100,6 +100,8 @@ export const TopicTree = memo(function TopicTree({
   const [results, setResults] = useState<NodeInfo[] | null>(null)
   const [menu, setMenu] = useState<{ x: number; y: number; node: NodeInfo } | null>(null)
   const parentRef = useRef<HTMLDivElement>(null)
+  // 行组件是 memo 的：父组件刷新时没变化的行不重渲染，事件回调经这个每次渲染都更新的 ref 取最新闭包，不会拿到旧的
+  const handlersRef = useRef<TreeRowHandlers>({ click: () => undefined, menu: () => undefined, toggle: () => undefined, togglePin: () => undefined })
   // 正在取子节点的节点
   const loading = useRef(new Set<number>())
   // 正在“全部展开”，这时不重复发起
@@ -207,6 +209,8 @@ export const TopicTree = memo(function TopicTree({
             ...model.visibleRows().map((r) => ({ kind: 'node', node: r.node, depth: r.depth, pinned: false }) as Row),
           ]
   const rows = buildRows()
+  // 平铺列表：不缩进、不画层级线，行与行之间铺斑马纹
+  const flatRow = flat && !searching
   const heading = searching ? `主题（匹配 ${rows.length}）` : flat ? `主题（列表 ${rows.length}）` : '主题'
 
   // 平铺视图定时拉一份全部末级主题；搜索时不用（搜索结果是另一份）
@@ -371,6 +375,32 @@ export const TopicTree = memo(function TopicTree({
 
   const togglePin = (topic: string) => void svc.TogglePin(connId, topic).then(refresh).catch((e) => toast(errMsg(e), 'error'))
 
+  /** 行上的点击：收藏的直接选中；有下级的点一下就展开或收起，同时选中它；搜索/平铺里的主题先记进树里。 */
+  const clickRow = (node: NodeInfo, pinned: boolean) => {
+    if (pinned) return pickNode(node)
+    // 有下级的节点点一下就展开或收起，同时选中它（不用先点一次选中、再点一次才展开）；平铺视图没有层级，不展开
+    if (node.children > 0 && !searching && !flatRow) toggle(node)
+    if (searching) {
+      model.putNode(node)
+      pickedFromSearch.current = node
+    } else if (flatRow) {
+      // 平铺里的主题可能不在当前展开的树里，先记下来，右边的内容才找得到它
+      model.putNode(node)
+    }
+    model.select(node.id)
+    onSelect(node)
+  }
+
+  /** 行上的右键：选中它（收藏的不改选中）并弹出菜单。还没收到过消息的主题不弹。 */
+  const menuRow = (e: ReactMouseEvent, node: NodeInfo, pinned: boolean) => {
+    e.preventDefault()
+    if (node.id === 0) return
+    if (!pinned) model.select(node.id)
+    setMenu({ x: e.clientX, y: e.clientY, node })
+  }
+
+  handlersRef.current = { click: clickRow, menu: menuRow, toggle, togglePin }
+
   const nodeMenu = (node: NodeInfo, pinned: boolean): MenuItem[] => {
     const branch = node.children > 0
     return [
@@ -417,8 +447,6 @@ export const TopicTree = memo(function TopicTree({
       toast(errMsg(e), 'error')
     }
   }
-
-  const countTitle = (n: NodeInfo) => `本级 ${fmtNum(n.own)} 条，含下级 ${fmtNum(n.total)} 条${n.leaves > 1 ? `，${fmtNum(n.leaves)} 个主题` : ''}`
 
   return (
     <div className="tree-panel">
@@ -496,101 +524,27 @@ export const TopicTree = memo(function TopicTree({
                 </div>
               )
             const { node, depth, pinned } = r
-            const hasKids = node.children > 0
-            const open = model.expanded.has(node.id)
-            const isSel = model.selected === node.id && node.id !== 0
-            // 平铺列表：不缩进、不画层级线，行与行之间铺斑马纹
-            const flatRow = flat && !searching
-            const color = levelColor(searching || flatRow ? node.full.split('/').length - 1 : depth, theme, palette)
-            const known = node.id !== 0
-            // 第二行和上一行的主题名对齐：缩进、展开箭头、圆点各占的地方都算进去
-            const subPad = flatRow ? 8 : 12 + depth * 14 + 20 + (node.own > 0 ? 11 : 0)
             return (
-              <div
+              <TreeRow
                 key={(pinned ? 'p:' : 'n:') + node.full}
-                className={'tree-row' + (isSel ? ' is-selected' : '') + (!known ? ' is-unknown' : '') + (open ? ' is-open' : '') + (flatRow && row.index % 2 === 1 ? ' is-odd' : '')}
-                style={{ position: 'absolute', top: 0, left: 0, width: '100%', height: rowH, transform: `translateY(${row.start}px)` }}
-                onClick={() => {
-                  if (pinned) return pickNode(node)
-                  // 有下级的节点点一下就展开或收起，同时选中它（不用先点一次选中、再点一次才展开）；平铺视图没有层级，不展开
-                  if (hasKids && !searching && !flatRow) toggle(node)
-                  if (searching) {
-                    model.putNode(node)
-                    pickedFromSearch.current = node
-                  } else if (flatRow) {
-                    // 平铺里的主题可能不在当前展开的树里，先记下来，右边的内容才找得到它
-                    model.putNode(node)
-                  }
-                  model.select(node.id)
-                  onSelect(node)
-                }}
-                onContextMenu={(e) => {
-                  e.preventDefault()
-                  if (!known) return
-                  if (!pinned) model.select(node.id)
-                  setMenu({ x: e.clientX, y: e.clientY, node })
-                }}
-              >
-                {/* 层级线：上面每一层的展开箭头下面一条竖线，上下行连起来，看得出哪几行在同一个主题下面。
-                    每层的箭头在这个主题的箭头左边 14 像素，所以从 22 像素起、每 14 像素一条，画到上一层为止 */}
-                {depth > 0 && <i className="tree-guides" style={{ width: (depth - 1) * 14 + 1 }} />}
-                <div className="tree-line">
-                  <span className="tree-indent" style={{ width: flatRow ? 8 : 12 + depth * 14 }} />
-                  <span className={`tree-twisty${hasKids && !pinned && !flatRow ? '' : ' is-empty'}`} onClick={(e) => hasKids && !pinned && !searching && !flatRow && (e.stopPropagation(), void toggle(node))}>
-                    {hasKids && !pinned && !flatRow && <Icon name={open ? 'chevronDown' : 'chevronRight'} size={15} />}
-                  </span>
-                  {/* 自己收到过消息的主题，在名字前加一个圆点 */}
-                  {node.own > 0 && <i className="tree-dot" style={{ background: color }} />}
-                  <span className="tree-name ellipsis" style={{ color }} title={searching || pinned || flatRow ? undefined : node.full}>
-                    {searching || pinned || flatRow ? <TopicPath topic={node.full} /> : node.name || '(空)'}
-                  </span>
-                  {node.retain && <span className="tag tag-retain">R</span>}
-                  {/* 紧凑模式：数量跟在名字后面，写成 MQTT Explorer 那样的括号说明，父主题带主题数，右边的整列都省出来给名字 */}
-                  {compact && counts && (
-                    <span className="tree-inline-count" title={known ? countTitle(node) : '这个主题还没有收到过消息'}>
-                      {node.leaves > 1 ? `(${fmtNum(node.leaves)} topic, ${fmtNum(node.total)} msg)` : `(${fmtNum(node.total)} msg)`}
-                    </span>
-                  )}
-                  <span className="spacer" />
-                  {rates && <span className="tree-rate">{node.rate >= 0.5 ? fmtRate(node.rate) : ''}</span>}
-                  {!compact && counts && (
-                    <span className="tree-count" title={known ? countTitle(node) : '这个主题还没有收到过消息'}>
-                      {fmtNum(node.total)}
-                    </span>
-                  )}
-                  <button
-                    type="button"
-                    className={'tree-pin' + (pins.includes(node.full) ? ' is-on' : '')}
-                    title={pins.includes(node.full) ? '取消收藏' : '收藏主题：排在主题树的最上面'}
-                    onClick={(e) => {
-                      e.stopPropagation()
-                      togglePin(node.full)
-                    }}
-                  >
-                    <Icon name="star" size={13} />
-                  </button>
-                  {/* 复制图标放到这一行的最后。紧凑模式下收藏和复制都是 hover 才出现，平时整行只有名字和数量 */}
-                  <CopyButton text={node.full} />
-                </div>
-                {last && (
-                  <div className="tree-sub" style={{ paddingLeft: subPad }}>
-                    {node.lastSeq > 0 ? (
-                      <>
-                        {/* 父节点显示的是下级里最新的那条，写出它是哪个子主题的 */}
-                        {node.lastFull && node.lastFull !== node.full && <span className="tree-sub-from">{leafOf(node.lastFull)}</span>}
-                        <span className="tree-preview" title={fmtWhen(node.lastAt)}>
-                          {node.preview || '(空)'}
-                        </span>
-                        {/* 翻译紧跟在消息后面：配了字段翻译的，这里直接看到“设备状态: 运行” */}
-                        {node.trans && <span className="tree-trans">{node.trans}</span>}
-                        {/* 变化也跟在后面，是同一行的一部分。还没取回来时先放个占位，免得新消息一来这一截先空一下 */}
-                      </>
-                    ) : (
-                      <span className="tree-preview is-empty">{known ? '还没有消息' : '还没有收到过这个主题的消息'}</span>
-                    )}
-                  </div>
-                )}
-              </div>
+                node={node}
+                depth={depth}
+                pinned={pinned}
+                isSel={model.selected === node.id && node.id !== 0}
+                open={model.expanded.has(node.id)}
+                flatRow={flatRow}
+                searching={searching}
+                counts={counts}
+                rates={rates}
+                last={last}
+                compact={compact}
+                pinsOn={pins.includes(node.full)}
+                color={levelColor(searching || flatRow ? node.full.split('/').length - 1 : depth, theme, palette)}
+                rowH={rowH}
+                start={row.start}
+                odd={row.index % 2 === 1}
+                handlers={handlersRef}
+              />
             )
           })}
         </div>
@@ -600,6 +554,130 @@ export const TopicTree = memo(function TopicTree({
     </div>
   )
 })
+
+/** 主题树行用到的事件回调。父组件每次渲染更新 ref，memo 的行里取到的始终是最新闭包。 */
+interface TreeRowHandlers {
+  click: (node: NodeInfo, pinned: boolean) => void
+  menu: (e: ReactMouseEvent, node: NodeInfo, pinned: boolean) => void
+  toggle: (node: NodeInfo) => void
+  togglePin: (topic: string) => void
+}
+
+/** TreeRow 的入参：节点对象加上一批基本值。除 handlers（固定的 ref）外全部参与相等比较。 */
+interface TreeRowProps {
+  node: NodeInfo
+  depth: number
+  pinned: boolean
+  isSel: boolean
+  open: boolean
+  flatRow: boolean
+  searching: boolean
+  counts: boolean
+  rates: boolean
+  last: boolean
+  compact: boolean
+  pinsOn: boolean
+  color: string
+  rowH: number
+  start: number
+  odd: boolean
+  handlers: { current: TreeRowHandlers }
+}
+
+/** 数量徽标的鼠标提示：本级、含下级各多少条，几个主题。 */
+const countTitle = (n: NodeInfo) => `本级 ${fmtNum(n.own)} 条，含下级 ${fmtNum(n.total)} 条${n.leaves > 1 ? `，${fmtNum(n.leaves)} 个主题` : ''}`
+
+/** 行有没有变化：节点的修订号（mod，桌面端每次变化加一，缩略内容、翻译、最新一条的变化都算）加上几个便宜的计数，
+ *  再加上这一行的显示状态。都没变就跳过重渲染——消息密集时树里大多数行每次轮询都没变。 */
+function treeRowEqual(a: TreeRowProps, b: TreeRowProps): boolean {
+  const x = a.node
+  const y = b.node
+  return (
+    x.id === y.id && x.full === y.full && x.name === y.name && x.mod === y.mod &&
+    x.total === y.total && x.own === y.own && x.leaves === y.leaves && x.rate === y.rate &&
+    x.retain === y.retain && x.children === y.children && x.lastSeq === y.lastSeq &&
+    a.depth === b.depth && a.pinned === b.pinned && a.isSel === b.isSel && a.open === b.open &&
+    a.flatRow === b.flatRow && a.searching === b.searching && a.counts === b.counts &&
+    a.rates === b.rates && a.last === b.last && a.compact === b.compact && a.pinsOn === b.pinsOn &&
+    a.color === b.color && a.rowH === b.rowH && a.start === b.start && a.odd === b.odd
+  )
+}
+
+/** TreeRow 画主题树里的一行（收藏分组的标题行不在这里）。memo 住：轮询刷新时没变化的行整个跳过。 */
+const TreeRow = memo(function TreeRow({ node, depth, pinned, isSel, open, flatRow, searching, counts, rates, last, compact, pinsOn, color, rowH, start, odd, handlers }: TreeRowProps) {
+  const hasKids = node.children > 0
+  const known = node.id !== 0
+  // 第二行和上一行的主题名对齐：缩进、展开箭头、圆点各占的地方都算进去
+  const subPad = flatRow ? 8 : 12 + depth * 14 + 20 + (node.own > 0 ? 11 : 0)
+  return (
+    <div
+      className={'tree-row' + (isSel ? ' is-selected' : '') + (!known ? ' is-unknown' : '') + (open ? ' is-open' : '') + (flatRow && odd ? ' is-odd' : '')}
+      style={{ position: 'absolute', top: 0, left: 0, width: '100%', height: rowH, transform: `translateY(${start}px)` }}
+      onClick={() => handlers.current.click(node, pinned)}
+      onContextMenu={(e) => handlers.current.menu(e, node, pinned)}
+    >
+      {/* 层级线：上面每一层的展开箭头下面一条竖线，上下行连起来，看得出哪几行在同一个主题下面。
+          每层的箭头在这个主题的箭头左边 14 像素，所以从 22 像素起、每 14 像素一条，画到上一层为止 */}
+      {depth > 0 && <i className="tree-guides" style={{ width: (depth - 1) * 14 + 1 }} />}
+      <div className="tree-line">
+        <span className="tree-indent" style={{ width: flatRow ? 8 : 12 + depth * 14 }} />
+        <span className={`tree-twisty${hasKids && !pinned && !flatRow ? '' : ' is-empty'}`} onClick={(e) => hasKids && !pinned && !searching && !flatRow && (e.stopPropagation(), void handlers.current.toggle(node))}>
+          {hasKids && !pinned && !flatRow && <Icon name={open ? 'chevronDown' : 'chevronRight'} size={15} />}
+        </span>
+        {/* 自己收到过消息的主题，在名字前加一个圆点 */}
+        {node.own > 0 && <i className="tree-dot" style={{ background: color }} />}
+        <span className="tree-name ellipsis" style={{ color }} title={searching || pinned || flatRow ? undefined : node.full}>
+          {searching || pinned || flatRow ? <TopicPath topic={node.full} /> : node.name || '(空)'}
+        </span>
+        {node.retain && <span className="tag tag-retain">R</span>}
+        {/* 紧凑模式：数量跟在名字后面，写成 MQTT Explorer 那样的括号说明，父主题带主题数，右边的整列都省出来给名字 */}
+        {compact && counts && (
+          <span className="tree-inline-count" title={known ? countTitle(node) : '这个主题还没有收到过消息'}>
+            {node.leaves > 1 ? `(${fmtNum(node.leaves)} topic, ${fmtNum(node.total)} msg)` : `(${fmtNum(node.total)} msg)`}
+          </span>
+        )}
+        <span className="spacer" />
+        {rates && <span className="tree-rate">{node.rate >= 0.5 ? fmtRate(node.rate) : ''}</span>}
+        {!compact && counts && (
+          <span className="tree-count" title={known ? countTitle(node) : '这个主题还没有收到过消息'}>
+            {fmtNum(node.total)}
+          </span>
+        )}
+        <button
+          type="button"
+          className={'tree-pin' + (pinsOn ? ' is-on' : '')}
+          title={pinsOn ? '取消收藏' : '收藏主题：排在主题树的最上面'}
+          onClick={(e) => {
+            e.stopPropagation()
+            handlers.current.togglePin(node.full)
+          }}
+        >
+          <Icon name="star" size={13} />
+        </button>
+        {/* 复制图标放到这一行的最后。紧凑模式下收藏和复制都是 hover 才出现，平时整行只有名字和数量 */}
+        <CopyButton text={node.full} />
+      </div>
+      {last && (
+        <div className="tree-sub" style={{ paddingLeft: subPad }}>
+          {node.lastSeq > 0 ? (
+            <>
+              {/* 父节点显示的是下级里最新的那条，写出它是哪个子主题的 */}
+              {node.lastFull && node.lastFull !== node.full && <span className="tree-sub-from">{leafOf(node.lastFull)}</span>}
+              <span className="tree-preview" title={fmtWhen(node.lastAt)}>
+                {node.preview || '(空)'}
+              </span>
+              {/* 翻译紧跟在消息后面：配了字段翻译的，这里直接看到“设备状态: 运行” */}
+              {node.trans && <span className="tree-trans">{node.trans}</span>}
+              {/* 变化也跟在后面，是同一行的一部分。还没取回来时先放个占位，免得新消息一来这一截先空一下 */}
+            </>
+          ) : (
+            <span className="tree-preview is-empty">{known ? '还没有消息' : '还没有收到过这个主题的消息'}</span>
+          )}
+        </div>
+      )}
+    </div>
+  )
+}, treeRowEqual)
 
 /** 主题树视图（树形 / 平铺列表）记在本机，下次打开照旧。 */
 const TREE_VIEW_KEY = 'msgclient.treeView'

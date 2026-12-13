@@ -15,6 +15,7 @@ type StoreConfig struct {
 	PerTopicMax int   `json:"perTopicMax"` // 每个主题的上限条数
 	MaxPayload  int   `json:"maxPayload"`  // 单条载荷保留的最大字节数，超出只留前一段
 	RecentSize  int   `json:"recentSize"`  // “最近消息”全局列表的长度
+	MaxTopics   int   `json:"maxTopics"`   // 保留历史的最大主题数；超了放掉最久没消息的那环（长连接内存不一直涨）
 }
 
 // DefaultStoreConfig 返回默认的存储设置。
@@ -27,6 +28,7 @@ func DefaultStoreConfig() StoreConfig {
 		PerTopicMax: 2000,
 		MaxPayload:  256 << 10,
 		RecentSize:  2000,
+		MaxTopics:   20000,
 	}
 }
 
@@ -67,6 +69,9 @@ func (c *StoreConfig) Normalize() {
 	}
 	if c.RecentSize <= 0 {
 		c.RecentSize = d.RecentSize
+	}
+	if c.MaxTopics <= 0 {
+		c.MaxTopics = d.MaxTopics
 	}
 }
 
@@ -111,6 +116,9 @@ type StoreStats struct {
 //   - 条数预算是软的：主题多到保底放不下时自动上调，到 HardMaxMsgs 后新主题只保证保留最新一条。
 //   - 字节预算是硬的：字节用尽时先从占字节最多的主题那里腾，腾不出来就只替换自己的旧消息或放弃入库。
 type Store struct {
+	// OnEvict 淘汰一个主题环后通知外面同步主题树（Pipeline 设置）。Store 自己不碰树。
+	OnEvict func(*Node)
+
 	cfg    StoreConfig
 	budget int // 当前生效的条数预算
 
@@ -281,7 +289,50 @@ func (s *Store) newRing(leaf *Node) *topicRing {
 	r := &topicRing{node: leaf, base: base, limit: base}
 	s.topics[leaf.ID] = r
 	heap.Push(&s.limits, r)
+	// 主题数有上限：长连接跑久了只增不减的主题环是内存一直涨的来源之一，超了放掉最冷的那环
+	if len(s.topics) > s.cfg.MaxTopics {
+		s.evictColdest(r)
+	}
 	return r
+}
+
+// evictColdest 把最久没收到消息的主题整环放掉：消息释放、名额和字节归还。
+// 树节点留着（结构还在），下次再收到消息会重建环。exclude 是刚建的新环，不动它。
+func (s *Store) evictColdest(exclude *topicRing) {
+	// 先放空环（第一条被字节预算丢掉的环没有历史，放着只占地图和堆），再放最冷的有消息的环
+	var victim *topicRing
+	oldest := ^uint64(0)
+	for _, r := range s.topics {
+		if r == exclude {
+			continue
+		}
+		if r.count == 0 {
+			victim = r
+			break
+		}
+		if seq := r.at(r.count - 1).Seq; seq < oldest {
+			oldest = seq
+			victim = r
+		}
+	}
+	if victim == nil {
+		return
+	}
+	// 树同步交给回调（Pipeline 拥有树和存储两边）：Store 不直接改树，免得和 tree.Add 的顺序打架
+	if s.OnEvict != nil && victim.node != nil {
+		s.OnEvict(victim.node)
+	}
+	for victim.count > 0 {
+		s.dropOldest(victim)
+	}
+	heap.Remove(&s.limits, victim.heapIdx)
+	delete(s.topics, victim.node.ID)
+	if set := s.buckets[victim.bucket]; set != nil {
+		delete(set, victim)
+		if len(set) == 0 {
+			delete(s.buckets, victim.bucket)
+		}
+	}
 }
 
 // richest 返回占得最多、且高于保底的主题。排除 exclude 自己；没有可让名额的主题时返回 nil。

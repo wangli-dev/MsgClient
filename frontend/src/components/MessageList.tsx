@@ -1,7 +1,7 @@
 // 消息抽屉：显示选中主题（含它所有下级）的历史消息，新消息到达时自动接在最新的一头。
 // 默认是收着的，要看的时候再抽出来。每一行显示时间、这条消息的内容和它的翻译，鼠标停上去浮出完整内容。
 // 默认最新的排在最上面（时间倒序），这几样显示方式都能改，改了记下来：顺序、显示不显示主题、显示不显示内容、字号、内容的长度、要不要悬浮预览。
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react'
 import { useVirtualizer } from '@tanstack/react-virtual'
 import { loadPayload, loadTexts, svc } from '../api'
 import { UI_BASE_FONT, msgBodyLineHeight, msgHeadHeight } from '../density'
@@ -91,6 +91,120 @@ function topicDiffText(topic: string, selected: string): string {
   return rest === '' ? '(本级)' : `~/${rest}`
 }
 
+/** 消息行用到的事件回调。父组件每次渲染更新 ref，memo 的行里取到的始终是最新闭包。 */
+interface MsgRowHandlers {
+  select: (seq: number) => void
+  menu: (e: ReactMouseEvent, seq: number) => void
+  copyContent: (seq: number) => void
+}
+
+/** MessageRow 的入参：全是基本值，外加两个固定引用（量高的回调、事件 ref）。逐项浅比较即可。 */
+interface MsgRowProps {
+  seq: number
+  index: number
+  start: number
+  headH: number
+  odd: boolean
+  selected: boolean
+  topicFull: string
+  topicText: string
+  needTopic: boolean
+  qos: number
+  retain: boolean
+  out: boolean
+  noTags: boolean
+  noTime: boolean
+  /** 和同主题上一条的间隔毫秒数，null 表示不显示。 */
+  gapMs: number | null
+  recvAt: number
+  /** 到达日期（天桶）：跨天时让 memo 行重渲染，时间格式从“时分秒”换回带日期（2026-12-13 复查） */
+  day: string
+  showContent: boolean
+  allContent: boolean
+  msgLines: number
+  body: string
+  trans: string
+  noTrans: boolean
+  q: string
+  measure: (el: HTMLDivElement | null) => void
+  handlers: { current: MsgRowHandlers }
+}
+
+/** 行有没有变化：入参全是基本值和固定引用，逐项浅比较。没变就跳过重渲染——新消息到达时大多数行没变。 */
+function msgRowEqual(a: MsgRowProps, b: MsgRowProps): boolean {
+  for (const k of Object.keys(a) as (keyof MsgRowProps)[]) {
+    if (a[k] !== b[k]) return false
+  }
+  return true
+}
+
+/** MessageRow 画消息列表里的一行：上面是主题、标签、间隔、时间和复制，下面是内容和翻译。memo 住没变化的行。 */
+const MessageRow = memo(function MessageRow(p: MsgRowProps) {
+  return (
+    <div
+      className={'msg-row' + (p.odd ? ' is-odd' : '') + (p.selected ? ' is-selected' : '')}
+      ref={p.measure}
+      data-index={p.index}
+      style={{ position: 'absolute', top: 0, left: 0, width: '100%', minHeight: p.headH + 4, transform: `translateY(${p.start}px)` }}
+      onClick={() => p.handlers.current.select(p.seq)}
+      onContextMenu={(e) => {
+        e.preventDefault()
+        p.handlers.current.select(p.seq)
+        p.handlers.current.menu(e, p.seq)
+      }}
+    >
+      {/* 第一行：主题靠左，主题用强调色；时间靠右，写到毫秒，时间是次要色，内容是正文色。两个复制按钮在最右边，一直显示 */}
+      <div className="msg-head">
+        {p.needTopic && (
+          <span className="msg-topic-cell ellipsis" title={p.topicFull}>
+            <HitText text={p.topicText} q={p.q} />
+          </span>
+        )}
+        {!p.noTags && p.qos > 0 && <span className="tag">q{p.qos}</span>}
+        {!p.noTags && p.retain && <span className="tag tag-retain">R</span>}
+        {!p.noTags && p.out && <span className="tag tag-out">发出</span>}
+        <span className="spacer" />
+        {/* 和同一个主题上一条消息之间隔了多久，写在时间前面的括号里（见 gapText）。这个主题的第一条消息没有上一条，
+            不写；显不显示看设置里的“消息间隔”开关，或者在“显示方式”里把“间隔”这一字段藏掉 */}
+        {p.gapMs !== null && (
+          <span className="msg-gap" title="和同一个主题上一条消息之间隔了多久">
+            (-{gapText(p.gapMs)})
+          </span>
+        )}
+        {!p.noTime && (
+          <span className="msg-time" title={new Date(p.recvAt).toLocaleString()}>
+            {fmtClock(p.recvAt, true)}
+          </span>
+        )}
+        <CopyButton text={p.topicFull} />
+        <IconButton
+          icon="copyText"
+          className="msg-copy"
+          title="复制这条消息的内容"
+          onClick={(e) => {
+            e.stopPropagation()
+            p.handlers.current.copyContent(p.seq)
+          }}
+        />
+      </div>
+      {/* 第二块：内容，最多显示设置的行数（选“全部”时不限，按完整内容换行），后面跟着翻译；过滤时只显示命中处附近的一段。
+          内容字段按“显示方式”里的设置过滤（只显示选中的，或者去掉选中的）；翻译也是可以单独藏掉的字段 */}
+      {p.showContent && (
+        <div className={'msg-main' + (p.allContent ? ' is-all' : '')} style={p.allContent ? undefined : { WebkitLineClamp: p.msgLines }}>
+          <span className="msg-text">
+            <HitText text={p.body} q={p.q} />
+          </span>
+          {!p.noTrans && p.trans && (
+            <span className="msg-trans" title={p.trans}>
+              <HitText text={p.trans} q={p.q} />
+            </span>
+          )}
+        </div>
+      )}
+    </div>
+  )
+}, msgRowEqual)
+
 export const MessageList = memo(function MessageList({ connId, node, selectedSeq, rates, onClose, onSelect, onReuse }: Props) {
   const refreshMs = useRefreshMs(connId)
   const desc = useStore((s) => s.settings?.msgDesc ?? true)
@@ -164,7 +278,13 @@ export const MessageList = memo(function MessageList({ connId, node, selectedSeq
   const [menu, setMenu] = useState<{ x: number; y: number; msg: MessageInfo } | null>(null)
   const lastSeq = useRef(0)
   const stick = useRef(true)
+  // 停放期间攒下的空档：手动滚回最新那一头时要补取一次，不然列表中间缺一段（2026-12-13 复查）
+  const gap = useRef(false)
+  // 开始停放那一刻的最新 seq：补取只取这之后的空档，追加而不替换，保住“加载更早/全部”翻出来的历史
+  const parkSeq = useRef(0)
   const parentRef = useRef<HTMLDivElement>(null)
+  // 行组件是 memo 的：父组件刷新时没变化的行不重渲染，事件回调经这个每次渲染都更新的 ref 取最新闭包，不会拿到旧的
+  const rowHandlers = useRef<MsgRowHandlers>({ select: () => undefined, menu: () => undefined, copyContent: () => undefined })
   // 工具行的折法（2026-12-11 用户：搜索框单独一行，换行样式不对）：够宽时第一行是主题、复制、方向、显示方式、
   // 操作和状态，关键字过滤框自己占第二行。第一行放不下时“操作和状态”整组折到第二行（暂停清空在左、速率在右），
   // 过滤框仍然单独占一行——不再把过滤框插进操作和状态中间，那样窄的时候速率会一个人掉到第三行。
@@ -173,10 +293,7 @@ export const MessageList = memo(function MessageList({ connId, node, selectedSeq
   // 完整内容查找的代号：字敲得快时，先发出去的请求回来后对不上号就丢掉
   const matchGen = useRef(0)
   const autoScrollAt = useRef(0)
-  // 上一回有多少条消息。时间倒序时新消息插在最上面，会把正看着的内容往下推，要把滚动位置补回来
-  const prevCount = useRef(0)
   // 刚刚“加载更早”接上了多少条：它们加在旧的一头，不会推走眼前看的内容，下一次统计新增条数时要扣掉
-  const prepended = useRef(0)
   // 用户点“加载更早”累计翻出来多少条。自动追新时的上限不越过这一段（见下面的裁剪）
   const loadedMore = useRef(0)
 
@@ -190,14 +307,41 @@ export const MessageList = memo(function MessageList({ connId, node, selectedSeq
   /** 是不是停在“最新”的那一头。 */
   const atLatest = (el: HTMLDivElement) => (desc ? el.scrollTop <= 24 : el.scrollTop + el.clientHeight >= el.scrollHeight - 24)
 
-  const jumpToLatest = () => {
+  /** 只滚到最新那一头，不取数：跟着最新走时每次追加后用。 */
+  const scrollToEdge = () => {
     const el = parentRef.current
     if (!el) return
     autoScrollAt.current = performance.now()
     el.scrollTop = desc ? 0 : el.scrollHeight
+  }
+
+  /** 补取停放期间的空档：从 parkSeq 往后取、追加到列表（不替换，保住翻出来的旧历史），再滚到最新那一头。 */
+  const catchUp = () => {
+    gap.current = false
     stick.current = true
     setAtEdge(true)
-    setUnseen(0)
+    const from = parkSeq.current
+    const g = gen.current
+    void svc.MessagesAfter(connId, nodeId, from, PAGE_SIZE).then((page) => {
+      if (g !== gen.current) return
+      const got = page.items ?? []
+      if (got.length > 0) {
+        setItems((old) => {
+          const all = old.concat(got)
+          const cap = MAX_ITEMS + loadedMore.current
+          return all.length <= cap ? all : all.slice(all.length - cap)
+        })
+      }
+      // 不回退 lastSeq：取数期间可能又有新消息被 tick 接走了
+      lastSeq.current = Math.max(lastSeq.current, page.lastSeq)
+      setUnseen(0)
+      window.requestAnimationFrame(scrollToEdge)
+    }).catch(() => undefined)
+  }
+
+  /** 点“N 条新消息/回到最新”。 */
+  const jumpToLatest = () => {
+    catchUp()
   }
 
   /** 往更早的方向翻一页：取手上最旧那条之前的一批，接在列表最旧的一头。
@@ -228,7 +372,6 @@ export const MessageList = memo(function MessageList({ connId, node, selectedSeq
     const id = node?.id ?? 0
     gen.current += 1
     setItems([])
-    prevCount.current = 0
     setPaused(false)
     setFilter('')
     setUnseen(0)
@@ -237,6 +380,8 @@ export const MessageList = memo(function MessageList({ connId, node, selectedSeq
     lastSeq.current = 0
     stick.current = true
     setAtEdge(true)
+    gap.current = false
+    parkSeq.current = 0
     loadedMore.current = 0
     if (!node) return
     let cancelled = false
@@ -268,8 +413,12 @@ export const MessageList = memo(function MessageList({ connId, node, selectedSeq
         lastSeq.current = page.lastSeq
         const got = page.items ?? []
         if (got.length > 0) {
-          if (!stick.current) setUnseen((n) => n + got.length)
-          setItems((old) => {
+          if (!stick.current) {
+            // 没停在最新那一头：新消息不插进列表（插了就会把正看着的内容推走、滚动条固定不住），
+            // 只攒“N 条新消息”提示；点跳转或滚回那头时重新取最新一页（2026-12-13 用户：滚动条无法固定）
+            gap.current = true
+            setUnseen((n) => n + got.length)
+          } else setItems((old) => {
             const all = old.concat(got)
             // 用户点“加载更早”翻出来的那一段不动（loadedMore）：上限 100 只管自动追进来的部分，
             // 所以总共最多留 100 + 翻出来的条数。否则正在往上翻的时候新消息一到，刚翻出来的旧消息就被挤出列表
@@ -428,8 +577,12 @@ export const MessageList = memo(function MessageList({ connId, node, selectedSeq
     getScrollElement: () => parentRef.current,
     estimateSize: () => ROW,
     overscan: 15,
+    // 行按 seq 认：插入新消息后量高缓存跟着消息走，不会把上一条的高度安到下一条头上（2026-12-13 复查）
+    getItemKey: (i) => shown[i]?.seq ?? i,
   })
   const virtualItems = virtualizer.getVirtualItems()
+  // 量行的回调固定一个引用：memo 的行不因它变化而重挂 ref
+  const measureRow = useCallback((el: HTMLDivElement | null) => virtualizer.measureElement(el), [virtualizer])
 
   // 要看完整内容的几种情况，都只给看得见的那几行取（一批一次取回）：“全部”行数、内容按字段筛、
   // “显示方式”里的字段那一块开着（这时再带上最新的几十条，用来认字段）。取回来之后虚拟列表自己会重新量高度。
@@ -489,23 +642,25 @@ export const MessageList = memo(function MessageList({ connId, node, selectedSeq
   // 有新消息时，如果用户正停在“最新”的那一头，就跟着走到最新
   useEffect(() => {
     if (!stick.current || items.length === 0) return
-    jumpToLatest()
+    scrollToEdge()
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [items.length, desc, ROW])
 
-  // 时间倒序时新消息插在最上面，会把正看着的内容往下推。没停在最新那一头的话，把滚动位置补回来，眼前的内容不动
-  useLayoutEffect(() => {
-    const el = parentRef.current
-    const added = items.length - prevCount.current - prepended.current
-    prepended.current = 0
-    prevCount.current = items.length
-    if (el && desc && !stick.current && added > 0) el.scrollTop += added * ROW
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [items.length, shown.length])
-
-
   /** 取一条消息的内容文本。 */
   const payloadText = async (m: MessageInfo): Promise<string> => decodeText(await loadPayload(connId, m.seq), 'utf-8')
+
+  rowHandlers.current = {
+    select: onSelect,
+    menu: (e, seq) => {
+      const m = items.find((x) => x.seq === seq)
+      if (m) setMenu({ x: e.clientX, y: e.clientY, msg: m })
+    },
+    copyContent: (seq) =>
+      void loadPayload(connId, seq)
+        .then((b) => decodeText(b, 'utf-8'))
+        .then((text) => svc.ClipboardSetText(text))
+        .catch(() => toast('这条消息已经被淘汰出历史，取不到内容了', 'error')),
+  }
 
   const msgMenu = (m: MessageInfo): MenuItem[] => [
     { label: '复制主题', icon: 'copy', onClick: () => void svc.ClipboardSetText(m.topic) },
@@ -575,7 +730,6 @@ export const MessageList = memo(function MessageList({ connId, node, selectedSeq
   /** 一次把这个主题名下存着的历史都接上（最多一万条，再早的继续用“加载更早”）。 */
   /** 把一批更早的消息接到旧的一头；正序时按实际高度差补滚动位置（行高不统一，不能按条数估）。 */
   const prepend = (got: MessageInfo[], el: HTMLDivElement | null) => {
-    prepended.current += got.length
     loadedMore.current += got.length
     // 跟着最新走的人不要补：补了会把人从底部拽走
     const follow = stick.current
@@ -770,7 +924,10 @@ export const MessageList = memo(function MessageList({ connId, node, selectedSeq
         onScroll={(e) => {
           const el = e.currentTarget
           const edge = atLatest(el)
+          if (!edge && stick.current) parkSeq.current = lastSeq.current
           stick.current = edge
+          // 手动滚回最新那一头：把停放期间攒的空档补取一次（追加，不丢翻出来的历史）
+          if (edge && gap.current) catchUp()
           setAtEdge((v) => (v === edge ? v : edge))
           if (edge) setUnseen(0)
         }}
@@ -798,70 +955,35 @@ export const MessageList = memo(function MessageList({ connId, node, selectedSeq
             // 主题那格显不显示：“显示的字段”里取消了主题就不标（标题里仍有完整主题）。不显示内容时一定要标，不然一行只剩时间
             const needTopic = !showContent || !noTopic
             return (
-              <div
+              <MessageRow
                 key={m.seq}
-                className={'msg-row' + (row.index % 2 === 1 ? ' is-odd' : '') + (m.seq === selectedSeq ? ' is-selected' : '')}
-                ref={(el) => virtualizer.measureElement(el)}
-                data-index={row.index}
-                style={{ position: 'absolute', top: 0, left: 0, width: '100%', minHeight: HEAD_H + 4, transform: `translateY(${row.start}px)` }}
-                onClick={() => onSelect(m.seq)}
-                onContextMenu={(e) => {
-                  e.preventDefault()
-                  onSelect(m.seq)
-                  setMenu({ x: e.clientX, y: e.clientY, msg: m })
-                }}
-              >
-                {/* 第一行：主题靠左，主题用强调色；时间靠右，写到毫秒，时间是次要色，内容是正文色。两个复制按钮在最右边，一直显示 */}
-                <div className="msg-head">
-                  {needTopic && (
-                    <span className="msg-topic-cell ellipsis" title={m.topic}>
-                      <HitText text={topicText} q={q} />
-                    </span>
-                  )}
-                  {!noTags && m.qos > 0 && <span className="tag">q{m.qos}</span>}
-                  {!noTags && m.retain && <span className="tag tag-retain">R</span>}
-                  {!noTags && m.out && <span className="tag tag-out">发出</span>}
-                  <span className="spacer" />
-                  {/* 和同一个主题上一条消息之间隔了多久，写在时间前面的括号里（见 gapText）。这个主题的第一条消息没有上一条，
-                      不写；显不显示看设置里的“消息间隔”开关，或者在“显示方式”里把“间隔”这一字段藏掉 */}
-                  {showGap && gaps.has(m.seq) && (
-                    <span className="msg-gap" title="和同一个主题上一条消息之间隔了多久">
-                      (-{gapText(gaps.get(m.seq)!)})
-                    </span>
-                  )}
-                  {!noTime && (
-                    <span className="msg-time" title={new Date(m.recvAt).toLocaleString()}>
-                      {fmtClock(m.recvAt, true)}
-                    </span>
-                  )}
-                  <CopyButton text={m.topic} />
-                  <IconButton
-                    icon="copyText"
-                    className="msg-copy"
-                    title="复制这条消息的内容"
-                    onClick={(e) => {
-                      e.stopPropagation()
-                      void payloadText(m)
-                        .then((text) => svc.ClipboardSetText(text))
-                        .catch(() => toast('这条消息已经被淘汰出历史，取不到内容了', 'error'))
-                    }}
-                  />
-                </div>
-                {/* 第二块：内容，最多显示设置的行数（选“全部”时不限，按完整内容换行），后面跟着翻译；过滤时只显示命中处附近的一段。
-                    内容字段按“显示方式”里的设置过滤（只显示选中的，或者去掉选中的）；翻译也是可以单独藏掉的字段 */}
-                {showContent && (
-                  <div className={'msg-main' + (allContent ? ' is-all' : '')} style={allContent ? undefined : { WebkitLineClamp: msgLines }}>
-                    <span className="msg-text">
-                      <HitText text={body} q={q} />
-                    </span>
-                    {!noTrans && m.trans && (
-                      <span className="msg-trans" title={m.trans}>
-                        <HitText text={m.trans} q={q} />
-                      </span>
-                    )}
-                  </div>
-                )}
-              </div>
+                day={new Date().toDateString()}
+                seq={m.seq}
+                index={row.index}
+                start={row.start}
+                headH={HEAD_H}
+                odd={row.index % 2 === 1}
+                selected={m.seq === selectedSeq}
+                topicFull={m.topic}
+                topicText={topicText}
+                needTopic={needTopic}
+                qos={m.qos}
+                retain={m.retain}
+                out={m.out}
+                noTags={noTags}
+                noTime={noTime}
+                gapMs={showGap && gaps.has(m.seq) ? gaps.get(m.seq)! : null}
+                recvAt={m.recvAt}
+                showContent={showContent}
+                allContent={allContent}
+                msgLines={msgLines}
+                body={body}
+                trans={m.trans ?? ''}
+                noTrans={noTrans}
+                q={q}
+                measure={measureRow}
+                handlers={rowHandlers}
+              />
             )
           })}
         </div>

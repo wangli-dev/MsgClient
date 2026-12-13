@@ -3,27 +3,28 @@
 // 发布在它下面；这一列关着的时候，那里显示这条连接的概览。
 // 哪一列开着、多宽、右边显示哪一页都记着。抽屉是推开内容的，互相不遮挡。窗口不够宽、四列放不下时让位的是连接抽屉：它先收起来，
 // 需要时从图标栏叫出来，浮在主题抽屉上面，选完连接自己收回；窗口拉宽、放得下了，它自动回到并排的位置。
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
+import { Suspense, lazy, useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { loadRailOrder, moveRailKey, saveRailOrder } from '../rail'
 import { clamp, dropPayloads, errMsg, svc } from '../api'
-import { fmtBytes, fmtNum, fmtRate } from '../format'
+import { fmtBytes, fmtNum } from '../format'
 import { defaultUi, useRefreshMs, useStore, type MainPane } from '../store'
 import { useTree } from '../tree'
 import { LAYOUT_DEFAULTS, LAYOUT_LIMITS, canListTopics, canSubscribe, newConnection, panelSize, type HistoryInfo, type MessageDetail, type NodeInfo, type SessionStats } from '../types'
 import { BrokerTopicsDialog } from './BrokerTopicsDialog'
-import { CleanDialog, type CleanKind, type CleanResult } from './CleanDialog'
-import { ClientsPanel } from './ClientsPanel'
+import type { CleanKind, CleanResult } from './CleanDialog'
+const CleanDialog = lazy(() => import('./CleanDialog').then((m) => ({ default: m.CleanDialog })))
+const ClientsPanel = lazy(() => import('./ClientsPanel').then((m) => ({ default: m.ClientsPanel })))
 import { ExportDialog } from './ExportDialog'
 import { FilterDialog } from './FilterDialog'
 import { Icon } from './Icon'
-import { LogPanel } from './LogPanel'
+const LogPanel = lazy(() => import('./LogPanel').then((m) => ({ default: m.LogPanel })))
 import { MessageDetail as DetailPanel } from './MessageDetail'
 import { DETAIL_FIND } from '../search'
 import { MessageList } from './MessageList'
 import { Overview } from './Overview'
-import { PublishPanel } from './PublishPanel'
-import { RecordPanel } from './RecordPanel'
-import { StatsPanel } from './StatsPanel'
+const PublishPanel = lazy(() => import('./PublishPanel').then((m) => ({ default: m.PublishPanel })))
+const RecordPanel = lazy(() => import('./RecordPanel').then((m) => ({ default: m.RecordPanel })))
+const StatsPanel = lazy(() => import('./StatsPanel').then((m) => ({ default: m.StatsPanel })))
 import { SubsBar } from './SubsBar'
 import { TopicTree } from './TopicTree'
 import { askConfirm, Drawer, IconButton, Menu, PanelBoundary, SegTabs, StateBadge } from './ui'
@@ -312,7 +313,8 @@ export function SessionView({ connId }: { connId: string }) {
       }
     }
     void tick()
-    const timer = window.setInterval(() => void tick(), Math.max(refreshMs, 250))
+    // 跟着最新走时也不必每条都重画详情：半秒一次足够看值，分配和重画减半（2026-12-13 用户：动态渲染优化）
+    const timer = window.setInterval(() => void tick(), Math.max(refreshMs, 500))
     return () => {
       stopped = true
       window.clearInterval(timer)
@@ -631,9 +633,6 @@ export function SessionView({ connId }: { connId: string }) {
   }
 
   // 右边一列开着时概览看不见了，运行数据挪到工具栏上
-  const pipe = stats?.pipe
-  const st = stats?.store
-  const historyPct = st ? Math.max(st.budgetMsgs > 0 ? (st.usedMsgs / st.budgetMsgs) * 100 : 0, st.maxBytes > 0 ? (st.usedBytes / st.maxBytes) * 100 : 0) : 0
 
   // 右边这一列的第一行：页签（详情、统计）在左，导出和收起在右。页签只有跟着选中主题走的这两页；
   // 客户端、录制、日志是整条连接的，从图标栏打开，这里只写一个标题。
@@ -702,27 +701,6 @@ export function SessionView({ connId }: { connId: string }) {
               <i className="live-dot" />
               录制中
             </button>
-          )}
-          {ui.main && (
-            <div className="bar-stats">
-              <span className="bar-stat" title="这条连接最近一秒收到的消息数">
-                <span className="muted">速率</span>
-                <b>{fmtRate(pipe?.rate ?? 0)}</b>
-              </span>
-              <span className="bar-stat" title="这条连接一共收到的消息数">
-                <span className="muted">收到</span>
-                <b>{fmtNum(stats?.total ?? 0)}</b>
-              </span>
-              {st && (
-                <span className="bar-stat" title={`这条连接的历史里存着 ${fmtNum(st.usedMsgs)} / ${fmtNum(st.budgetMsgs)} 条，${fmtBytes(st.usedBytes)} / ${fmtBytes(st.maxBytes)}`}>
-                  <span className="muted">历史</span>
-                  <i className="storage-bar">
-                    <i style={{ width: `${Math.min(100, historyPct)}%` }} />
-                  </i>
-                  <b>{Math.round(Math.min(100, historyPct))}%</b>
-                </span>
-              )}
-            </div>
           )}
           <IconButton
             icon="filter"
@@ -840,15 +818,15 @@ export function SessionView({ connId }: { connId: string }) {
                   </div>
                 )}
                 {ui.pane === 'stats' ? (
-                  <PanelBoundary name="统计"><StatsPanel connId={connId} node={selected} want={statWant} head={head} tail={tail} /></PanelBoundary>
+                  <PanelBoundary key="stats" name="统计"><Suspense fallback={null}><StatsPanel connId={connId} node={selected} want={statWant} head={head} tail={tail} /></Suspense></PanelBoundary>
                 ) : ui.pane === 'clients' ? (
-                  <PanelBoundary name="客户端"><ClientsPanel connId={connId} /></PanelBoundary>
+                  <PanelBoundary key="clients" name="客户端"><Suspense fallback={null}><ClientsPanel connId={connId} /></Suspense></PanelBoundary>
                 ) : ui.pane === 'record' ? (
-                  <PanelBoundary name="录制"><RecordPanel connId={connId} preset={recordPreset} /></PanelBoundary>
+                  <PanelBoundary key="record" name="录制"><Suspense fallback={null}><RecordPanel connId={connId} preset={recordPreset} /></Suspense></PanelBoundary>
                 ) : ui.pane === 'log' ? (
-                  <PanelBoundary name="日志"><LogPanel connId={connId} onOpenClients={() => setUi(connId, { main: true, pane: 'clients' })} /></PanelBoundary>
+                  <PanelBoundary key="log" name="日志"><Suspense fallback={null}><LogPanel connId={connId} onOpenClients={() => setUi(connId, { main: true, pane: 'clients' })} /></Suspense></PanelBoundary>
                 ) : (
-                  <PanelBoundary name="详情"><DetailPanel
+                  <PanelBoundary key="detail" name="详情"><DetailPanel
                     connId={connId}
                     node={selected}
                     latest={latest}
@@ -868,7 +846,7 @@ export function SessionView({ connId }: { connId: string }) {
               </div>
             ) : (
               <div className="canvas-cell">
-                <PanelBoundary name="概览"><Overview
+                <PanelBoundary key="overview" name="概览"><Overview
                   connId={connId}
                   node={selected}
                   stats={stats}
@@ -894,7 +872,7 @@ export function SessionView({ connId }: { connId: string }) {
               max={LAYOUT_LIMITS.publish[1]}
               onResize={(size) => saveLayout({ publish: clamp(size, LAYOUT_LIMITS.publish[0], LAYOUT_LIMITS.publish[1]) })}
             >
-              <PanelBoundary name="发布"><PublishPanel
+              <PanelBoundary key="publish" name="发布"><Suspense fallback={null}><PublishPanel
                 connId={connId}
                 protocol={protocol}
                 live={live}
@@ -908,7 +886,7 @@ export function SessionView({ connId }: { connId: string }) {
                 // 内容框上面的横杠调的也是抽屉的高度
                 height={publishH}
                 onResize={(size) => saveLayout({ publish: clamp(size, LAYOUT_LIMITS.publish[0], LAYOUT_LIMITS.publish[1]) })}
-              /></PanelBoundary>
+              /></Suspense></PanelBoundary>
             </Drawer>
           </div>
         </div>
@@ -918,7 +896,7 @@ export function SessionView({ connId }: { connId: string }) {
       {exporting && <ExportDialog connId={connId} scope={exporting.scope} node={exporting.node} onClose={() => setExporting(null)} />}
       {topicsOpen && <BrokerTopicsDialog connId={connId} onClose={() => setTopicsOpen(false)} />}
       {cleanOpen && (
-        <CleanDialog connId={connId} topic={selected} received={stats?.store?.usedMsgs ?? 0} local={local?.messages !== undefined ? { messages: local.messages, bytes: local.bytes } : null} onClose={() => setCleanOpen(false)} onClean={onClean} />
+        <Suspense fallback={null}><CleanDialog connId={connId} topic={selected} received={stats?.store?.usedMsgs ?? 0} local={local?.messages !== undefined ? { messages: local.messages, bytes: local.bytes } : null} onClose={() => setCleanOpen(false)} onClean={onClean} /></Suspense>
       )}
     </div>
   )

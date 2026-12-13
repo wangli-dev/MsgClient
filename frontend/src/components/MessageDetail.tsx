@@ -4,7 +4,7 @@
 // 可以查找（上一个、下一个），还能按自己配的规则把某些文字着色高亮。
 // 最上面一行是右边这一列的页签（详情、统计）、这条消息的主题和几项数据、这一列的导出和收起；第二行是查看方式和各种操作
 // （2026-12-10 用户：上边三行功能区合成两行，客户端、录制、日志是连接级的，不放在这里的页签里）。
-import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent, type ReactNode, type UIEvent } from 'react'
+import { createContext, memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent, type ReactNode, type UIEvent } from 'react'
 import { b64ToBytes, bytesToB64, clamp, svc } from '../api'
 import { decodeText, diffLines, fmtDateTime, fmtTimestampValue, hexDump, prettyJson, tryJson, type DiffLine } from '../format'
 import { useStore } from '../store'
@@ -385,12 +385,13 @@ export function MessageDetail({ connId, node, latest, pinnedSeq, paused, onToggl
     },
   ]
 
-  // 格式化视图里的各个值右键时，把菜单交给这里来弹
-  const openMenu = (e: ReactMouseEvent, path: string, value: JsonValue) => {
+  // 格式化视图里的各个值右键时，把菜单交给这里来弹。固定一个引用：它经 MenuCtx 传给每一行的键名和值，
+  // 每次渲染换新的会让所有消费上下文的行跟着重渲染，memo 就白做了（setMenu 本身是稳定的）
+  const openMenu = useCallback((e: ReactMouseEvent, path: string, value: JsonValue) => {
     e.preventDefault()
     e.stopPropagation()
     setMenu({ x: e.clientX, y: e.clientY, path, value: JSON.stringify(value) })
-  }
+  }, [])
 
   const searchable = view === 'pretty' || view === 'text' || view === 'diff' || view === 'trans'
   const canSearch = searchable && !!info && (view === 'text' || view === 'diff' || json !== undefined)
@@ -469,7 +470,7 @@ export function MessageDetail({ connId, node, latest, pinnedSeq, paused, onToggl
             )}
           </div>
           {hasTrans ? (
-            <MenuCtx.Provider value={() => undefined}>
+            <MenuCtx.Provider value={NO_MENU}>
               <TreeRows model={model} view="pretty" lineNo={lineNo} zebra={zebra} trans={trans?.rows} cur={markIn('trans')} curRow={curRow} onToggle={toggleKey} onExpand={expandInline} onMenu={openMenu} onStat={(path) => onStatField(statPath(path))} />
             </MenuCtx.Provider>
           ) : (
@@ -505,7 +506,7 @@ export function MessageDetail({ connId, node, latest, pinnedSeq, paused, onToggl
           return (
             <div key={i} className={`diff-line diff-${l.kind}`} data-line={i + 1}>
               {l.kind === 'add' ? '+ ' : l.kind === 'del' ? '- ' : '  '}
-              <Marked text={l.text} marks={marks} current={curMark} />
+              <Marked text={l.text} marks={marks} current={ownMark(marks, curMark)} />
             </div>
           )
         })}
@@ -1115,6 +1116,12 @@ function buildDiff(diff: DiffLine[], find: string, rules: Highlight[]): RowModel
   return { rows, matches, truncated: false }
 }
 
+/** 两个标记是不是同一处：按位置和种类比，不比对象引用。行被 memo 住时手里可能还是上一次建树的标记对象，
+ *  内容没变的那一处需要照样认成“当前”。同一行里的标记互不重叠，位置和种类足以唯一认定。 */
+function sameMark(a: Mark, b: Mark | undefined): boolean {
+  return !!b && a.start === b.start && a.end === b.end && a.cls === b.cls && a.find === b.find
+}
+
 /** Marked 把一段文字按着色标记切成几截，要着色的地方包成 <mark>。 */
 function Marked({ text, marks, current }: { text: string; marks: Mark[]; current?: Mark }) {
   if (marks.length === 0) return <>{text}</>
@@ -1123,7 +1130,7 @@ function Marked({ text, marks, current }: { text: string; marks: Mark[]; current
   marks.forEach((m, i) => {
     if (m.start > pos) out.push(text.slice(pos, m.start))
     out.push(
-      <mark key={i} className={'mk ' + m.cls + (m === current ? ' is-current' : '')}>
+      <mark key={i} className={'mk ' + m.cls + (sameMark(m, current) ? ' is-current' : '')}>
         {text.slice(m.start, m.end)}
       </mark>,
     )
@@ -1205,159 +1212,265 @@ function guideLayers(tones: number[]): string {
 /** TreeRows 画出内容树的各行（文本视图的各行、对比翻译页签右栏的各行也走这里）。隔行铺底色；最左边一栏是加入统计、行号和展开的箭头，
  * 后面每一层一条竖向的层级线，再后面才是内容，排出来像编辑器里格式化过的 JSON。
  *  传了 trans 就是翻译栏：键名换成中文名、值换成含义，没有加入统计的按钮，也不给右键菜单（外面的上下文给的是空的）。
- *  传了 inlineTrans 就是开着实时翻译的格式化视图：每行内容后面跟一段注释。 */
+ *  传了 inlineTrans 就是开着实时翻译的格式化视图：每行内容后面跟一段注释。
+ *  每一行是 memo 的 DetailRowView：查找换位置、外层刷新时没变化的行不重渲染。 */
 function TreeRows({ model, view, lineNo, zebra, trans, inlineTrans, cur, curRow, onToggle, onExpand, onMenu, onStat }: RowsProps) {
   const plain = view === 'text'
   // 左边那一栏的宽度：加入统计、展开的箭头，显示行号时再多一栏行号。和样式表里 .j-line 的 padding-left 是同一个数
   const pad = lineNo ? 60 : 35
+  // 行组件是 memo 的：事件回调经这个每次渲染都更新的 ref 取最新闭包，不会拿到旧的
+  const handlersRef = useRef<DetailRowHandlers>({ toggle: () => undefined, expand: () => undefined, menu: () => undefined, stat: () => undefined })
+  handlersRef.current = { toggle: onToggle, expand: onExpand, menu: onMenu, stat: onStat }
+  const isTrans = !!trans
   return (
     <div className={'j-tree' + (lineNo ? ' has-line-no' : '') + (trans ? ' is-trans' : '')}>
       {model.rows.map((r, i) => {
         const hit = !!cur && cur.row === i
-        const isCur = hit || curRow === i
-        // 文本视图里保留系统自己的右键菜单，选中的文字可以直接复制；翻译栏不给右键菜单
-        const ctx = (e: ReactMouseEvent) => {
-          if (!plain && !trans) onMenu(e, r.path, r.value as JsonValue)
-        }
-        // 值和容器能拿去统计；收尾的括号、文本视图的行不行。翻译栏里不放这个按钮，位置照留，两栏的内容才对得齐
-        const canStat = !trans && r.path !== '' && r.kind !== 'plain' && r.kind !== 'close'
-        const t = trans?.[i]
-        // 这一行自己的括号和左边各条层级线用哪几种颜色。文本、对比视图的行没有记，按层数退回去
-        const tones = r.tones ?? Array.from({ length: Math.max(0, r.depth - 1) }, (_, k) => k + 1)
-        const ownTone = r.tone ?? r.depth
-        // 键名：原始栏是带引号的原字段名，点一下复制路径、右键有菜单；翻译栏是规范里的中文名（没配的写原字段名，淡一些）
-        const keyNode =
-          r.label === ''
-            ? null
-            : trans ? (
-                <span className={'j-key' + (t && t.keyRaw ? ' is-raw' : '')} title={t?.desc ? `${t.desc}\n${r.path}` : r.path} onClick={() => void svc.ClipboardSetText(r.path)}>
-                  <Marked text={t ? t.key : r.label} marks={t?.labelMarks ?? []} current={hit ? cur.mark : undefined} />
-                </span>
-              ) : (
-                <Key path={r.path} label={r.label} value={r.value as JsonValue} marks={r.labelMarks} current={hit ? cur.mark : undefined} />
-              )
-        // 基本值：原始栏照原样；翻译栏里有含义的写含义，没有的照原样
-        const leaf =
-          trans && t && t.value !== '' ? (
-            <span
-              className={'j-tval' + (t.unmapped ? ' is-unmapped' : '')}
-              title={t.unmapped ? '这个取值在翻译规范里还没有对应的含义。右键左栏的原值，选“翻译这个字段…”可以补上' : `原值 ${r.text}`}
-            >
-              <Marked text={t.value} marks={t.textMarks} current={hit ? cur.mark : undefined} />
-            </span>
-          ) : (
-            <Primitive value={r.value as JsonValue} text={r.text} time={!!r.time} path={r.path} marks={trans ? [] : r.textMarks} current={hit && !trans ? cur?.mark : undefined} />
-          )
-        // 实时翻译的注释：跟在内容后面，写成 // 中文名: 含义。只给配了中文名的行；取值在对照表里对不上时注释是琥珀色的，提醒规范还缺这一项
-        const it = inlineTrans?.[i]
-        // 只写了单位、没写中文名的字段也要出注释（用原字段名），不然实时翻译里看不到单位
-        const note =
-          it && it.key !== '' && (it.value !== '' || !it.keyRaw)
-            ? it.value !== ''
-              ? `${it.key}: ${it.value}`
-              : it.key
-            : ''
-        const transNote = note ? (
-          <span className={'j-trans-note' + (it?.unmapped ? ' is-unmapped' : '')} title={it?.desc || undefined}>
-            {note}
-          </span>
-        ) : null
-        // 键名后面的那一段：值、开括号和项数、收成一行的内容
-        const valuePart = (
-          <>
-            {r.kind === 'leaf' && leaf}
-            {r.kind === 'empty' && <span className="j-punct">{r.text}</span>}
-            {r.kind === 'head' && (
-              <>
-                <span className="j-brace" style={{ color: levelVar(ownTone) }}>{Array.isArray(r.value) ? '[' : '{'}</span>
-                <span className="j-count">{fmtCount(r.count ?? 0)}</span>
-              </>
-            )}
-            {/* 收成一行的对象、数组。前面没有键名的（数组里的一项）是一整块：最多占到这一行的末尾、给前面的缩进留出地方。
-                不留的话内容一长它就放不进第一行，整个掉到下一行顶格显示，行号那一行成了空的，看起来就是收起以后缩进不管用。
-                前面有键名的是行内文字（is-flow），跟着键名往后排、到了行尾自然换行。收起来的内容里不翻译，两栏写的一样 */}
-            {r.kind === 'inline' && (
-              <span
-                className={'j-inline' + (r.big ? ' is-big' : '') + (r.label !== '' ? ' is-flow' : '')}
-                style={r.label === '' ? { maxWidth: `calc(100% - ${r.depth * 14 + 1}px)` } : undefined}
-                title={r.big ? `${r.count} 项。点一下全部列出` : `${r.count} 项。点一下展开`}
-                onClick={() => onExpand(r)}
-              >
-                <Marked text={r.text} marks={trans ? [] : r.textMarks} current={hit && !trans ? cur?.mark : undefined} />
-              </span>
-            )}
-            {/* 行内元素，不设成行内块：这一行用 text-indent 做悬挂缩进，行里再出现块级的元素要把它的 text-indent 设回 0 */}
-            {transNote}
-          </>
-        )
-        // 悬挂缩进有多少个字符宽：有键名的行按键名加冒号算，没有键名的行是 0。翻译栏按中文名的宽度算
-        const hang = r.label !== '' && r.kind !== 'plain' ? (trans ? textCh(t ? t.key : r.label) + 2 : labelCh(r.label)) : 0
         return (
-          <div
+          <DetailRowView
             key={r.n}
-            data-line={r.n}
-            data-depth={r.depth}
-            className={'j-line' + (zebra && i % 2 === 1 ? ' is-odd' : '') + (r.kind === 'inline' ? ' is-inline' : '') + (r.kind === 'close' ? ' is-close' : '') + (isCur ? ' is-cur' : '')}
-            // 缩进和悬挂缩进都做在这一行的内边距和 text-indent 上：左内边距 = 左栏 + 这一层的缩进 + 键名的宽度，第一行再往回缩一个键名的宽度。
-            // 这样第一行从这一层的位置开始，放不下时换行，换行以后的文字对齐到值的开头（和编辑器里的悬挂缩进一样），
-            // 长字符串、收起来的长内容都不会折回到最左边；文字始终是普通的行内排版，全选复制出来一行就是一行。
-            // text-indent 会被行里别的块级元素继承，左栏（.j-gix）和括号、项数那两小块里都把它设回 0 了（见样式表）
-            style={{ paddingLeft: `calc(${pad + r.depth * 14}px + ${hang}ch)`, textIndent: `-${hang}ch` }}
-            onContextMenu={ctx}
-          >
-            {/* 最左边一栏：行号前面一个加入统计的快捷按钮（一直显示着）、行号、展开的箭头。整栏脱离文档流，不参与选中复制 */}
-            <span className="j-gix">
-              <span className="j-stat">
-                {canStat && (
-                  <button type="button" className="j-stat-btn" title="把这一行加入统计" onClick={(e) => { e.stopPropagation(); onStat(r.path) }}>
-                    <Icon name="chart" size={11} />
-                  </button>
-                )}
-              </span>
-              {lineNo && <span className="j-ln">{r.n}</span>}
-              {/* 展开的箭头紧跟在行号后面；收尾的括号那一行空出同样的位置，括号才和上面的键名对齐 */}
-              <span className="j-gutter">
-                {r.kind === 'head' && (
-                  <button
-                    type="button"
-                    className="j-twisty"
-                    title={r.open ? '折起这个键下面的内容' : '展开这个键下面的内容'}
-                    onClick={() => onToggle(r.path, !!r.open)}
-                  >
-                    <Icon name={r.open ? 'chevronDown' : 'chevronRight'} size={12} />
-                  </button>
-                )}
-                {/* 被收成一行的对象、数组：也给一个展开按钮，点了才列出全部 */}
-                {r.kind === 'inline' && (
-                  <button type="button" className="j-twisty" title={r.big ? `${r.count} 项，点一下全部列出` : `${r.count} 项，点一下展开`} onClick={() => onExpand(r)}>
-                    <Icon name="chevronRight" size={12} />
-                  </button>
-                )}
-              </span>
-            </span>
-            {/* 层级线：这一行上面每两层之间一条，画在上一层内容和这一层内容的正中间，上下行连起来，看得出哪几行是同一个键下面的。
-                深度是 d 的行画 d-1 条（第二层 1 条、第三层 2 条）。宽度按 (d-2)×14+1 给：再宽 1 像素，渐变就会多画一条，正好压在这一行自己文字的第一个字符上。
-                它是这一行的直接子元素、上下撑满，行高有一点出入（21 或 22 像素）时线也不会断开；画在文字的下面，折行以后的文字压过它 */}
-            {r.depth > 1 && <i className="j-guides" style={{ left: pad + 21, width: (r.depth - 2) * 14 + 1, background: guideLayers(tones) }} />}
-            {/* 收尾的括号自己占一行，和开括号缩进相同 */}
-            {r.kind === 'close' && <span className="j-brace" style={{ color: levelVar(ownTone) }}>{r.text}</span>}
-            {/* 没有键名的行：最外面一层的括号、数组里的一项。只有括号、值，或者收成一行的内容 */}
-            {r.kind !== 'close' && r.kind !== 'plain' && r.label === '' && valuePart}
-            {/* 有键名的行：键名、冒号、后面的内容，都是行内元素。换行以后的文字靠这一行的左内边距对齐到值的开头 */}
-            {r.kind !== 'close' && r.kind !== 'plain' && r.label !== '' && (
-              <>
-                {keyNode}
-                <span className="j-punct">: </span>
-                {valuePart}
-              </>
-            )}
-            {r.kind === 'plain' && <Marked text={r.text} marks={r.textMarks} current={hit ? cur.mark : undefined} />}
-          </div>
+            r={r}
+            isTrans={isTrans}
+            t={trans?.[i]}
+            it={inlineTrans?.[i]}
+            plain={plain}
+            hit={hit}
+            isCur={hit || curRow === i}
+            curMark={cur && cur.row === i ? cur.mark : undefined}
+            lineNo={lineNo}
+            odd={zebra && i % 2 === 1}
+            pad={pad}
+            handlers={handlersRef}
+          />
         )
       })}
     </div>
   )
 }
+
+/** 详情行用到的事件回调。父组件每次渲染更新 ref，memo 的行里取到的始终是最新闭包。 */
+interface DetailRowHandlers {
+  toggle: (path: string, open: boolean) => void
+  expand: (r: DetailRow) => void
+  menu: (e: ReactMouseEvent, path: string, value: JsonValue) => void
+  stat: (path: string) => void
+}
+
+/** DetailRowView 的入参：行对象、翻译行和这一行的显示状态。 */
+interface DetailRowViewProps {
+  r: DetailRow
+  /** 这一行画在翻译栏里（外面传了 trans）。 */
+  isTrans: boolean
+  /** 翻译栏里这一行的中文名和含义。 */
+  t?: TransRow
+  /** 实时翻译里这一行内容后面的注释。 */
+  it?: TransRow
+  plain: boolean
+  hit: boolean
+  isCur: boolean
+  /** 当前查找到的那一处的标记（hit 为 true 时才有）。 */
+  curMark?: Mark
+  lineNo: boolean
+  odd: boolean
+  pad: number
+  handlers: { current: DetailRowHandlers }
+}
+
+/** 两组着色标记是否一样：逐项比位置和种类。树重建后标记对象是新的，内容没变就不该重渲染。 */
+function marksEq(a: Mark[], b: Mark[]): boolean {
+  if (a === b) return true
+  if (a.length !== b.length) return false
+  for (let i = 0; i < a.length; i++) if (!sameMark(a[i], b[i])) return false
+  return true
+}
+
+/** 两组层级线的颜色序号是否一样。 */
+function tonesEq(a: number[] | undefined, b: number[] | undefined): boolean {
+  if (a === b) return true
+  if (!a || !b || a.length !== b.length) return false
+  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false
+  return true
+}
+
+/** 两行的翻译是否一样：文字、标志和着色标记都比。 */
+function transRowEq(a: TransRow | undefined, b: TransRow | undefined): boolean {
+  if (a === b) return true
+  if (!a || !b) return false
+  return a.key === b.key && a.keyRaw === b.keyRaw && a.value === b.value && a.unmapped === b.unmapped && a.desc === b.desc && marksEq(a.labelMarks, b.labelMarks) && marksEq(a.textMarks, b.textMarks)
+}
+
+/** 行有没有变化：行对象逐字段比（文字、层级、颜色序号、着色标记），翻译行和显示状态也比。
+ *  value 对基本值按值比（===），对象、数组按引用比——容器行在树重建时保守地重渲染，右键复制的值不会陈旧；
+ *  占大多数的基本值行内容没变就整个跳过。 */
+function detailRowEqual(a: DetailRowViewProps, b: DetailRowViewProps): boolean {
+  const x = a.r
+  const y = b.r
+  return (
+    x.n === y.n && x.path === y.path && x.depth === y.depth && x.kind === y.kind &&
+    x.label === y.label && x.text === y.text && x.count === y.count && x.big === y.big &&
+    x.open === y.open && x.time === y.time && x.tone === y.tone && x.value === y.value &&
+    tonesEq(x.tones, y.tones) && marksEq(x.labelMarks, y.labelMarks) && marksEq(x.textMarks, y.textMarks) &&
+    transRowEq(a.t, b.t) && transRowEq(a.it, b.it) &&
+    a.isTrans === b.isTrans && a.plain === b.plain && a.hit === b.hit && a.isCur === b.isCur &&
+    sameMark2(a.curMark, b.curMark) && a.lineNo === b.lineNo && a.odd === b.odd && a.pad === b.pad &&
+    a.handlers === b.handlers
+  )
+}
+
+/** 两个“当前查找处”的标记是否一样（都可能为空）。 */
+/** 当前命中只传给“拥有”它的那一组标记：键和值可能长得一样（都叫 status），
+ *  按值比较时不能把两处都点亮（2026-12-13 复查）。 */
+function ownMark(marks: Mark[], cur: Mark | undefined): Mark | undefined {
+  if (!cur) return undefined
+  return marks.some((m) => sameMark(m, cur)) ? cur : undefined
+}
+
+function sameMark2(a: Mark | undefined, b: Mark | undefined): boolean {
+  if (a === b) return true
+  if (!a || !b) return false
+  return sameMark(a, b)
+}
+
+/** DetailRowView 画内容树里的一行。memo 住：查找换位置、外层刷新时没变化的行整个跳过。
+ *  行的排版不变：悬挂缩进做在 text-indent 上，全选出来一行是一行；收尾括号、没有键名的行、层级线都在原来的分支里。 */
+const DetailRowView = memo(function DetailRowView({ r, isTrans, t, it, plain, hit, isCur, curMark, lineNo, odd, pad, handlers }: DetailRowViewProps) {
+  // 文本视图里保留系统自己的右键菜单，选中的文字可以直接复制；翻译栏不给右键菜单
+  const ctx = (e: ReactMouseEvent) => {
+    if (!plain && !isTrans) handlers.current.menu(e, r.path, r.value as JsonValue)
+  }
+  // 值和容器能拿去统计；收尾的括号、文本视图的行不行。翻译栏里不放这个按钮，位置照留，两栏的内容才对得齐
+  const canStat = !isTrans && r.path !== '' && r.kind !== 'plain' && r.kind !== 'close'
+  // 这一行自己的括号和左边各条层级线用哪几种颜色。文本、对比视图的行没有记，按层数退回去
+  const tones = r.tones ?? Array.from({ length: Math.max(0, r.depth - 1) }, (_, k) => k + 1)
+  const ownTone = r.tone ?? r.depth
+  // 键名：原始栏是带引号的原字段名，点一下复制路径、右键有菜单；翻译栏是规范里的中文名（没配的写原字段名，淡一些）
+  const keyNode =
+    r.label === ''
+      ? null
+      : isTrans ? (
+          <span className={'j-key' + (t && t.keyRaw ? ' is-raw' : '')} title={t?.desc ? `${t.desc}\n${r.path}` : r.path} onClick={() => void svc.ClipboardSetText(r.path)}>
+            <Marked text={t ? t.key : r.label} marks={t?.labelMarks ?? []} current={ownMark(t?.labelMarks ?? [], curMark)} />
+          </span>
+        ) : (
+          <Key path={r.path} label={r.label} value={r.value as JsonValue} marks={r.labelMarks} current={ownMark(r.labelMarks, curMark)} />
+        )
+  // 基本值：原始栏照原样；翻译栏里有含义的写含义，没有的照原样
+  const leaf =
+    isTrans && t && t.value !== '' ? (
+      <span
+        className={'j-tval' + (t.unmapped ? ' is-unmapped' : '')}
+        title={t.unmapped ? '这个取值在翻译规范里还没有对应的含义。右键左栏的原值，选“翻译这个字段…”可以补上' : `原值 ${r.text}`}
+      >
+        <Marked text={t.value} marks={t.textMarks} current={ownMark(t.textMarks, curMark)} />
+      </span>
+    ) : (
+      <Primitive value={r.value as JsonValue} text={r.text} time={!!r.time} path={r.path} marks={isTrans ? [] : r.textMarks} current={hit && !isTrans ? ownMark(r.textMarks, curMark) : undefined} />
+    )
+  // 实时翻译的注释：跟在内容后面，写成 // 中文名: 含义。只给配了中文名的行；取值在对照表里对不上时注释是琥珀色的，提醒规范还缺这一项
+  // 只写了单位、没写中文名的字段也要出注释（用原字段名），不然实时翻译里看不到单位
+  const note =
+    it && it.key !== '' && (it.value !== '' || !it.keyRaw)
+      ? it.value !== ''
+        ? `${it.key}: ${it.value}`
+        : it.key
+      : ''
+  const transNote = note ? (
+    <span className={'j-trans-note' + (it?.unmapped ? ' is-unmapped' : '')} title={it?.desc || undefined}>
+      {note}
+    </span>
+  ) : null
+  // 键名后面的那一段：值、开括号和项数、收成一行的内容
+  const valuePart = (
+    <>
+      {r.kind === 'leaf' && leaf}
+      {r.kind === 'empty' && <span className="j-punct">{r.text}</span>}
+      {r.kind === 'head' && (
+        <>
+          <span className="j-brace" style={{ color: levelVar(ownTone) }}>{Array.isArray(r.value) ? '[' : '{'}</span>
+          <span className="j-count">{fmtCount(r.count ?? 0)}</span>
+        </>
+      )}
+      {/* 收成一行的对象、数组。前面没有键名的（数组里的一项）是一整块：最多占到这一行的末尾、给前面的缩进留出地方。
+          不留的话内容一长它就放不进第一行，整个掉到下一行顶格显示，行号那一行成了空的，看起来就是收起以后缩进不管用。
+          前面有键名的是行内文字（is-flow），跟着键名往后排、到了行尾自然换行。收起来的内容里不翻译，两栏写的一样 */}
+      {r.kind === 'inline' && (
+        <span
+          className={'j-inline' + (r.big ? ' is-big' : '') + (r.label !== '' ? ' is-flow' : '')}
+          style={r.label === '' ? { maxWidth: `calc(100% - ${r.depth * 14 + 1}px)` } : undefined}
+          title={r.big ? `${r.count} 项。点一下全部列出` : `${r.count} 项。点一下展开`}
+          onClick={() => handlers.current.expand(r)}
+        >
+          <Marked text={r.text} marks={isTrans ? [] : r.textMarks} current={hit && !isTrans ? ownMark(r.textMarks, curMark) : undefined} />
+        </span>
+      )}
+      {/* 行内元素，不设成行内块：这一行用 text-indent 做悬挂缩进，行里再出现块级的元素要把它的 text-indent 设回 0 */}
+      {transNote}
+    </>
+  )
+  // 悬挂缩进有多少个字符宽：有键名的行按键名加冒号算，没有键名的行是 0。翻译栏按中文名的宽度算
+  const hang = r.label !== '' && r.kind !== 'plain' ? (isTrans ? textCh(t ? t.key : r.label) + 2 : labelCh(r.label)) : 0
+  return (
+    <div
+      data-line={r.n}
+      data-depth={r.depth}
+      className={'j-line' + (odd ? ' is-odd' : '') + (r.kind === 'inline' ? ' is-inline' : '') + (r.kind === 'close' ? ' is-close' : '') + (isCur ? ' is-cur' : '')}
+      // 缩进和悬挂缩进都做在这一行的内边距和 text-indent 上：左内边距 = 左栏 + 这一层的缩进 + 键名的宽度，第一行再往回缩一个键名的宽度。
+      // 这样第一行从这一层的位置开始，放不下时换行，换行以后的文字对齐到值的开头（和编辑器里的悬挂缩进一样），
+      // 长字符串、收起来的长内容都不会折回到最左边；文字始终是普通的行内排版，全选复制出来一行就是一行。
+      // text-indent 会被行里别的块级元素继承，左栏（.j-gix）和括号、项数那两小块里都把它设回 0 了（见样式表）
+      style={{ paddingLeft: `calc(${pad + r.depth * 14}px + ${hang}ch)`, textIndent: `-${hang}ch` }}
+      onContextMenu={ctx}
+    >
+      {/* 最左边一栏：行号前面一个加入统计的快捷按钮（一直显示着）、行号、展开的箭头。整栏脱离文档流，不参与选中复制 */}
+      <span className="j-gix">
+        <span className="j-stat">
+          {canStat && (
+            <button type="button" className="j-stat-btn" title="把这一行加入统计" onClick={(e) => { e.stopPropagation(); handlers.current.stat(r.path) }}>
+              <Icon name="chart" size={11} />
+            </button>
+          )}
+        </span>
+        {lineNo && <span className="j-ln">{r.n}</span>}
+        {/* 展开的箭头紧跟在行号后面；收尾的括号那一行空出同样的位置，括号才和上面的键名对齐 */}
+        <span className="j-gutter">
+          {r.kind === 'head' && (
+            <button
+              type="button"
+              className="j-twisty"
+              title={r.open ? '折起这个键下面的内容' : '展开这个键下面的内容'}
+              onClick={() => handlers.current.toggle(r.path, !!r.open)}
+            >
+              <Icon name={r.open ? 'chevronDown' : 'chevronRight'} size={12} />
+            </button>
+          )}
+          {/* 被收成一行的对象、数组：也给一个展开按钮，点了才列出全部 */}
+          {r.kind === 'inline' && (
+            <button type="button" className="j-twisty" title={r.big ? `${r.count} 项，点一下全部列出` : `${r.count} 项，点一下展开`} onClick={() => handlers.current.expand(r)}>
+              <Icon name="chevronRight" size={12} />
+            </button>
+          )}
+        </span>
+      </span>
+      {/* 层级线：这一行上面每两层之间一条，画在上一层内容和这一层内容的正中间，上下行连起来，看得出哪几行是同一个键下面的。
+          深度是 d 的行画 d-1 条（第二层 1 条、第三层 2 条）。宽度按 (d-2)×14+1 给：再宽 1 像素，渐变就会多画一条，正好压在这一行自己文字的第一个字符上。
+          它是这一行的直接子元素、上下撑满，行高有一点出入（21 或 22 像素）时线也不会断开；画在文字的下面，折行以后的文字压过它 */}
+      {r.depth > 1 && <i className="j-guides" style={{ left: pad + 21, width: (r.depth - 2) * 14 + 1, background: guideLayers(tones) }} />}
+      {/* 收尾的括号自己占一行，和开括号缩进相同 */}
+      {r.kind === 'close' && <span className="j-brace" style={{ color: levelVar(ownTone) }}>{r.text}</span>}
+      {/* 没有键名的行：最外面一层的括号、数组里的一项。只有括号、值，或者收成一行的内容 */}
+      {r.kind !== 'close' && r.kind !== 'plain' && r.label === '' && valuePart}
+      {/* 有键名的行：键名、冒号、后面的内容，都是行内元素。换行以后的文字靠这一行的左内边距对齐到值的开头 */}
+      {r.kind !== 'close' && r.kind !== 'plain' && r.label !== '' && (
+        <>
+          {keyNode}
+          <span className="j-punct">: </span>
+          {valuePart}
+        </>
+      )}
+      {r.kind === 'plain' && <Marked text={r.text} marks={r.textMarks} current={ownMark(r.textMarks, curMark)} />}
+    </div>
+  )
+}, detailRowEqual)
 
 /** textCh 算一段文字在等宽字体下占多少个字符宽（不带引号）。汉字这类全角字符在一个等宽字符格里放不下，按 1.67 个算。
  *  翻译栏里键名显示的是中文名，悬挂缩进要按它的宽度算 */
@@ -1411,6 +1524,9 @@ type MenuFn = (e: ReactMouseEvent, path: string, value: JsonValue) => void
 
 /** MenuCtx 把右键菜单从树的深处交给最外面一层去弹，免得一层层往下传回调。 */
 const MenuCtx = createContext<MenuFn>(() => undefined)
+
+/** 翻译栏不给右键菜单：固定一个空回调，免得每次渲染换新的让消费上下文的行跟着重渲染。 */
+const NO_MENU: MenuFn = () => undefined
 
 /** TopicPicker 是详情上选主题的按钮和弹出层：在这里选了哪个主题，详情就显示它的最新消息，主题树里也跟着选中。 */
 function TopicPicker({ connId, current, onPick }: { connId: string; current: string; onPick: (full: string) => void }) {

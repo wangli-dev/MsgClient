@@ -1,13 +1,14 @@
 // 程序的主界面：顶栏（兼作窗口的标题栏、页签在这里），下面是一个页签都没打开时的连接列表页，或者当前页签的会话页面。
-import { useEffect } from 'react'
+import { Suspense, lazy, useEffect } from 'react'
 import { Events, System, Window } from '@wailsio/runtime'
 import { CaptionButtons } from './components/CaptionButtons'
-import { ConnectionDialog } from './components/ConnectionDialog'
+import { PanelBoundary } from './components/ui'
+const ConnectionDialog = lazy(() => import('./components/ConnectionDialog').then((m) => ({ default: m.ConnectionDialog })))
 import { ConnPopover } from './components/ConnPopover'
 import { HomeView } from './components/HomeView'
-import { SettingsDialog } from './components/SettingsDialog'
+const SettingsDialog = lazy(() => import('./components/SettingsDialog').then((m) => ({ default: m.SettingsDialog })))
 import { SessionView } from './components/SessionView'
-import { SpecDialog } from './components/SpecDialog'
+const SpecDialog = lazy(() => import('./components/SpecDialog').then((m) => ({ default: m.SpecDialog })))
 import { ConnHoverCard } from './components/ConnectionList'
 import { Icon } from './components/Icon'
 import { ConfirmHost, HoverCard, IconButton, useHoverAnchor } from './components/ui'
@@ -149,9 +150,9 @@ export default function App() {
       </div>
 
       <StatusBar />
-      {editing && <ConnectionDialog key={editing.id || 'new'} conn={editing} onClose={() => setEditing(null)} />}
-      {settingsOpen && <SettingsDialog onClose={() => setSettingsOpen(false)} />}
-      {specDialog && <SpecDialog key={specDialog.nonce} initial={specDialog} onClose={() => setSpecDialog(null)} />}
+      {editing && <PanelBoundary key="conn" name="编辑连接"><Suspense fallback={null}><ConnectionDialog key={editing.id || 'new'} conn={editing} onClose={() => setEditing(null)} /></Suspense></PanelBoundary>}
+      {settingsOpen && <PanelBoundary key="settings" name="设置"><Suspense fallback={null}><SettingsDialog onClose={() => setSettingsOpen(false)} /></Suspense></PanelBoundary>}
+      {specDialog && <PanelBoundary key="spec" name="翻译规范"><Suspense fallback={null}><SpecDialog key={specDialog.nonce} initial={specDialog} onClose={() => setSpecDialog(null)} /></Suspense></PanelBoundary>}
       {/* 各处的确认框都由它来弹 */}
       <ConfirmHost />
 
@@ -210,6 +211,25 @@ function Tab({ id, name, icon, color, active, onPick, onClose }: TabProps) {
 }
 
 
+/** 状态栏上显示的当前用户名：各协议取自己那份认证用户名，没填就不显示。 */
+function connUser(c: Connection): string {
+  switch (c.protocol) {
+    case 'mqtt':
+      return c.mqtt?.username ?? ''
+    case 'kafka':
+      return c.kafka?.username ?? ''
+    case 'redis':
+      return c.redis?.username ?? ''
+    case 'rabbitmq':
+      return c.rabbitmq?.username ?? ''
+    case 'rocketmq':
+      // accessKey 是 ACL 钥匙不是用户名，状态栏不拿它当用户显示
+      return ''
+    default:
+      return ''
+  }
+}
+
 /** 连接的接入点地址，按协议取第一个能写的字段，放在状态栏里一眼看到连的是哪。 */
 function connAddr(c: Connection): string {
   switch (c.protocol) {
@@ -259,6 +279,9 @@ function StatusBar() {
             {active.protocol} {connAddr(active)}
           </span>
           <span className="statusbar-item" title="这条连接保存的订阅数">订阅 {active.subscriptions?.length ?? 0}</span>
+          {connUser(active) && (
+            <span className="statusbar-item statusbar-user mono ellipsis" title={`当前用户名 ${connUser(active)}`}>用户 {connUser(active)}</span>
+          )}
           {stats && (
             <>
               <span className="statusbar-item" title="最近一秒收到的消息数">速率 {fmtRate(stats.pipe?.rate ?? 0)}</span>

@@ -1123,6 +1123,14 @@ export class PanelBoundary extends Component<{ name: string; children: ReactNode
           >
             重试
           </Button>
+          {/* 懒加载的 chunk 失败会被 React 缓存，重试同一个 lazy 元素不会重新下载：给一条整界面刷新的出路 */}
+          <Button
+            onClick={() => {
+              window.location.reload()
+            }}
+          >
+            刷新界面
+          </Button>
         </div>
       )
     }

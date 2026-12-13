@@ -1193,8 +1193,8 @@ select.input:focus {
 .modal-mask {
   position: fixed;
   inset: 0;
-  background: rgba(0, 0, 0, 0.4);
-  backdrop-filter: blur(3px);
+  /* 背景只压暗、不虚化（2026-12-13 用户）：backdrop-filter 会让 GPU 每帧重算整屏模糊 */
+  background: rgba(0, 0, 0, 0.45);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -2082,22 +2082,27 @@ select.input:focus {
 
 /* ---------- 滚动条 ---------- */
 
+/* 滚动条全局长一个样、宽度固定：主滚动区用 scrollbar-gutter 预留槽位，
+   内容长短变化时布局不左右跳（2026-12-13 用户：滚动条无法固定） */
 ::-webkit-scrollbar {
-  width: 8px;
-  height: 8px;
+  width: 10px;
+  height: 10px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
 }
 
 ::-webkit-scrollbar-thumb {
   background: var(--bg-3);
-  border-radius: 5px;
+  border-radius: 6px;
   border: 2px solid transparent;
-  background-clip: padding-box;
+  background-clip: content-box;
 }
 
 ::-webkit-scrollbar-thumb:hover {
   background: var(--fg-2);
-  border: 2px solid transparent;
-  background-clip: padding-box;
+  background-clip: content-box;
 }
 
 ::-webkit-scrollbar-corner {
@@ -2146,28 +2151,16 @@ select.input:focus {
   background: var(--accent-soft);
 }
 
-::-webkit-scrollbar {
-  width: 10px;
-  height: 10px;
-}
 
-::-webkit-scrollbar-track {
-  background: transparent;
-}
-
-::-webkit-scrollbar-thumb {
-  border: 2px solid transparent;
-  border-radius: 6px;
-  background: var(--bg-3);
-  background-clip: content-box;
-}
-
-::-webkit-scrollbar-thumb:hover {
-  background: var(--fg-2);
-  background-clip: content-box;
-}
 
 .empty {
   color: var(--fg-2);
   line-height: 1.7;
+}
+
+/* 状态栏用户名可能很长（邮箱样子）：限宽截断，别把速率/存储/报错挤出去（2026-12-13 复查） */
+.statusbar-user {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 24ch;
 }

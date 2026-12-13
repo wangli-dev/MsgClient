@@ -1,14 +1,14 @@
 // 发布抽屉：填写主题和内容发出去，带一份可以复用的发送历史。
 // 从上到下是标题栏、主题和参数、内容编辑框，最下面才是“历史”和“发送”：挨着编辑框，写完就能发；历史在更下面，展开时往下长。
 // 支持变量替换（时间戳、自增数、随机数）和定时发送。
-import { type MouseEvent as ReactMouseEvent, useEffect, useMemo, useRef, useState } from 'react'
+import { Suspense, lazy, type MouseEvent as ReactMouseEvent, useEffect, useMemo, useRef, useState } from 'react'
 import { draftOf, errMsg, hexToBytes, setDraft, svc } from '../api'
 import { fmtBytes, fmtDateTime, fmtTime, tryJson } from '../format'
 import { useStore } from '../store'
 import { treeOf } from '../tree'
 import { LAYOUT_DEFAULTS, type PublishRecord, type PublishRequest } from '../types'
 import { Icon } from './Icon'
-import { CodeEditor } from './CodeEditor'
+const CodeEditor = lazy(() => import('./CodeEditor').then((m) => ({ default: m.CodeEditor })))
 import { Select, askConfirm, Button, CopyButton, IconButton, useDismiss } from './ui'
 
 type Mode = 'text' | 'json' | 'hex'
@@ -473,7 +473,7 @@ export function PublishPanel({ connId, protocol, live, topicHint, reuse, onClose
           {/* 上沿正中的横杠：拖它调整内容框的高度，双击回到默认高度 */}
           <div className="publish-grip" title="拖动调整内容框的高度；双击恢复默认" onMouseDown={dragGrip} onDoubleClick={resetGrip} />
           {/* 内容框：左边一行号，内容是 JSON 时按键、值、数字、括号着色 */}
-          <CodeEditor
+          <Suspense fallback={null}><CodeEditor
             className="publish-payload"
             json={jsonLike}
             placeholder={
@@ -496,7 +496,7 @@ export function PublishPanel({ connId, protocol, live, topicHint, reuse, onClose
                 formatPayload()
               }
             }}
-          />
+          /></Suspense>
         </div>
         {/* 操作都在编辑框的正下方：历史和格式化在左，发送在右 */}
         <div className="publish-foot">

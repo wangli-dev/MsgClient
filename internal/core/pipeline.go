@@ -48,11 +48,14 @@ type Pipeline struct {
 
 // NewPipeline 按存储设置创建接入管道。
 func NewPipeline(cfg StoreConfig) *Pipeline {
-	return &Pipeline{
+	p := &Pipeline{
 		queue: make(chan *Envelope, defaultQueueSize),
 		tree:  NewTree(),
 		store: NewStore(cfg),
 	}
+	// 存储淘汰主题环时同步树（清计数/重指上级的最新一条/加修订号），两边都在写锁里
+	p.store.OnEvict = func(n *Node) { p.tree.EvictTopic(n.ID) }
+	return p
 }
 
 // Push 把一条消息放进队列，在适配器的网络协程里调用，不会阻塞。

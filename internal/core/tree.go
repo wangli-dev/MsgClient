@@ -299,6 +299,54 @@ func (t *Tree) ClearBranch(id uint64) {
 	}
 }
 
+// EvictTopic 历史存储淘汰了一个主题环之后同步树：这个叶子的计数和最新一条清掉（历史已不在内存），
+// 上级里指着它的“最新一条”重指到别的还活着的末级，修订号加一让界面刷新。调用方要已经持有写锁。
+func (t *Tree) EvictTopic(id uint64) {
+	n := t.byID[id]
+	if n == nil {
+		return
+	}
+	t.rev++
+	skip := map[*Node]bool{n: true}
+	// 叶子数和总数要跟着减（照 ClearBranch）：不然淘汰后再收到消息会重复加一，主题数越跑越多
+	leaves, total := n.Leaves, n.Total
+	t.leaves -= leaves
+	n.Total, n.Own, n.Leaves = 0, 0, 0
+	n.Preview, n.Trans, n.LastAt, n.LastSize, n.Retain = "", "", time.Time{}, 0, false
+	n.last, n.lastSeq, n.ownSeq = nil, 0, 0
+	// 速率基准清掉、从活跃列表里摘掉：不然下个周期按清零后的总数算出负速率（照 ClearBranch）
+	n.rate, n.rateBase = 0, 0
+	keep := t.active[:0]
+	for _, a := range t.active {
+		if a != n {
+			keep = append(keep, a)
+		}
+	}
+	clear(t.active[len(keep):])
+	t.active = keep
+	n.Mod++
+	for p := n.Parent; p != nil; p = p.Parent {
+		p.Leaves -= leaves
+		p.Total -= total
+		if p.last != nil && skip[p.last] {
+			p.last = latestOutside(p, skip)
+			if p.last != nil {
+				p.lastSeq = p.last.ownSeq
+			} else {
+				p.lastSeq = 0
+			}
+			p.Preview, p.Trans = "", ""
+			if p.last != nil {
+				p.Preview, p.Trans = p.last.Preview, p.last.Trans
+				p.LastAt, p.LastSize, p.Retain = p.last.LastAt, p.last.LastSize, p.last.Retain
+			} else {
+				p.LastAt, p.LastSize, p.Retain = time.Time{}, 0, false
+			}
+		}
+		p.Mod++
+	}
+}
+
 // latestOutside 找出 n 名下（含自己、不含 skip 里的节点）最新的那条消息所在的末级节点，没有时返回空。
 // 比的是各节点自己那条消息的流水号，所以不受“下级被清空”影响。调用方要已经持有写锁。
 func latestOutside(n *Node, skip map[*Node]bool) *Node {

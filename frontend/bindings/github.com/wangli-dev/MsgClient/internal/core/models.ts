@@ -338,6 +338,11 @@ export interface StoreConfig {
      * “最近消息”全局列表的长度
      */
     "recentSize": number;
+
+    /**
+     * 保留历史的最大主题数；超了放掉最久没消息的那环（长连接内存不一直涨）
+     */
+    "maxTopics": number;
 }
 
 /**
