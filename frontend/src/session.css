@@ -91,6 +91,12 @@
   cursor: not-allowed;
 }
 
+/* 开着的按钮就算暂时不能用（例如录制面板在某条连接上不可用）也要看得出是开着的：
+   不能让它跟着 disabled 一起变淡，否则和“没开”分不出来（2026-12-16 用户：消息按钮没有高亮） */
+.rail-btn.is-active:disabled {
+  opacity: 1;
+}
+
 /* 有事情正在进行时，图标右上角一个会呼吸的红点，例如正在录制 */
 .rail-dot,
 .live-dot {
@@ -231,6 +237,39 @@
   flex: 0 0 100%;
 }
 
+/* 状态栏最右边：界面内存 + “重载界面”按钮；窗口在后台时旁边写一句刷新已放慢/暂停（2026-12-15 用户） */
+.statusbar-mem {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: 10px;
+}
+
+.statusbar-bg {
+  color: var(--warn);
+}
+
+.statusbar-reload {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 18px;
+  padding: 0 7px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--fg-1);
+  font-size: calc(11.5px * var(--font-scale));
+  cursor: pointer;
+}
+
+.statusbar-reload:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
 /* 会话工具栏里把“连接状态”和“这条连接的运行数据、操作”隔开的一条细线 */
 .bar-sep {
   flex: none;
@@ -238,6 +277,40 @@
   height: 16px;
   margin: 0 4px;
   background: var(--line);
+}
+
+/* 工具栏上的当前主题：选主题的按钮和复制按钮挨着排。主题有多长显示多长，但不超过工具栏宽度的三分之一，
+   放不下时截短（完整的主题和条数在提示里）；窄的时候再收一点，给右边的操作让地方
+   （主题原来在消息列表的标题和详情的头部各写一遍，2026-12-14 用户：重复，挪到这里只写一处） */
+.bar-topic {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 34cqw;
+  display: flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.bar-topic .topic-picker {
+  flex: 1 1 auto;
+}
+
+.bar-topic .topic-picker-btn {
+  height: 26px;
+}
+
+/* 主题后面的中文名（topic 翻译）：次要色、放不下截短，完整的在提示里 */
+.bar-topic-name {
+  flex: 0 1 auto;
+  min-width: 0;
+  color: var(--fg-2);
+  font-size: calc(12px * var(--font-scale));
+}
+
+@container session (max-width: 1100px) {
+  .bar-topic {
+    max-width: 22cqw;
+  }
 }
 
 /* 订阅输入框：空间多时变宽，挤不下时收窄 */
@@ -547,6 +620,38 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
+}
+
+/* 标题行里的控件统一成一样高、一样大的字（2026-12-17 用户：发布页面的字体、颜色不一致）。
+   主题框和“发送”按钮是 28px 高、按钮上的字是 12.5px；分段按钮（文本 / JSON / HEX）原来是 33px 高、
+   字 14px，胶囊按钮（变量、定时发送）26px 高、字 12px——同一行里高矮、字号都不一样。
+   现在都是 28px 高、12.5px 的字；没收起和没点亮的控件都用同一个次要色 */
+.publish-head .seg-item {
+  display: inline-flex;
+  align-items: center;
+  height: 22px;
+  padding: 0 9px;
+  font-size: calc(12.5px * var(--font-scale));
+}
+
+/* 发布抽屉里的胶囊按钮统一成和主题框、“发送”按钮一样高、一样大的字（标题行的变量、定时发送，底下那行的历史、格式化、压缩，
+   发送历史那一行的只看收藏、清空、载入、重发）。原来胶囊按钮是 26px 高、12px 的字，旁边 28px 高的框和按钮是 12.5px，
+   两行里高矮、字号都不一样 */
+.publish-panel .chip-btn {
+  height: var(--ctl-h);
+  padding: 0 11px;
+  border-radius: calc(var(--ctl-h) / 2);
+  font-size: calc(12.5px * var(--font-scale));
+}
+
+.publish-head .check,
+.publish-head .timer-setup {
+  font-size: calc(12.5px * var(--font-scale));
+}
+
+/* 标题行里的下拉框（服务质量、帧类型）和别的控件一样高、一样大的字 */
+.publish-head .select-btn {
+  font-size: calc(12.5px * var(--font-scale));
 }
 
 .drawer-head .panel-title {
@@ -1648,18 +1753,22 @@ button.topic-pop-item.is-active {
 /* 一条消息占两行：上面是时间、标签和主题，下面是内容（最多两行）。行高由组件按字号算好写在 style 里 */
 .msg-row {
   display: block;
-  padding: var(--msg-pad-y) 8px;
+  /* 底部比顶部多留一点（--msg-row-pb 由 MessageList 按密度算好）：内容块原来离行底只有 1 像素，
+     看着像贴在下一条的底色上（2026-12-14 用户截图）。估行高用的是同一组数 */
+  padding: var(--msg-pad-y) 8px var(--msg-row-pb, var(--msg-pad-y));
   overflow: hidden;
   cursor: default;
   white-space: nowrap;
 }
 
-/* 第一行：时间、延迟、标签、主题，大小靠右 */
+/* 第一行：时间、延迟、标签、主题，大小靠右。高度由 MessageList 按字号给（--msg-head-h），
+   和虚拟列表估行高用的是同一个数 */
 .msg-head {
   display: flex;
   align-items: center;
   gap: 6px;
   min-width: 0;
+  height: var(--msg-head-h, 21px);
 }
 
 .msg-row:hover,
@@ -1690,12 +1799,25 @@ button.topic-pop-item.is-active {
   white-space: nowrap;
 }
 
-/* 过滤时命中的文字标出来 */
+/* 过滤时命中的文字标出来：实底的强调色底、反白的字（和主按钮同一对颜色），在主题（强调色）、内容（灰白）、翻译（绿色）
+   三种颜色的字上都分得清。原来是淡强调色底、字色不变，主题那一格本来就是强调色，命中处和别处几乎分不出
+   （2026-12-15 用户：搜索过滤结果样式需要优化） */
 .msg-hit {
-  border-radius: 2px;
-  padding: 0 1px;
-  background: var(--accent-soft);
-  color: inherit;
+  border-radius: 3px;
+  padding: 0 2px;
+  background: var(--accent);
+  color: var(--accent-fg);
+  font-weight: 600;
+}
+
+/* 主题的中文名（topic 翻译）：跟在主题名后面，次要色；只有起了名字才占地方（2026-12-14 用户） */
+.tree-tname {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 45%;
+  margin-left: 6px;
+  color: var(--fg-2);
+  font-size: calc(11.5px * var(--font-scale));
 }
 
 /* 主题这一格：放不下时截短 */
@@ -1705,25 +1827,74 @@ button.topic-pop-item.is-active {
   color: var(--fg-1);
 }
 
-/* 整个消息内容占的行，最多两行，多的截掉；内容和翻译是同一段文字，变化摘要跟在后面 */
+/* 整个消息内容占的行，最多两行，多的截掉；内容和翻译是同一段文字，变化摘要跟在后面。
+   内容和第一行标题从背景色上区分开：内容那一块铺一层淡底、带圆角（2026-12-13 用户） */
+/* 内容块不再单独铺底色：主题那一行和内容用同一个背景，斑马纹整行铺满才看得出来（2026-12-15 用户：
+   消息列表斑马纹效果不明显，主题和内容不用区分，用同样的背景色）。原来内容块自己铺一层 --msg-block，
+   把行底色盖掉，斑马纹只剩标题那一小条。上下留白仍由 --msg-main-py 给（估行高用的是同一个数），
+   左右不再内缩，内容和上面的主题左对齐 */
 .msg-main {
   display: -webkit-box;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
   overflow: hidden;
-  margin-top: 1px;
-  line-height: var(--msg-lh);
+  margin-top: var(--msg-main-gap, 2px);
+  padding: var(--msg-main-py, 1px) 0;
+  /* 行距由 MessageList 按字号和密度给（--msg-line-h），和估行高用的是同一个数 */
+  line-height: var(--msg-line-h, var(--msg-lh));
   white-space: normal;
   word-break: break-all;
 }
 
 .msg-text {
   color: var(--msg-text);
+  /* 内容按 JSON 记号着色（MessageList 的 BodyText）：等宽字才看得出键名和值的分界，行距不变 */
+  font-family: var(--mono);
+  font-size: calc(12px * var(--font-scale));
+}
+
+/* 着色只用淡一点的语法色：消息列表是扫读的地方，颜色太重反而乱。值本身仍用 --msg-text，
+   键名、字符串、数字、布尔各差一档，结构一眼看得出（2026-12-15 用户：消息列表样式不好看） */
+.msg-text .j-key {
+  color: var(--j-key);
+  /* 详情里的键名点了能展开，这里只是着色：不要可点的光标和下划线，免得让人以为能点 */
+  cursor: inherit;
+}
+.msg-text .j-key:hover {
+  text-decoration: none;
+}
+.msg-text .j-string {
+  color: var(--j-string);
+}
+.msg-text .j-number {
+  color: var(--j-number);
+}
+.msg-text .j-bool {
+  color: var(--j-bool);
+}
+.msg-text .j-null {
+  color: var(--j-null);
+}
+.msg-text .j-punct {
+  color: var(--j-punct);
+}
+
+/* 内容块和主题那一行用同一个背景（2026-12-15 用户：不用区分）：整行由斑马纹铺满，
+   不再给内容块单独上色、也不用给选中行加描边。三种行的底色都在上面的 .msg-row 上 */
+.msg-row .msg-main,
+.msg-row.is-odd .msg-main,
+.msg-row.is-selected .msg-main {
+  background: transparent;
 }
 
 .msg-trans {
   margin-left: 6px;
   color: var(--ok-text);
+}
+
+/* 过滤时这一行放的是翻译里命中处那一段（内容里没有、翻译里才有，见 MessageList）：它自己就是这一行的开头，不缩进 */
+.msg-trans.msg-trans-body {
+  margin-left: 0;
 }
 
 /* 方向的筛选做成下拉，宽度按内容来 */
@@ -1747,12 +1918,17 @@ button.topic-pop-item.is-active {
 }
 
 /* 不在列表底部时出现的“回到底部” */
+/* “N 条新消息 / 回到最新”原来绝对定位贴在列表底边 12px 上，正好压住最后一条消息的文字
+   （2026-12-16 用户截图：弹出来的“13 条新消息”挡住了“已经是这个主题最早的消息了”）。
+   现在它是面板里正常排版的一行（不再 absolute）：出现时列表让出 36px，永远不压在内容上 */
+.msg-jump-row {
+  flex: none;
+  display: flex;
+  justify-content: center;
+  padding: 2px 0 6px;
+}
+
 .msg-jump {
-  position: absolute;
-  left: 50%;
-  bottom: 12px;
-  transform: translateX(-50%);
-  z-index: 6;
   display: inline-flex;
   align-items: center;
   gap: 5px;
@@ -1768,9 +1944,7 @@ button.topic-pop-item.is-active {
 }
 
 /* 还有更早的消息没加载时（倒序的翻页条在滚动区末尾），浮层抬高到翻页条上面，别把它压住 */
-.msg-panel.has-more .msg-jump {
-  bottom: 46px;
-}
+/* 翻页条在滚动区里面、跟着内容滚到底：浮动条现在是正常的一行，两者不会再叠 */
 
 .msg-jump:hover {
   filter: brightness(1.1);
@@ -2592,6 +2766,9 @@ button.topic-pop-item.is-active {
 /* 带行号和着色的编辑框（发送内容用，见 CodeEditor）：外面一层可以滚动，里面是行号和一个不折行的文本框 */
 .code-editor {
   overflow: auto;
+  /* 竖排的弹性容器：里面一层（行号 + 内容区）撑满整个编辑框，内容多时再超出、由这里滚动 */
+  display: flex;
+  flex-direction: column;
   border: 1px solid var(--line);
   border-radius: 8px;
   background: var(--bg);
@@ -2608,11 +2785,17 @@ button.topic-pop-item.is-active {
   box-shadow: 0 0 0 2px var(--accent-soft);
 }
 
-/* 里面一层：行号在左，文本框在右，宽度随最长的一行走，放不下时外面横向滚动 */
+/* 里面一层：行号在左，文本框在右，宽度随最长的一行走，放不下时外面横向滚动。
+   宽度至少和编辑框一样（min-width: 100%）：内容短的时候内容区撑满整个框，
+   文本框铺满整个内容区，点框里任何地方都会落到文本框上、提示文字也放得下
+   （2026-12-17 用户：内容框中示例不全、样式不对——以前文本框只有一行高、十来个字符宽，
+   示例被截断，框里其余地方点了没反应） */
 .code-inner {
   display: flex;
   align-items: stretch;
+  flex: 1 0 auto;
   width: max-content;
+  min-width: 100%;
 }
 
 /* 行号、着色的那一层、文本框三处的字必须一样大、行距一样，字才能一行对一行 */
@@ -2643,7 +2826,10 @@ button.topic-pop-item.is-active {
 
 .code-area {
   position: relative;
-  flex: none;
+  /* 内容区至少放得下最长的一行（最小宽度由组件按内容给），有空余时撑满编辑框 */
+  flex: 1 0 auto;
+  display: flex;
+  flex-direction: column;
 }
 
 .code-hl {
@@ -2663,6 +2849,8 @@ button.topic-pop-item.is-active {
   z-index: 1;
   display: block;
   width: 100%;
+  /* 高度至少是内容的行数（组件按行数给），内容区有空余时撑满它 */
+  flex: 1 0 auto;
   border: 0;
   background: transparent;
   color: transparent;
@@ -3555,10 +3743,15 @@ button.topic-pop-item.is-active {
   align-items: flex-start;
 }
 
-/* 标签列加宽到能放下“界面刷新间隔”这类五个字的标签 */
+/* 标签列加宽到能放下“内容的字段（默认值）”这类最长的标签，不折行——折成两行时下半截掉到控件旁边，
+   和右边那一列对不齐（2026-12-15 用户：设置页样式优化）。固定宽度：各行标签左对齐、控件也在同一条竖线上 */
 .settings-page .form-label {
-  width: 132px;
+  flex: none;
+  width: 156px;
   padding-top: 7px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 /* 说明文字另起一行、占满整行：不再跟在控件后面挤到窗口最右（2026-12-09 用户截图），
@@ -3633,7 +3826,7 @@ button.topic-pop-item.is-active {
 /* 数据目录页：路径放在标签下面独占一行，不跟“打开文件夹”挤在一行（右侧留一大片空白） */
 .settings-page .form-row:has(.data-path) {
   display: grid;
-  grid-template-columns: 132px 1fr auto;
+  grid-template-columns: 156px 1fr auto;
   align-items: center;
   row-gap: 4px;
 }
@@ -3743,6 +3936,18 @@ button.topic-pop-item.is-active {
   padding: 4px 6px;
 }
 
+.settings-inline {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.settings-inline > .input:last-child {
+  flex: 1;
+  min-width: 0;
+}
+
 .settings-row {
   display: flex;
   align-items: center;
@@ -3782,7 +3987,15 @@ button.topic-pop-item.is-active {
 }
 
 .settings-row .input-sm {
+  margin-left: auto;
   min-width: 128px;
+}
+
+/* 消息列表“显示方式”面板里的“内容行数”：标签在左、下拉靠右，和上面的开关排成一列 */
+.msg-lines-select {
+  width: 84px;
+  min-width: 0;
+  flex: none;
 }
 
 /* 靠右对齐的弹出面板：按钮在抽屉右边时，面板不要伸到抽屉外面 */
@@ -4154,6 +4367,25 @@ button.topic-pop-item.is-active {
   color: var(--warn);
 }
 
+/* 实时翻译的“小标签”样式（2026-12-15 用户：翻译可选、样式优化）：只写一个“译”字，悬停看完整的翻译。
+   颜色比行尾注释淡一档，不抢内容的注意力；取值在对照表里对不上时琥珀色 */
+.j-trans-tag {
+  margin-left: 8px;
+  padding: 0 4px;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--ok-text) 16%, transparent);
+  color: var(--ok-text);
+  font-size: calc(10.5px * var(--font-scale));
+  line-height: 1.4;
+  vertical-align: 1px;
+  cursor: help;
+}
+
+.j-trans-tag.is-unmapped {
+  background: color-mix(in srgb, var(--warn) 18%, transparent);
+  color: var(--warn);
+}
+
 .trans-item {
   display: inline-flex;
   align-items: baseline;
@@ -4517,6 +4749,244 @@ button.topic-pop-item.is-active {
   min-height: 0;
   overflow: auto;
   padding-bottom: 6px;
+  /* 滚动条一出现就把行挤窄几像素，斑马纹行的右沿就不齐了（2026-12-16 用户：斑马纹最好等长）。
+     始终预留滚动条的位置：有没有滚动条，行的宽度都一样 */
+  scrollbar-gutter: stable;
+}
+
+/* 第二列：字段清单。和第一列同款（宽度由界面给），自己滚 */
+.mapping-fields {
+  flex: none;
+  width: 210px;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg);
+}
+
+/* 第一列的主题行：主题过滤器是等宽字，字段数靠右 */
+.mapping-item.is-topic .mono {
+  font-size: calc(12px * var(--font-scale));
+}
+/* 第一列的主题行：左边一栏文字（主题范围 + 中文名，整条写出来、放不下折行），右边一栏字段数。
+   两栏网格：字段数钉在第一行最右边、每行排成一条竖线（2026-12-16 用户：字段树右对齐）。
+   以前是 flex-wrap，字段数跟着中文名一起折行，右边那一列参差不齐 */
+.mapping-item.is-topic {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 1px 8px;
+}
+
+.mapping-topic-main {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.mapping-topic-count {
+  /* 和第一行文字对齐（不是和整块的中线对齐）：行高 1.35、字号 12，用一点上边距压齐 */
+  align-self: start;
+  padding-top: 1px;
+}
+/* 左侧两列的主题范围、字段路径、中文名都整条写出来、放不下自动换行（2026-12-15 用户：左面两列支持自动换行）。
+   以前是单行截断（ellipsis），长路径和长主题只看得到开头。
+   断行用 break-word，不要 anywhere：anywhere 会在单词中间硬切（BatteryInfor.chargeDisch / argeFlag），
+   看着像拼错了；break-word 只在整段放不下时才断长单词（2026-12-15 用户：样式有点乱） */
+/* 第一列里主题范围的写法（放不下折行） */
+.mapping-item.is-topic .mapping-item-text {
+  min-width: 0;
+  white-space: normal;
+  overflow-wrap: break-word;
+  word-break: normal;
+  line-height: 1.35;
+}
+.mapping-item > .mapping-item-text {
+  min-width: 0;
+  white-space: normal;
+  overflow-wrap: break-word;
+  word-break: normal;
+  line-height: 1.35;
+}
+.mapping-item > .mapping-item-sub {
+  min-width: 0;
+  white-space: normal;
+  overflow-wrap: break-word;
+  word-break: normal;
+  line-height: 1.35;
+}
+
+/* 第二列的字段行（2026-12-16 用户）：外层 div 管底色和选中高亮，里面一个 button 管点击，
+   行尾一个删除叉（有添加也要有删除）。高亮铺满整行，删除叉平时淡着、悬浮才显出来。
+   必须是横排（.mapping-item 的基础规则是 flex-direction: column，不写这一条删除叉会掉到文字下面、居中，
+   2026-12-16 用户截图：删除按钮放的有点奇葩） */
+.mapping-item.is-field {
+  padding: 0;
+  gap: 0;
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+}
+
+.mapping-item.is-field .mapping-item-main {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 1px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  padding: 6px 0 6px 2px;
+}
+
+.mapping-item.is-field .mapping-item-del {
+  flex: none;
+  align-self: center;
+  width: var(--ctl-h-sm);
+  height: var(--ctl-h-sm);
+  margin-right: 6px;
+  opacity: 0;
+}
+
+.mapping-item.is-field:hover .mapping-item-del,
+.mapping-item.is-field.is-active .mapping-item-del {
+  opacity: 1;
+}
+
+.mapping-item.is-field .mapping-item-del:hover {
+  color: var(--danger, #e5484d);
+}
+
+/* 第一列里主题范围下面的中文名（topic 翻译，2026-12-14 用户）：另起一行、次要色，起了名字才占地方 */
+.mapping-item.is-topic .mapping-item-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-weight: 400;
+  color: var(--fg-2);
+  white-space: normal;
+  overflow-wrap: break-word;
+  line-height: 1.3;
+}
+
+/* 第一列表头下面的“中文名”输入框：给选中的主题范围起名字 */
+.mapping-topic-name {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 8px 6px 14px;
+  border-bottom: 1px solid var(--line);
+}
+
+/* 两行叠在一起时（主题范围、中文名），只有最后一行下面画分隔线，中间别画两条 */
+.mapping-topic-name.is-path {
+  padding-bottom: 4px;
+  border-bottom: 0;
+}
+
+.mapping-topic-name.is-path + .mapping-topic-name {
+  padding-top: 0;
+}
+
+.mapping-topic-name .input {
+  flex: 1;
+  min-width: 0;
+}
+
+.mapping-topic-name.is-path .input {
+  font-size: calc(12px * var(--font-scale));
+}
+
+/* 规范之间的取值冲突（2026-12-15 用户：其他 mqtt 翻译协议的相关问题）：平时收起来，只留一行提示 */
+.spec-conflicts {
+  flex: none;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--bg-2);
+  padding: 6px 10px;
+  font-size: calc(12px * var(--font-scale));
+}
+
+.spec-conflicts > summary {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  color: var(--warn, #d29922);
+  font-weight: 600;
+  list-style: none;
+}
+
+.spec-conflicts > summary::-webkit-details-marker {
+  display: none;
+}
+
+.spec-conflicts-note {
+  margin: 6px 0;
+  line-height: 1.5;
+}
+
+.spec-conflicts-head {
+  display: grid;
+  grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr) auto minmax(0, 1fr) minmax(0, 1.4fr);
+  gap: 8px;
+  padding: 0 6px 2px;
+  border-bottom: 1px solid var(--line);
+  margin-bottom: 2px;
+}
+
+.spec-conflicts-list {
+  max-height: 220px;
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+/* 一处冲突一行：主题范围、字段、原值、这份的译文、那份的译文（五列对齐，文字超了省略、悬浮看全） */
+.spec-conflict {
+  display: grid;
+  grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr) auto minmax(0, 1fr) minmax(0, 1.4fr);
+  align-items: baseline;
+  gap: 8px;
+  padding: 2px 6px;
+  border-radius: 5px;
+}
+
+.spec-conflict:nth-child(odd) {
+  background: var(--bg-3);
+}
+
+.spec-conflict > * {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.spec-conflict-topic,
+.spec-conflict-field {
+  color: var(--fg-2);
+}
+
+.spec-conflict-raw {
+  color: var(--accent);
+}
+
+.spec-conflict-theirs {
+  color: var(--fg-2);
+}
+
+.spec-conflict-win {
+  margin-left: 6px;
+  color: var(--warn, #d29922);
+  border-color: currentColor;
+  white-space: nowrap;
 }
 
 .mapping-list-head {
@@ -4527,6 +4997,82 @@ button.topic-pop-item.is-active {
   min-height: 40px;
   padding: 4px 8px 4px 14px;
   font-weight: 600;
+}
+
+/* 清单的过滤框和排序（2026-12-15 用户：规范里的主题和字段要能排序和查询过滤）。
+   过滤框占满剩下的宽度，排序是个窄下拉；一行放不下时排序先让位、缩到最小 */
+.list-filter {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 0 4px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--bg-2);
+  color: var(--fg-2);
+}
+
+.list-filter:focus-within {
+  border-color: var(--accent);
+}
+
+/* 输入框去掉自己的边框和底色，整条 .list-filter 当输入框用 */
+.list-filter .input {
+  flex: 1 1 auto;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  padding: 0;
+  height: calc(var(--ctl-h-sm) - 4px);
+}
+
+.list-filter .input:focus {
+  outline: none;
+  box-shadow: none;
+}
+
+.list-filter .icon-btn {
+  flex: none;
+  width: 18px;
+  height: 18px;
+}
+
+/* 排序是一个图标按钮（2026-12-16 用户：一个图标就行，不要下拉）：点一下循环 不排序 → A→Z → Z→A。
+   不排序时整颗按钮变淡；激活时用强调色，一眼看出清单现在排没排 */
+.list-sort {
+  flex: none;
+  color: var(--accent);
+}
+
+.list-sort.is-idle {
+  color: var(--fg-2);
+  opacity: 0.75;
+}
+
+/* 第一列、第二列清单顶上的工具行：过滤框 + 排序 */
+.mapping-list-tools {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 8px 6px 14px;
+}
+
+/* 规范库右侧主题清单顶上的工具行（它外面没有 .mapping-list 的内边距） */
+.spec-topics-tools {
+  padding: 6px 8px 6px 8px;
+  border-bottom: 1px solid var(--line);
+}
+
+/* 规范库左列顶上的工具行 */
+.spec-lib-tools {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 4px 6px 4px;
 }
 
 .mapping-item {
@@ -4548,6 +5094,38 @@ button.topic-pop-item.is-active {
   background: var(--bg-3);
 }
 
+/* 左侧两列隔行铺一层淡底色（2026-12-16 用户：顶部两个主题的背景宽度不够，添加斑马纹）。
+   底色跟着“显示出来的第几行”算（排序、过滤之后的位置），行少时也看得清；悬浮和选中盖在它上面。
+
+   **所有行都去掉左右 margin、改成 padding**（不能只给斑马纹行去 margin）：只给一半的行去 margin，
+   斑马纹行就比普通行宽出 2×6=12px，左沿一进一出像锯齿（2026-12-16 用户截图）。
+   现在普通行和斑马纹行一样宽，底色铺满整行，文字位置不变。
+   颜色用主题自己的斑马纹变量（深色 9% 白、浅色 10% 强调色）：纯 --bg-2 在两种主题下都和底色分不出来，
+   color-mix 8% 的强调色在深色主题下更看不见 */
+.mapping-items > .mapping-item {
+  margin-left: 0;
+  margin-right: 0;
+  /* 原来左右各有 8px（紧凑 6px）的 margin，去掉之后把这段宽度补回内边距，文字位置不变 */
+  padding-left: 18px;
+  padding-right: 18px;
+}
+
+/* 字段行自己不带内边距（里面是 button），同样补上左右那 8px */
+.mapping-items > .mapping-item.is-field {
+  padding-left: 8px;
+  padding-right: 8px;
+}
+
+.mapping-item.is-odd {
+  /* 和消息列表的斑马纹同一层意思，但这里行更矮、条目更密，用 --zebra（深色 4% 白、浅色 4% 黑）——
+     --msg-zebra 在深色下是 9% 白、浅色下 10% 强调色，放在这个弹框里偏艳 */
+  background: var(--zebra);
+}
+
+.mapping-item.is-odd:hover {
+  background: var(--bg-3);
+}
+
 .mapping-item.is-active {
   background: var(--accent-soft);
 }
@@ -4563,8 +5141,299 @@ button.topic-pop-item.is-active {
 .mapping-edit {
   flex: 1;
   min-width: 0;
-  overflow: auto;
+  /* 对照表要占满剩下的高度，这一栏自己不滚，里面的对照表清单滚 */
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
   padding: 16px 20px;
+}
+
+/* “内容里的字段”规则库弹框（2026-12-14 用户：一处添加全局使用，按主题匹配，选择字段重新弹框）：
+   上面一句说明，下面左右分栏——左边规则清单，右边这条规则的主题范围、协议、方式和字段树（和统计共用一棵） */
+.fields-page {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 2px 2px 0;
+  overflow: hidden;
+}
+
+.fields-lib {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  align-items: stretch;
+}
+
+.fields-rules {
+  flex: none;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  overflow: hidden;
+}
+
+/* 清单条目：主题范围一行，后面是“协议 · 方式 数量”和“管着当前主题”的标 */
+/* 内容字段弹框里的规则行复用 .mapping-item.is-topic 的两栏网格（2026-12-16 改成网格），
+   它的结构是“主题范围 | 方式 + 字段数 | 管着当前主题”，用 grid-column 摆位置：
+   主题范围占第一列，方式和字段数占第二列，标签另起一行占满 */
+.fields-rules .mapping-item.is-topic > .mono {
+  grid-column: 1;
+  grid-row: 1;
+}
+
+.fields-rules .mapping-item.is-topic > .muted.small.nowrap {
+  grid-column: 2;
+  grid-row: 1;
+  text-align: right;
+}
+
+.fields-rules .mapping-item.is-topic > .fields-applied {
+  grid-column: 1 / -1;
+  grid-row: 2;
+}
+
+.fields-applied {
+  flex: none;
+  order: 3;
+  color: var(--accent);
+}
+
+.fields-edit {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  padding-left: 10px;
+}
+
+.fields-rule-head {
+  flex: none;
+  display: flex;
+  align-items: flex-end;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  padding: 2px 0 8px;
+}
+
+/* 标题栏上的三个小字段（主题范围 / 协议 / 方式）：标签在上面一行、控件在下面，说明放进悬浮提示里，
+   整条只占一行高（原来 Field 的说明跟在标签后面，把标题栏撑成五六行，2026-12-15 用户） */
+.fields-pick-field {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  flex: 1 1 170px;
+  min-width: 0;
+}
+
+.fields-pick-field.is-narrow {
+  flex: 0 1 124px;
+}
+
+.fields-pick-label {
+  color: var(--fg-1);
+  font-size: calc(12px * var(--font-scale));
+  cursor: help;
+  border-bottom: 1px dotted var(--line);
+  align-self: flex-start;
+}
+
+.fields-pick-field .input {
+  width: 100%;
+}
+
+/* 删除规则在右边：这一组自己往右推，标题栏折行时也贴着右边（2026-12-15 用户） */
+.fields-rule-head > .fields-rule-actions {
+  flex: none;
+  margin-left: auto;
+  align-self: flex-end;
+}
+
+.fields-rule-actions > .btn {
+  flex: none;
+}
+
+.fields-pick {
+  flex: none;
+  padding-left: 0;
+  padding-right: 0;
+}
+
+/* 手动加字段的那一行：输入框占满，后面跟着已经手动加上的字段（点一下去掉） */
+.fields-manual {
+  flex: none;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 6px 0;
+  border-top: 1px solid var(--line);
+  color: var(--fg-2);
+}
+
+.fields-manual .input {
+  flex: 1 1 260px;
+  min-width: 0;
+}
+
+/* 逐条编辑第三栏：名称和单位同一行、备注在最下面、对照表占满剩下的高度（2026-12-14、12-15 用户）。
+   这一栏是竖着排的一列：上面的几块不伸缩，对照表把剩下的高度占满、自己滚 */
+.mapping-edit > * {
+  flex: none;
+}
+
+/* 显示名称和单位一行：标签小一号、说明放在提示里（2026-12-15 用户：说明信息做成鼠标悬浮提示） */
+.mapping-edit-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 10px;
+  min-width: 0;
+}
+
+.mapping-edit-label {
+  flex: none;
+  color: var(--fg-1);
+  font-size: calc(12px * var(--font-scale));
+  cursor: help;
+  border-bottom: 1px dotted var(--line);
+}
+
+.mapping-edit-name {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.mapping-edit-unit {
+  flex: 0 0 110px;
+}
+
+/* 字段路径（2026-12-16 用户：字段也没法修改啊）：单独一行，占满整行，等宽字 */
+.mapping-edit-row > .mapping-edit-field {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: calc(12px * var(--font-scale));
+}
+
+/* 备注在最下面，占满整行 */
+.mapping-edit-row.is-desc {
+  align-items: flex-start;
+  margin: 10px 0 0;
+}
+
+.mapping-edit-row.is-desc .mapping-edit-desc {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+/* 对照表的表头“原值”处有个拖动条：按住左右拖改这一列的宽度，双击回到默认。
+   把手画在这一列的左缘、占满整列高度（5334 起的规则），这里只放公共的部分 */
+.mapping-col-resize {
+  display: inline-flex;
+  align-items: center;
+  cursor: col-resize;
+  user-select: none;
+}
+
+/* 对照表单元格：文字放不下自动换行（2026-12-15 用户：支持换行），行高跟着内容长 */
+/* 对照表单元格：多行文本、高度跟着内容长（2026-12-15 用户：支持换行）。不显示右下角的手动拖柄，
+   行高由内容撑开——长含义整段都看得见，不用在格子里滚 */
+.mapping-value-cell {
+  resize: none;
+  min-height: 26px;
+  height: auto;
+  field-sizing: content;
+  line-height: 1.35;
+  white-space: pre-wrap;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  font-size: calc(12px * var(--font-scale));
+  padding: 3px 6px;
+}
+
+.mapping-edit-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0 12px;
+}
+
+/* 说明另起一行写在标签下面，不挤在标签右边折成好几行 */
+.mapping-edit .field-hint {
+  display: block;
+  margin-left: 0;
+}
+
+/* 备注：多行、默认就把内容全部展开（2026-12-16 用户：最好能展示全量的备注，空间有浪费）。
+   原来固定 54px 两行，位域那种长备注只露出三行，下面一大片空白。
+   `field-sizing: content` 要配合 `height: auto` 才跟着内容长（不给 height 时浏览器还按 rows 算），
+   最多长到 220px 再滚 */
+.mapping-edit-desc {
+  resize: vertical;
+  height: auto;
+  min-height: 54px;
+  max-height: 220px;
+  field-sizing: content;
+  line-height: 1.45;
+  overflow-y: auto;
+}
+
+.mapping-values.is-emphasis {
+  flex: 1 1 auto;
+  min-height: 80px;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  margin-left: 0;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 6px 8px;
+  background: var(--bg);
+}
+
+.mapping-values.is-emphasis .mapping-values-head {
+  padding-bottom: 4px;
+}
+
+.mapping-values-list {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+
+.mapping-values-foot {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-top: 6px;
+}
+
+.mapping-edit-meta {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 10px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  background: var(--bg-2);
+}
+
+/* 主题范围点一下回到第一列（占位：点了重渲染，选择状态本来就在第一列） */
+.mapping-edit-topic {
+  border: 0;
+  background: transparent;
+  padding: 0;
+  cursor: pointer;
+  color: var(--fg-1);
+}
+.mapping-edit-field {
+  font-size: calc(12px * var(--font-scale));
+  color: var(--fg-1);
 }
 
 .mapping-empty {
@@ -4585,18 +5454,49 @@ button.topic-pop-item.is-active {
   margin: 4px 0 10px 132px;
 }
 
+
 .mapping-values-head,
 .mapping-value-row {
   display: grid;
-  grid-template-columns: minmax(120px, 200px) minmax(140px, 1fr) 26px;
+  /* 列宽由 JSX 的内联 style 给（原值列能拖，2026-12-15 用户；内联优先级高于这里，拖动立刻跟着变）。
+     gap 对齐：把手画在左缘（见下面 .mapping-col-resize），行和表头用同一套列模板，拖动时一起动 */
   gap: 6px;
-  align-items: center;
+  align-items: start;
   width: 100%;
+}
+
+/* 原值列的拖动把手：原来 border 画在文字右边，看起来“列宽没变”。
+   把把手改成占满整列高度的细条，悬浮/拖动时变粗变强调色，一眼看出在拖这一列（2026-12-16 用户：列宽拖动有问题） */
+.mapping-values-head > .mapping-col-resize {
+  align-self: stretch;
+}
+
+.mapping-col-resize > span {
+  display: inline-block;
+  border-right: 0;
+  padding-right: 6px;
+  border-left: 2px solid transparent;
+  margin-left: -8px;
+  padding-left: 6px;
+}
+
+.mapping-col-resize:hover > span,
+.mapping-col-resize.is-dragging > span {
+  border-left-color: var(--accent);
 }
 
 .mapping-values-head {
   color: var(--fg-2);
   font-size: calc(12px * var(--font-scale));
+}
+
+/* 表头“翻译”那一列：放不下时省略，不折成两行（2026-12-16 用户截图：折行后表头比内容还高）。
+   完整写法在悬停提示里 */
+.mapping-values-head > .mapping-values-head-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .mapping-values .mapping-empty {
@@ -5318,16 +6218,6 @@ button.topic-pop-item.is-active {
   background: rgba(229, 72, 77, 0.14);
   color: #e5484d;
 }
-/* 主题占满第一行剩下的宽度，放不下时截短（完整的主题在提示里）：第一行只放主题、复制、显示方式和速率，
-   多出来的地方都给主题（2026-12-11 用户：这样就能多显示一点主题） */
-.msg-tools .msg-title {
-  flex: 1 1 auto;
-  min-width: 48px;
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  white-space: nowrap;
-}
 /* 过滤框固定在第二行：占满整行，宽度跟着面板走。flex-basis 100% 让它自己换到下一行（2026-12-11 用户：过滤单独占一行） */
 .msg-tools .msg-filter {
   flex: 1 1 0;
@@ -5406,9 +6296,12 @@ button.topic-pop-item.is-active {
 }
 
 
-/* 消息列表的斑马纹：比别处的深一点 */
+/* 消息列表的斑马纹：比别处的深一点；行铺圆角底色，和面板底色从形状上也分得开（2026-12-13 用户）。
+   斑马纹按消息固定分配的序号算（见 MessageList 的 commitList），不随行的插进挤出翻面。
+   2026-12-15 用户：原来的 7% 太淡、看着没效果，加到 9%；内容块不再自己铺底色，整行都是这一层 */
 .msg-row.is-odd {
   background: var(--msg-zebra);
+  border-radius: 8px;
 }
 .msg-row.is-odd:hover {
   background: var(--bg-2);
@@ -5459,6 +6352,13 @@ button.topic-pop-item.is-active {
   align-items: center;
   gap: 6px;
   padding: 0 10px 8px;
+}
+
+/* 管理接口的输入框：占位文字比较长（“接口地址，例如 http://主机:18083；留空按连接的地址推算”），
+   最少给到 200 像素、放不下时截短占位而不是把整行挤爆（2026-12-13 用户：占位被截成看不懂） */
+.topics-api-row .input.grow {
+  flex: 1 1 220px;
+  min-width: 200px;
 }
 
 .topics-api .api-test-result {
@@ -5833,6 +6733,16 @@ body[data-splitting] * {
 
 .frow-count {
   flex: none;
+  /* 做成一个淡底小徽标、和前面隔开一点：原来紧跟开括号或键名，看着像 "{ 85 项" 黏成一团（2026-12-15 用户） */
+  margin-left: 4px;
+  padding: 0 6px;
+  height: 17px;
+  line-height: 17px;
+  border-radius: 9px;
+  background: var(--bg-3);
+  color: var(--fg-2);
+  font-size: calc(10.5px * var(--font-scale));
+  white-space: nowrap;
 }
 
 /* 字段名排序的小下拉（统计工具行、详情工具行）：比普通的下拉窄，只放得下“A→Z” */
@@ -6028,11 +6938,14 @@ body[data-splitting] * {
 
 /* 弹框里左右两栏之间的分隔条（SplitHandle，规范库 / 逐条编辑 / 设置导航都用它）：
    竖着一条，按住往左右拖改左栏的宽度，双击回默认。条贴在左栏右缘、往右栏的留白里探 6 像素，
-   不压左栏（免得挡住它的滚动条）；线画在条的左缘，鼠标停上去或正在拖时变粗、换强调色 */
+   不压左栏（免得挡住它的滚动条）。
+   线默认就画在条正中、比边框线再亮一点（原来只用 --line 画 1 像素、和面板底色几乎一样，
+   用户 2026-12-15 说“级联线不起作用”——其实拖得动，只是看不出这有条可拖的缝）；
+   正中间再点一个小圆点当把手，暗示能拖。鼠标停上去或正在拖时线变粗、换强调色 */
 .split-handle {
   flex: none;
-  width: 7px;
-  margin-right: -6px;
+  width: 9px;
+  margin-right: -7px;
   position: relative;
   cursor: ew-resize;
   z-index: 2;
@@ -6041,17 +6954,39 @@ body[data-splitting] * {
 .split-handle::after {
   content: '';
   position: absolute;
-  left: 0;
+  /* 线压在左栏的右边框上（左栏有边框时正好重合，不会并成两条线；没有边框的栏目自己画一条） */
+  left: -1px;
   top: 0;
   bottom: 0;
   width: 1px;
-  background: var(--line);
+  background: var(--bg-3);
+}
+
+.split-handle::before {
+  content: '';
+  position: absolute;
+  left: -1px;
+  top: 50%;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--fg-2);
+  transform: translate(-2px, -50%);
+  opacity: 0.55;
+  pointer-events: none;
 }
 
 .split-handle:hover::after,
 body[data-splitting] .split-handle::after {
   width: 3px;
   background: var(--accent);
+}
+
+.split-handle:hover::before,
+body[data-splitting] .split-handle::before {
+  background: var(--accent);
+  opacity: 1;
+  transform: translate(-3px, -50%);
 }
 
 .spec-lib-item {
@@ -6093,11 +7028,21 @@ body[data-splitting] .split-handle::after {
 .spec-lib-detail {
   flex: 1 1 auto;
   min-width: 0;
+  /* 这一列自己不滚：主题清单占满剩下的高度、自己滚（2026-12-16 用户：主题模块占据面积太小了）。
+     原来 overflow: auto，整列一起滚，主题清单只能拿到内容高度，右边一长条全是空的 */
   display: flex;
   flex-direction: column;
   gap: 8px;
   padding: 12px 14px;
-  overflow: auto;
+  overflow: hidden;
+}
+
+/* 规范库右侧里“不参与滚动”的几块：名称行、说明、按钮行、冲突提示都固定住，剩下的高度全给主题清单 */
+.spec-lib-detail > .spec-lib-name-row,
+.spec-lib-detail > .spec-lib-meta,
+.spec-lib-detail > .spec-row,
+.spec-lib-detail > .spec-conflicts {
+  flex: none;
 }
 
 .spec-lib-name-row {
@@ -6116,8 +7061,10 @@ body[data-splitting] .split-handle::after {
 
 /* 选中那份的主题范围清单 */
 .spec-topics {
+  /* 主题清单是规范库右侧的主体，给它一个更高的下限（2026-12-16 用户：主题模块占据面积太小了）：
+     原来 min-height 80px，右边一列被上方的名称行、说明、按钮和冲突提示挤得只剩一小条 */
   flex: 1 1 auto;
-  min-height: 80px;
+  min-height: 260px;
   display: flex;
   flex-direction: column;
   border: 1px solid var(--line);
@@ -6171,18 +7118,83 @@ body[data-splitting] .split-handle::after {
   background: var(--bg-2);
 }
 
-/* 主题过滤器要能看全（2026-12-11 用户）：放不下时整行折行接着显示，不截短；
-   说明可以截短，悬浮看全量 */
+/* 一行放不下时整行折行（说明掉到下一行），主题和中文名自己不折行、不挤成竖排的一两个字 */
+.spec-topic {
+  flex-wrap: wrap;
+  row-gap: 2px;
+}
+
+/* 主题过滤器要能看全（2026-12-11 用户）：不截短，放不下时整行折行 */
 .spec-topic-filter {
   flex: 0 0 auto;
   color: var(--fg);
-  word-break: break-all;
+  white-space: nowrap;
   min-width: 0;
 }
 
-.spec-topic-desc {
-  flex: 1 1 auto;
+/* 规范库右侧的主题范围：点一下进“逐条编辑”（规范库和逐条编辑的级联，2026-12-15 用户），做成可以点的文字 */
+.spec-topic-open {
+  border: 0;
+  background: transparent;
+  padding: 0;
+  cursor: pointer;
+  text-align: left;
+}
+
+.spec-topic-open:hover {
+  color: var(--accent);
+  text-decoration: underline;
+}
+
+/* 主题的中文名（topic 翻译，2026-12-14 用户）：点一下改。没起名字的显示成“起个名字…”，用次要色、虚线底提示可点 */
+.spec-topic-name {
+  flex: 0 0 auto;
+  max-width: 200px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  border: 0;
+  background: transparent;
+  color: var(--fg);
+  font-size: inherit;
+  text-align: left;
+  cursor: pointer;
+  padding: 0;
+}
+
+.spec-topic-name.is-empty {
+  color: var(--fg-2);
+  border-bottom: 1px dashed var(--line);
+}
+
+.spec-topic-name:hover {
+  color: var(--accent);
+}
+
+.spec-topic.is-editing {
+  flex-wrap: nowrap;
+}
+
+.spec-topic.is-editing .spec-topic-name,
+.spec-topic.is-editing .input {
+  flex: 1 1 160px;
   min-width: 0;
+  max-width: none;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 2px 6px;
+  text-overflow: clip;
+}
+
+/* 说明另起一行，字段数留在第一行的最右边：一行是“主题范围 · 中文名 …… N 字段”，下一行是说明 */
+.spec-topic-desc {
+  flex: 1 0 100%;
+  order: 3;
+  min-width: 0;
+}
+
+.spec-topic > .nowrap {
+  margin-left: auto;
 }
 
 /* 行尾的删除按钮：平时淡着，悬浮在这条上才显出来 */
@@ -6202,27 +7214,15 @@ body[data-splitting] .split-handle::after {
   color: var(--danger, #e5484d);
 }
 
-/* 逐条编辑里“先找主题”的下拉框，贴在规则清单的顶上 */
-.mapping-topic {
-  flex: none;
-  padding: 6px 8px;
-}
-
-.mapping-topic .select,
-.mapping-field-pick .select {
-  width: 100%;
-}
-
-/* “先找主题”的下拉展开时不限在左栏的宽度里：主题过滤器都比较长，列表至少 280 像素宽，伸到右边的编辑区上面 */
-.mapping-topic .select-list {
-  min-width: min(280px, 70vw);
-}
-
 .mapping-field-pick {
   margin: -4px 0 6px;
 }
 
-/* 逐条编辑：上面一行选规范、选参考的连接，下面是规则清单和选中那条的编辑 */
+.mapping-field-pick .select {
+  width: 100%;
+}
+
+/* 逐条编辑：上面一行选规范和协议，下面是三列（主题范围｜字段｜编辑） */
 .spec-edit-page {
   flex: 1;
   min-height: 0;
@@ -6244,8 +7244,8 @@ body[data-splitting] .split-handle::after {
   min-width: 160px;
 }
 
-.spec-edit-conn {
-  flex: 0 1 220px;
+.spec-edit-proto {
+  flex: 0 1 160px;
   min-width: 120px;
 }
 

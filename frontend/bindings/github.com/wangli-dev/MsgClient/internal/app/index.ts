@@ -7,6 +7,7 @@ export {
 };
 
 export type {
+    AliyunAuth,
     BranchLevel,
     BrokerAPI,
     BrokerAPITest,
@@ -47,6 +48,8 @@ export type {
     RecordOptions,
     RecordState,
     RedisConfig,
+    ResumeState,
+    ResumeTab,
     RocketConfig,
     SelfClient,
     SerialConfig,
@@ -54,6 +57,7 @@ export type {
     SessionStats,
     Settings,
     SpecBatch,
+    SpecConflict,
     SpecGuideParts,
     SpecLibrary,
     SpecMeta,

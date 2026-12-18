@@ -4,7 +4,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { errMsg, svc } from '../api'
 import { fmtDateTime } from '../format'
 import { useStore } from '../store'
-import { addressOf, addressText, groupOf, newConnection, specTextOf, type Connection, typeOf } from '../types'
+import { addressOf, addressText, aliyunClientId, aliyunUser, groupOf, newConnection, specTextOf, type Connection, typeOf } from '../types'
 import { ImportDialog, type ImportSource } from './ImportDialog'
 import { Icon } from './Icon'
 import { askConfirm, Button, ConnectionIcon, ContextMenu, HoverCard, IconButton, Menu, StateBadge, useHoverAnchor, type MenuItem } from './ui'
@@ -54,6 +54,8 @@ export function ConnectionList({ onOpened, onBeforeOpen }: ListProps) {
   const [drag, setDrag] = useState<string | null>(null)
   const [over, setOver] = useState<string | null>(null)
   const newNameRef = useRef<HTMLInputElement>(null)
+  // 连接列表的滚动容器：刚保存的新连接要滚到看得见的位置
+  const listRef = useRef<HTMLDivElement>(null)
 
   const run = async (fn: () => Promise<unknown>) => {
     try {
@@ -119,6 +121,21 @@ export function ConnectionList({ onOpened, onBeforeOpen }: ListProps) {
     }
     return out
   }, [connections, grouping, groups, q, closedGroups])
+
+  // 刚保存的新连接（2026-12-16 用户：保存的连接在连接列表找不到）：选中它并滚到看得见的位置。
+  // 按自定义分组时，没有分组的新连接排在最末尾的“未分组”里，列表一长就落在屏幕外面，看着像没存上
+  const revealConn = useStore((s) => s.revealConn)
+  useEffect(() => {
+    if (!revealConn) return
+    setSelected(revealConn.id)
+    // 等这一行画出来再滚；列表的滚动容器是 .conn-list
+    const t = window.setTimeout(() => {
+      const list = listRef.current
+      const row = list?.querySelector<HTMLElement>('[data-conn-id="' + revealConn.id.replace(/"/g, '') + '"]')
+      row?.scrollIntoView({ block: 'nearest' })
+    }, 50)
+    return () => window.clearTimeout(t)
+  }, [revealConn])
 
   const setGrouping = async (mode: Grouping) => {
     const st = useStore.getState().settings
@@ -363,7 +380,7 @@ export function ConnectionList({ onOpened, onBeforeOpen }: ListProps) {
         {query && <IconButton icon="close" title="清除" onClick={() => setQuery('')} />}
       </div>
 
-      <div className="conn-list">
+      <div className="conn-list" ref={listRef}>
         {connections.length === 0 && (
           <div className="empty">还没有连接。点“新建连接”添加一个连接（MQTT、Kafka、Redis、串口、Modbus 等），或者从 MQTTX、MQTT Explorer 导入。</div>
         )}
@@ -519,6 +536,7 @@ function ConnItem({
   return (
     <>
     <div
+      data-conn-id={c.id}
       className={'conn-item' + (odd ? ' is-odd' : '') + (selected ? ' is-selected' : '') + (opened ? ' is-open' : '') + (dragging ? ' is-dragging' : '') + (over ? ' is-drop' : '')}
       draggable={sortable}
       {...hover.bind}
@@ -594,6 +612,9 @@ export function ConnHoverCard({ conn: c, group = '', state, error, testing }: Ho
   const subs = c.subscriptions ?? []
   const pins = c.pins ?? []
   const t = c.lastTest
+  // 客户端标识和用户名：MQTT 是连接里填的，阿里云是按签名规则算出来的（见 types 的 aliyunClientId / aliyunUser）；别的协议不显示这两行
+  const clientId = c.protocol === 'aliyun' ? aliyunClientId(c) : c.protocol === 'mqtt' ? c.mqtt.clientId : ''
+  const username = c.protocol === 'aliyun' ? aliyunUser(c) : c.protocol === 'mqtt' ? c.mqtt.username : ''
   const row = (k: string, v: React.ReactNode, cls = '') => (
     <>
       <span className="kv-k">{k}</span>
@@ -611,8 +632,10 @@ export function ConnHoverCard({ conn: c, group = '', state, error, testing }: Ho
       </div>
       <div className="kv-grid">
         {row('地址', <span className="mono selectable">{addressOf(c)}</span>)}
-        {c.protocol === 'mqtt' && c.mqtt.clientId && row('客户端标识', <span className="mono">{c.mqtt.clientId}</span>)}
-        {c.protocol === 'mqtt' && c.mqtt.username && row('用户名', c.mqtt.username)}
+        {/* 阿里云的连接一样有这两项：客户端标识是 Group ID@@@设备 ID，用户名是按签名规则算出来的
+            （原来只认 mqtt，阿里云的连接上这两行不显示，2026-12-17 用户：状态展示不全） */}
+        {clientId && row('客户端标识', <span className="mono">{clientId}</span>)}
+        {username && row('用户名', username)}
         {row('状态', state ? <StateBadge state={state} error={error} /> : testing ? '测试中…' : '未连接')}
         {t &&
           row('上次测试', (

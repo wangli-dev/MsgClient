@@ -1,7 +1,7 @@
 // 会话页面右边一列关着时显示的内容：这条连接的概览。
 // 上面是几项运行数据（速率、消息、主题、历史占用），下面是当前选中的主题：完整的主题路径、它的数据和最新的一条消息。
 import { useEffect, useState } from 'react'
-import { fmtAgo, fmtBytes, fmtNum, fmtRate, fmtTime } from '../format'
+import { fmtAgo, fmtBytes, fmtDateTime, fmtNum, fmtRate, fmtTime } from '../format'
 import { useStore } from '../store'
 import { branchFilter, canSubscribe, type MessageDetail, type MessageInfo, type NodeInfo, type SessionStats } from '../types'
 import { TopicPath } from './bits'
@@ -38,12 +38,10 @@ export function Overview({ connId, node, stats, latest, onOpenMain, onOpenMessag
   const [rates, setRates] = useState<number[]>([])
   const rate = stats?.pipe.rate ?? 0
 
-  // 每秒记一个速率，留最近的一分钟。“实时动态展示”关着时不记：曲线不动，省掉每秒一次的重画（2026-12-12 用户）
-  const liveShow = useStore((s) => s.settings?.liveShow ?? false)
+  // 每秒记一个速率，留最近的一分钟（概览只在打开时才挂载，关了不记）
   useEffect(() => {
-    if (!liveShow) return
     setRates((old) => [...old.slice(-(RATE_SECONDS - 1)), rate])
-  }, [rate, liveShow])
+  }, [rate])
 
   const st = stats?.store
   const pipe = stats?.pipe
@@ -125,7 +123,7 @@ export function Overview({ connId, node, stats, latest, onOpenMain, onOpenMessag
                 含下级 {fmtNum(node.total)} 条
               </span>
               {node.leaves > 1 && <span className="chip">{fmtNum(node.leaves)} 个主题</span>}
-              <span className="chip" title={node.lastAt ? new Date(node.lastAt).toLocaleString() : undefined}>
+              <span className="chip" title={node.lastAt ? fmtDateTime(node.lastAt) : undefined}>
                 最近 {fmtAgo(node.lastAt)}
               </span>
               {node.retain && <span className="chip chip-retain">保留消息</span>}

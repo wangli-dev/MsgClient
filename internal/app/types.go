@@ -17,7 +17,38 @@ const (
 	ProtocolRocketMQ = "rocketmq" // RocketMQ：按消费组消费选定的主题
 	ProtocolSerial   = "serial"   // 串口：把收到的字节按规则切成一帧一帧的消息
 	ProtocolModbus   = "modbus"   // Modbus：按采集点轮询从站，也能往从站里写
+	ProtocolAliyun   = "aliyun"   // 阿里云云消息队列 MQTT：按 AccessKey 签名鉴权，走 MQTT 5.0（2026-12-16 用户：单独做一个协议页面）
 )
+
+// isMQTT 判断一个协议是不是走 MQTT 的（含阿里云云消息队列 MQTT）。阿里云那一种只是在 MQTT 上多了一层
+// AccessKey 签名鉴权，连接、订阅、发布都和 MQTT 一样，所以凡是“MQTT 才有”的能力（随时加订阅、退订后补回被覆盖的
+// 订阅、显示心跳和干净会话）都要把它算上。日志追踪和管理接口（EMQX 的）不算，阿里云没有。
+func isMQTT(protocol string) bool {
+	return protocol == ProtocolMQTT || protocol == ProtocolAliyun
+}
+
+// defaultName 按协议给一个默认的连接名称：名称留空也能保存（2026-12-16 用户：没填名称不让保存，可以给一个默认名称）。
+func defaultName(protocol string) string {
+	switch protocol {
+	case ProtocolAliyun:
+		return "阿里云 MQTT"
+	case ProtocolWS:
+		return "WebSocket"
+	case ProtocolKafka:
+		return "Kafka"
+	case ProtocolRedis:
+		return "Redis"
+	case ProtocolRabbitMQ:
+		return "RabbitMQ"
+	case ProtocolRocketMQ:
+		return "RocketMQ"
+	case ProtocolSerial:
+		return "串口"
+	case ProtocolModbus:
+		return "Modbus"
+	}
+	return "MQTT"
+}
 
 // KV 是一对键值，用于请求头这类需要保持顺序、可以增删的列表。
 type KV struct {
@@ -50,6 +81,19 @@ type MQTTConfig struct {
 	TLS          adapter.TLSConfig `json:"tls"`                 // TLS 设置
 	Headers      []KV              `json:"headers"`             // WebSocket 的额外请求头
 	API          *BrokerAPI        `json:"brokerApi,omitempty"` // 管理接口的设置，没填过时没有这一项
+	// 阿里云云消息队列 MQTT 的签名鉴权（2026-12-16 用户：有阿里云的连接信息，工具连不上）。
+	// 填了 AK 和 SK 就由程序按阿里云的新版（Token 模式）规则算用户名和密码，界面上不用手算：
+	// 用户名 = Signature|AccessKey|实例ID，密码 = Base64(HMAC-SHA1(SecretKey, 完整 clientId))，
+	// 完整 clientId 要写成 GroupID@@@设备ID。AccessKey Secret 存在系统钥匙串里，这里只有 ID。
+	Aliyun *AliyunAuth `json:"aliyun,omitempty"`
+}
+
+// AliyunAuth 是阿里云 MQTT 的签名参数。AK/SK 一起填才生效；SK 不在配置里（钥匙串）。
+type AliyunAuth struct {
+	AccessKey  string `json:"accessKey"`  // AccessKey ID
+	InstanceID string `json:"instanceId"` // 实例 ID，例如 post-cn-xxx
+	GroupID    string `json:"groupId"`    // 服务端自己的 GroupID，例如 GID_xxx
+	DeviceID   string `json:"deviceId"`   // 设备 ID（clientId 里 @@@ 后面那一段），例如 svr
 }
 
 // WSConfig 是通用 WebSocket 连接的参数。
@@ -156,7 +200,7 @@ type ModbusConfig struct {
 type Connection struct {
 	ID            string           `json:"id"`
 	Name          string           `json:"name"`
-	Protocol      string           `json:"protocol"` // mqtt、ws、kafka、redis、rabbitmq、rocketmq、serial 或 modbus
+	Protocol      string           `json:"protocol"` // mqtt、aliyun、ws、kafka、redis、rabbitmq、rocketmq、serial 或 modbus
 	Icon          string           `json:"icon"`     // 图标名
 	Color         string           `json:"color"`    // 图标颜色，#RRGGBB
 	MQTT          MQTTConfig       `json:"mqtt"`
@@ -204,21 +248,26 @@ var HighlightColors = func() map[string]bool {
 
 // Settings 是全局设置。
 type Settings struct {
-	Theme          string           `json:"theme"`          // system、light 或 dark
-	Language       string           `json:"language"`       // zh 或 en
-	Store          core.StoreConfig `json:"store"`          // 新连接的默认存储设置
-	HideSysTopics  bool             `json:"hideSysTopics"`  // 主题树里隐藏 $ 开头的系统主题
-	UiRefreshMs    int              `json:"uiRefreshMs"`    // 界面刷新间隔，毫秒
-	TreeCounts     bool             `json:"treeCounts"`     // 新打开的连接是否显示各主题的消息数
-	TreeRates      bool             `json:"treeRates"`      // 新打开的连接是否统计各主题的频率
-	TreeLast       bool             `json:"treeLast"`       // 主题树的每一行下面是否显示名下最新的一条消息。默认关着，关着时一行只有一个主题
-	DetailDepth    int              `json:"detailDepth"`    // 消息详情里的 JSON 默认展开到第几层，更深的层不格式化
-	DetailLinesOff bool             `json:"detailLinesOff"` // 消息详情的格式化视图里不显示行号。行号默认是显示的，所以这一项记“不显示”
-	DetailZebra    bool             `json:"detailZebra"`    // 消息详情的格式化视图里是否隔行加深底色
-	DetailTs       bool             `json:"detailTs"`       // 消息详情里把时间戳换成年月日时分秒：秒、毫秒、微秒、纳秒的数字，以及常见写法的时间字符串
-	LiveShow       bool             `json:"liveShow"`       // 实时动态展示：详情跟着最新消息走、主题树统计速率、面板里的计时和曲线每秒刷新。默认关着（2026-12-12 用户：性能优先），这些都要跟着每条消息重画；消息列表的刷新不算在内
-	DetailTransOn  bool             `json:"detailTransOn"`  // 消息详情的格式化视图里显示实时翻译（每行内容后面跟着中文名和含义）。默认关着：每条消息都要解析一遍内容并逐行生成翻译，消息量大时多占 CPU 和内存，用户想用再打开（2026-12-12 用户）
-	Highlights     []Highlight      `json:"highlights"`     // 消息详情里要着色高亮的文字
+	Theme          string           `json:"theme"`                // system、light 或 dark
+	Language       string           `json:"language"`             // zh 或 en
+	Store          core.StoreConfig `json:"store"`                // 新连接的默认存储设置
+	HideSysTopics  bool             `json:"hideSysTopics"`        // 主题树里隐藏 $ 开头的系统主题
+	UiRefreshMs    int              `json:"uiRefreshMs"`          // 界面刷新间隔，毫秒
+	HwAccel        *bool            `json:"hwAccel"`              // 界面要不要用显卡画（硬件加速渲染）。没设置过时按平台取默认，见 App.HardwareAccel；改了要重新打开程序才生效（2026-12-14 用户：启动就占 200MB）
+	MemLimit       *int             `json:"memLimit"`             // 界面各进程（WebView2）的内存上限，单位 MB：超过它、而且用户有一阵没操作时自动重载界面（打开的页签和选中的主题会恢复）。没设置过是 mem.go 里的默认值，0 是不自动重载（2026-12-14 用户）
+	BgMode         string           `json:"bgMode,omitempty"`     // 窗口在后台（没有焦点）时界面怎么刷新：留空（默认）放慢刷新、离开 5 分钟后暂停；pause 一切到别的窗口就暂停。后台自动优化内存开着时才起作用（2026-12-15 用户：页面不聚焦时不处理前端渲染）
+	BgOptimize     *bool            `json:"bgOptimize"`           // 窗口在后台（没有焦点）时自动优化内存：界面放慢/停掉定时刷新，后台里界面内存超过上限时直接重载。没设置过是开
+	TreeCounts     bool             `json:"treeCounts"`           // 新打开的连接是否显示各主题的消息数
+	TreeRates      bool             `json:"treeRates"`            // 新打开的连接是否统计各主题的频率
+	TreeLast       bool             `json:"treeLast"`             // 主题树的每一行下面是否显示名下最新的一条消息。默认关着，关着时一行只有一个主题
+	TreeTopicNames bool             `json:"treeTopicNames"`       // 主题树里是否在主题后面显示中文名（来自翻译规范的 topic 翻译）。默认关着：名字只对起了名字的主题有用，开着时整棵树每行都多一段（2026-12-15 用户：主题树中的主题翻译需要开关，默认关闭）
+	DetailDepth    int              `json:"detailDepth"`          // 消息详情里的 JSON 默认展开到第几层，更深的层不格式化
+	DetailLinesOff bool             `json:"detailLinesOff"`       // 消息详情的格式化视图里不显示行号。行号默认是显示的，所以这一项记“不显示”
+	DetailZebra    bool             `json:"detailZebra"`          // 消息详情的格式化视图里是否隔行加深底色
+	DetailTs       bool             `json:"detailTs"`             // 消息详情里把时间戳换成年月日时分秒：秒、毫秒、微秒、纳秒的数字，以及常见写法的时间字符串
+	DetailTransOn  bool             `json:"detailTransOn"`        // 消息详情的格式化视图里显示实时翻译（每行内容后面跟着中文名和含义）。默认关着：每条消息都要解析一遍内容并逐行生成翻译，消息量大时多占 CPU 和内存，用户想用再打开（2026-12-12 用户）
+	TransStyle     string           `json:"transStyle,omitempty"` // 实时翻译的样式（2026-12-15 用户：翻译可选、翻译样式优化）：line 每行后面的注释（默认）、tag 只在有翻译的行后面跟一个小标签（悬停看全部）
+	Highlights     []Highlight      `json:"highlights"`           // 消息详情里要着色高亮的文字
 	// 消息列表的显示方式
 	MsgDesc    bool  `json:"msgDesc"`    // 最新的排在最上面（时间倒序）；关着时最新的在下面
 	MsgContent bool  `json:"msgContent"` // 每一行是否显示消息内容
@@ -236,6 +285,7 @@ type Settings struct {
 	MsgFont      int            `json:"msgFont"`      // 消息列表的字号，磅
 	MsgLen       int            `json:"msgLen"`       // 旧的内容长度设置，保留读取，不再使用
 	MsgLines     int            `json:"msgLines"`     // 每一行显示几行内容；0 表示全部（最多列出的预览文字）
+	MsgZebra     *bool          `json:"msgZebra"`     // 消息列表是否隔行铺底色。指针区分“没填”（铺）和“填了 false”（不铺），旧配置里没有这一项（2026-12-13 用户：斑马纹开关）
 	MsgHover     bool           `json:"msgHover"`     // 鼠标停在一行上时是否浮出完整内容
 	Layout       Layout         `json:"layout"`       // 上次关闭时窗口和各个面板的大小
 	ConnGrouping string         `json:"connGrouping"` // 连接列表的分组方式：none 不分组，type 按类型，custom 自定义分组
@@ -245,13 +295,16 @@ type Settings struct {
 	Palette      string         `json:"palette"`      // 配色主题：只换强调色和主题树的层级色，底色、文字色不变。blue 靛蓝（默认）、teal 青碧、violet 紫罗兰、green 松绿
 }
 
-// MsgFieldRule 是一条连接的一个主题在消息列表里“内容里的字段”的过滤设置：mode 是 pick 时只显示 Paths 里的字段，hide 时把它们去掉。
-// 按主题记，换一个主题互不影响；改了立刻存盘，下次打开这条连接、选中这个主题还看得到。
+// MsgFieldRule 是消息列表里“内容里的字段”的一条过滤规则：mode 是 pick 时只显示 Paths 里的字段，hide 时把它们去掉。
+// 规则是全局的（2026-12-14 用户：一处添加，所有连接都能用），按主题匹配：Topic 是主题范围，写法同订阅的过滤器（+、#），
+// 留空表示所有主题；Protocol 限定协议，留空表示不限。一个主题匹配上几条时用最具体的那条（见前端 fieldRules.ts 的 ruleForTopic）。
+// off 是明确不过滤：盖住范围更宽的规则和全局默认值。改了立刻存盘。
 type MsgFieldRule struct {
-	Conn  string   `json:"conn"`  // 连接编号
-	Topic string   `json:"topic"` // 选中的主题的完整地址
-	Mode  string   `json:"mode"`  // pick 或 hide
-	Paths []string `json:"paths"` // 字段路径
+	Conn     string   `json:"conn,omitempty"`     // 旧版本按连接记规则时留下的连接编号。读到就清掉，规则现在是全局的
+	Topic    string   `json:"topic"`              // 主题范围，可以写通配符；空串表示所有主题
+	Protocol string   `json:"protocol,omitempty"` // 协议（mqtt、ws…），空串表示不限
+	Mode     string   `json:"mode"`               // pick、hide 或 off
+	Paths    []string `json:"paths,omitempty"`    // 字段路径
 }
 
 // Layout 是界面上各个部分的大小和位置。关闭程序时记下来，下次打开时恢复；为零值的项用默认值。
@@ -281,12 +334,17 @@ func boolPtr(b bool) *bool {
 	return &b
 }
 
+// intPtr 返回一个整数的指针（设置里用指针区分“没填”和“填了 0”）。
+func intPtr(n int) *int {
+	return &n
+}
+
 // DefaultSettings 返回默认的全局设置。
 func DefaultSettings() Settings {
 	return Settings{
 		Theme: "system", Language: "zh", Store: core.DefaultStoreConfig(), HideSysTopics: false, UiRefreshMs: 250,
 		// 各主题的消息数本来就有，显示出来不额外花力气；频率要每秒扫一遍活跃节点，默认关着
-		TreeCounts: true, TreeRates: false, TreeLast: false, DetailDepth: 3,
+		TreeCounts: true, TreeRates: false, TreeLast: false, TreeTopicNames: false, DetailDepth: 3,
 		// 消息列表默认最新的在上面、显示内容、标出主题；悬浮卡片也开着，嫌它挡东西可以在消息抽屉里关掉。
 		// 桌面端的缩略内容最多留 240 个字符，所以内容的长度最多也设到 240
 		MsgDesc: true, MsgContent: true, MsgTopic: true, MsgFont: 13, MsgLen: 120, MsgLines: 2, MsgHover: true, MsgGap: boolPtr(true),

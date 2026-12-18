@@ -39,6 +39,12 @@ type SelfClient struct {
 	ConnectedAt    int64          `json:"connectedAt"`    // 最近一次连上的时间，毫秒时间戳
 	State          string         `json:"state"`          // 会话状态
 	Subs           []Subscription `json:"subs"`           // 这个连接保存的订阅
+
+	// 下面几项是阿里云云消息队列 MQTT 的签名参数，只有阿里云的连接才有：连上去实际用的是哪一组。
+	InstanceID  string `json:"instanceId"`  // 实例 ID
+	GroupID     string `json:"groupId"`     // Group ID
+	DeviceID    string `json:"deviceId"`    // 设备 ID，没填时客户端标识里用的是 svr
+	AccessKeyID string `json:"accessKeyId"` // AccessKey ID
 }
 
 // ClientList 是客户端面板要的全部数据。
@@ -69,6 +75,9 @@ func protocolLabel(c Connection) string {
 	}
 	if c.Protocol == ProtocolRocketMQ {
 		return "RocketMQ"
+	}
+	if c.Protocol == ProtocolAliyun {
+		return "阿里云 MQTT"
 	}
 	if c.Protocol == ProtocolSerial {
 		return "串口"
@@ -111,8 +120,16 @@ func (a *App) Clients(id string) (ClientList, error) {
 	if self.ID == "" {
 		self.ID = conn.MQTT.ClientID
 	}
-	if conn.Protocol != ProtocolMQTT {
-		// 通用 WebSocket 和 Kafka 没有这些概念
+	if a := conn.MQTT.Aliyun; a != nil {
+		// 阿里云的连接把连上去实际用的那一组签名参数一起给出（2026-12-17 用户：aliyunmqtt 的状态展示不全）
+		self.InstanceID, self.GroupID, self.AccessKeyID = a.InstanceID, a.GroupID, a.AccessKey
+		self.DeviceID = a.DeviceID
+		if a.GroupID != "" && a.DeviceID == "" {
+			self.DeviceID = "svr"
+		}
+	}
+	if !isMQTT(conn.Protocol) {
+		// 通用 WebSocket 和 Kafka 没有这些概念（阿里云 MQTT 也是 MQTT，照常显示）
 		self.KeepAlive, self.CleanSession, self.SessionPresent, self.AssignedID = 0, false, false, false
 	}
 	if !upAt.IsZero() {
@@ -151,6 +168,11 @@ func connUsername(c Connection) string {
 	case ProtocolSerial, ProtocolModbus:
 		// 串口和 Modbus 没有账号。从别的协议改过来时连接里可能还留着原来的用户名，不能当成这条连接的
 		return ""
+	}
+	if a := c.MQTT.Aliyun; a != nil && a.AccessKey != "" && a.InstanceID != "" && c.HasPassword {
+		// 阿里云签名鉴权的用户名是 Signature|AccessKey ID|实例 ID（写法在适配器里，见 mqtt.AliyunUsername）。
+		// 没有 Secret 时适配器不会签名、用户名是空的，这里也不写
+		return mqtt.AliyunUsername(a.AccessKey, a.InstanceID)
 	}
 	return c.MQTT.Username
 }

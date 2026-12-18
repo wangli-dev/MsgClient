@@ -15,7 +15,7 @@ import { Icon } from './Icon'
 import { HighlightRules } from './HighlightRules'
 import { LEVEL_COLORS, levelVar } from '../palette'
 import { DETAIL_FIND } from '../search'
-import { Button, Select, ContextMenu, CopyButton, IconButton, Modal, Popover, SegTabs, Switch, useDismiss, type MenuItem } from './ui'
+import { Button, Select, ContextMenu, IconButton, Modal, Popover, SegTabs, Switch, useDismiss, type MenuItem } from './ui'
 
 type View = 'pretty' | 'text' | 'hex' | 'b64' | 'diff' | 'trans'
 
@@ -58,8 +58,6 @@ interface Props {
   /** 用户点了“跟随最新 / 已暂停”。 */
   onTogglePause: () => void
   onUnpin: () => void
-  /** 用户在详情里自己选了要显示哪个主题，full 是完整的主题。 */
-  onPickTopic: (full: string) => void
   /** 用户要把这条消息的主题和内容填进发布抽屉。 */
   onReuse: (topic: string, text: string, format: string) => void
   /** 用户要统计某个字段，path 是字段在载荷里的路径。 */
@@ -82,7 +80,7 @@ interface Match {
 }
 
 /** MessageDetail 显示一条消息的详情。 */
-export function MessageDetail({ connId, node, latest, pinnedSeq, paused, onTogglePause, onUnpin, onPickTopic, onReuse, onStatField, onSpecs, onPickSeq, head, tail }: Props) {
+export function MessageDetail({ connId, node, latest, pinnedSeq, paused, onTogglePause, onUnpin, onReuse, onStatField, onSpecs, onPickSeq, head, tail }: Props) {
   const [view, setView] = useState<View>('text')
   const [encoding, setEncoding] = useState<Encoding>('utf-8')
   const [pinned, setPinned] = useState<{ info: MessageInfo; bytes: Uint8Array } | null>(null)
@@ -107,6 +105,8 @@ export function MessageDetail({ connId, node, latest, pinnedSeq, paused, onToggl
   const tsOn = useStore((s) => s.settings?.detailTs ?? false)
   // 实时翻译（2026-12-11 用户：翻译拆成实时翻译和对比翻译；2026-12-12 用户：改成开关、默认关闭）：开着时格式化视图里每一行的内容后面直接跟着中文名和含义
   const transOn = useStore((s) => s.settings?.detailTransOn ?? false)
+  // 实时翻译的样式：line 行尾注释（默认）、tag 只在有翻译的行后面跟一个小标签（2026-12-15 用户：翻译可选、样式优化）
+  const transStyle = useStore((s) => s.settings?.transStyle ?? 'line')
   const fmtTs = tsOn && (view === 'pretty' || view === 'trans')
   // 选择器里不写 `?? []`（空时每次返回新数组，组件会不停重渲染），用同一个固定的空数组
   const highlights = useStore((s) => s.settings?.highlights ?? NO_HIGHLIGHTS)
@@ -489,7 +489,7 @@ export function MessageDetail({ connId, node, latest, pinnedSeq, paused, onToggl
   } else if (view === 'pretty' && json === undefined) {
     body = <pre>{text || '(空)'}</pre>
   } else if (view === 'pretty' || view === 'text') {
-    body = <TreeRows model={model} view={view} lineNo={lineNo} zebra={zebra} inlineTrans={inlineTrans} cur={canSearch ? markIn('raw') : undefined} onToggle={toggleKey} onExpand={expandInline} onMenu={openMenu} onStat={(path) => onStatField(statPath(path))} />
+    body = <TreeRows model={model} view={view} lineNo={lineNo} zebra={zebra} inlineTrans={inlineTrans} inlineTag={transStyle === 'tag'} cur={canSearch ? markIn('raw') : undefined} onToggle={toggleKey} onExpand={expandInline} onMenu={openMenu} onStat={(path) => onStatField(statPath(path))} />
   } else if (view === 'hex') {
     body = <pre>{hexDump(bytes) || '(空)'}</pre>
   } else if (view === 'b64') {
@@ -532,12 +532,11 @@ export function MessageDetail({ connId, node, latest, pinnedSeq, paused, onToggl
 
   return (
     <div className="detail-panel">
-      {/* 第一行：这一列的页签（详情、统计）、显示的是哪个主题、跟不跟着最新走、这条消息的几项数据、这一列的导出和收起。
-          放不下时整体折行：页签和主题在第一行，其余的掉到下一行 */}
+      {/* 第一行：这一列的页签（详情、统计）、跟不跟着最新走、这条消息的几项数据、这一列的导出和收起。
+          显示的是哪个主题原来也在这里（选主题的按钮和复制），和消息列表的标题、主题树里的选中重复了，
+          2026-12-14 用户：挪到会话工具栏上，只写一处。放不下时整体折行：页签在第一行，其余的掉到下一行 */}
       <div className="detail-topic">
         {head}
-        <TopicPicker connId={connId} current={topic} onPick={onPickTopic} />
-        <CopyButton text={topic} />
         {pinnedSeq ? (
           <button type="button" className="follow-pill is-pinned" title="现在停在点中的这一条上。点一下回到跟着最新消息走" onClick={onUnpin}>
             <Icon name="bookmark" size={12} />
@@ -566,7 +565,7 @@ export function MessageDetail({ connId, node, latest, pinnedSeq, paused, onToggl
             {info.out && <span className="tag tag-out">发出</span>}
             {info.retain && <span className="tag tag-retain">retain</span>}
             <span className="tag">QoS {info.qos}</span>
-            <span className="muted nowrap ellipsis" title={new Date(info.recvAt).toLocaleString()}>
+            <span className="muted nowrap ellipsis" title={fmtDateTime(info.recvAt)}>
               {fmtDateTime(info.recvAt)} · {info.size} 字节
             </span>
             {info.truncated && <span className="warn-text">载荷超过存储上限，只保留了前一段</span>}
@@ -633,7 +632,15 @@ export function MessageDetail({ connId, node, latest, pinnedSeq, paused, onToggl
                 <Switch checked={lineNo} onChange={(on) => void saveSettings({ detailLinesOff: !on })} label="行号" />
                 <Switch checked={zebra} onChange={(on) => void saveSettings({ detailZebra: on })} label="斑马纹" hint="隔一行铺一层淡底色，看长内容时不容易串行" />
                 <Switch checked={tsOn} onChange={(on) => void saveSettings({ detailTs: on })} label="时间戳格式化" hint="把内容里的时间戳换成年月日时分秒。秒、毫秒、微秒、纳秒的数字，常见写法的时间字符串都认；鼠标停上去能看到原值" />
-                <Switch checked={transOn} onChange={(on) => void saveSettings({ detailTransOn: on })} label="实时翻译" hint="格式化视图里每一行的内容后面跟着翻译规范里的中文名和含义，例如 // 机场状态: 空闲中。每条消息都要解析一遍内容并逐行生成翻译，消息量大时会多占一些 CPU 和内存，所以默认关闭，需要时再打开；左右分栏对照的在“对比翻译”页签里" />
+                {/* 实时翻译做成下拉可选（2026-12-15 用户：翻译可选）：关闭 / 行尾注释 / 小标签；旁边选样式 */}
+                <div className="settings-row">
+                  <span className="settings-label" title="格式化视图里每一行后面跟着翻译规范里的中文名和含义。每条消息都要解析一遍内容并逐行生成翻译，消息量大时会多占一些 CPU 和内存，所以默认关闭；左右分栏对照的在“对比翻译”页签里">实时翻译</span>
+                  <Select className="input input-sm" value={transOn ? (transStyle === 'tag' ? 'tag' : 'line') : 'off'} onChange={(v) => void saveSettings({ detailTransOn: v !== 'off', transStyle: v === 'tag' ? 'tag' : 'line' })}>
+                    <option value="off">关闭</option>
+                    <option value="line">行尾注释</option>
+                    <option value="tag">小标签</option>
+                  </Select>
+                </div>
                 <div className="settings-sub-title">字段与编码</div>
                 <div className="settings-row">
                   <span className="settings-label">字段名排序</span>
@@ -1193,6 +1200,8 @@ interface RowsProps {
   trans?: TransRow[]
   /** 实时翻译：格式化视图里每行内容后面的注释（中文名和含义），和 model.rows 一一对应；关着时不传。 */
   inlineTrans?: TransRow[]
+  /** 实时翻译用小标签（只写一个“译”字，悬停看全部），不铺在行尾 */
+  inlineTag?: boolean
   /** 当前查找到的那一处：文字上的标记和整行的标线。这一处不在这一栏时为空。 */
   cur?: { row: number; mark: Mark }
   /** 当前查找到的那一行（那一处在另一栏里）：这一行只加标线。 */
@@ -1214,7 +1223,7 @@ function guideLayers(tones: number[]): string {
  *  传了 trans 就是翻译栏：键名换成中文名、值换成含义，没有加入统计的按钮，也不给右键菜单（外面的上下文给的是空的）。
  *  传了 inlineTrans 就是开着实时翻译的格式化视图：每行内容后面跟一段注释。
  *  每一行是 memo 的 DetailRowView：查找换位置、外层刷新时没变化的行不重渲染。 */
-function TreeRows({ model, view, lineNo, zebra, trans, inlineTrans, cur, curRow, onToggle, onExpand, onMenu, onStat }: RowsProps) {
+function TreeRows({ model, view, lineNo, zebra, trans, inlineTrans, inlineTag, cur, curRow, onToggle, onExpand, onMenu, onStat }: RowsProps) {
   const plain = view === 'text'
   // 左边那一栏的宽度：加入统计、展开的箭头，显示行号时再多一栏行号。和样式表里 .j-line 的 padding-left 是同一个数
   const pad = lineNo ? 60 : 35
@@ -1233,6 +1242,7 @@ function TreeRows({ model, view, lineNo, zebra, trans, inlineTrans, cur, curRow,
             isTrans={isTrans}
             t={trans?.[i]}
             it={inlineTrans?.[i]}
+            itTag={inlineTag}
             plain={plain}
             hit={hit}
             isCur={hit || curRow === i}
@@ -1265,6 +1275,8 @@ interface DetailRowViewProps {
   t?: TransRow
   /** 实时翻译里这一行内容后面的注释。 */
   it?: TransRow
+  /** 实时翻译用小标签（只写一个“译”字，悬停看全部），不铺在行尾（2026-12-15 用户：翻译可选、样式优化） */
+  itTag?: boolean
   plain: boolean
   hit: boolean
   isCur: boolean
@@ -1311,7 +1323,7 @@ function detailRowEqual(a: DetailRowViewProps, b: DetailRowViewProps): boolean {
     x.open === y.open && x.time === y.time && x.tone === y.tone && x.value === y.value &&
     tonesEq(x.tones, y.tones) && marksEq(x.labelMarks, y.labelMarks) && marksEq(x.textMarks, y.textMarks) &&
     transRowEq(a.t, b.t) && transRowEq(a.it, b.it) &&
-    a.isTrans === b.isTrans && a.plain === b.plain && a.hit === b.hit && a.isCur === b.isCur &&
+    a.isTrans === b.isTrans && a.plain === b.plain && a.hit === b.hit && a.isCur === b.isCur && a.itTag === b.itTag &&
     sameMark2(a.curMark, b.curMark) && a.lineNo === b.lineNo && a.odd === b.odd && a.pad === b.pad &&
     a.handlers === b.handlers
   )
@@ -1333,7 +1345,7 @@ function sameMark2(a: Mark | undefined, b: Mark | undefined): boolean {
 
 /** DetailRowView 画内容树里的一行。memo 住：查找换位置、外层刷新时没变化的行整个跳过。
  *  行的排版不变：悬挂缩进做在 text-indent 上，全选出来一行是一行；收尾括号、没有键名的行、层级线都在原来的分支里。 */
-const DetailRowView = memo(function DetailRowView({ r, isTrans, t, it, plain, hit, isCur, curMark, lineNo, odd, pad, handlers }: DetailRowViewProps) {
+const DetailRowView = memo(function DetailRowView({ r, isTrans, t, it, itTag, plain, hit, isCur, curMark, lineNo, odd, pad, handlers }: DetailRowViewProps) {
   // 文本视图里保留系统自己的右键菜单，选中的文字可以直接复制；翻译栏不给右键菜单
   const ctx = (e: ReactMouseEvent) => {
     if (!plain && !isTrans) handlers.current.menu(e, r.path, r.value as JsonValue)
@@ -1374,10 +1386,22 @@ const DetailRowView = memo(function DetailRowView({ r, isTrans, t, it, plain, hi
         ? `${it.key}: ${it.value}`
         : it.key
       : ''
+  // 行尾注释（默认）或者一个小标签：小标签只写“译”，完整的翻译在提示里，长内容不会被一行注释挤得看不见。
+  // **只有真的翻出了含义（值翻译过、或者取值没对上要提醒）才出小标签**：像 cellTemp: 32.5 这种只有中文名和单位、
+  // 没有对照表的行，提示里就一句“电芯温度（℃）”，每一行都挂个“译”只是噪音（2026-12-16 用户：新的翻译样式你也看下）
+  const tagWorth = !!it && (it.value !== '' || it.unmapped)
   const transNote = note ? (
-    <span className={'j-trans-note' + (it?.unmapped ? ' is-unmapped' : '')} title={it?.desc || undefined}>
-      {note}
-    </span>
+    itTag ? (
+      tagWorth ? (
+        <span className={'j-trans-tag' + (it?.unmapped ? ' is-unmapped' : '')} title={[note, it?.desc].filter(Boolean).join('\n')}>
+          译
+        </span>
+      ) : null
+    ) : (
+      <span className={'j-trans-note' + (it?.unmapped ? ' is-unmapped' : '')} title={it?.desc || undefined}>
+        {note}
+      </span>
+    )
   ) : null
   // 键名后面的那一段：值、开括号和项数、收成一行的内容
   const valuePart = (
@@ -1529,7 +1553,8 @@ const MenuCtx = createContext<MenuFn>(() => undefined)
 const NO_MENU: MenuFn = () => undefined
 
 /** TopicPicker 是详情上选主题的按钮和弹出层：在这里选了哪个主题，详情就显示它的最新消息，主题树里也跟着选中。 */
-function TopicPicker({ connId, current, onPick }: { connId: string; current: string; onPick: (full: string) => void }) {
+/** 选主题的下拉按钮：显示当前主题，点开可以搜一个主题换过去（在会话工具栏上，2026-12-14 起详情头部不再重复显示）。 */
+export function TopicPicker({ connId, current, onPick }: { connId: string; current: string; onPick: (full: string) => void }) {
   const model = useTree(connId)
   const [open, setOpen] = useState(false)
   const [q, setQ] = useState('')
@@ -1617,5 +1642,5 @@ function ago(ms: number): string {
   if (diff < 60000) return `${Math.floor(diff / 1000)} 秒前`
   if (diff < 3600000) return `${Math.floor(diff / 60000)} 分钟前`
   if (diff < 86400000) return `${Math.floor(diff / 3600000)} 小时前`
-  return new Date(ms).toLocaleString()
+  return fmtDateTime(ms)
 }

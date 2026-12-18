@@ -2,6 +2,7 @@
 // 改了先不生效，点了“保存”才存盘；消息列表和消息详情里也有同样几个开关，在那里改是立刻生效的。
 // 配色主题和布局密度是例外：选上就先换给用户看，不保存关掉时恢复成原来的样子。
 import { useEffect, useRef, useState } from 'react'
+import { System } from '@wailsio/runtime'
 import { errMsg, svc } from '../api'
 import { PALETTES } from '../palette'
 import { useStore } from '../store'
@@ -9,7 +10,7 @@ import { MSG_FIELDS, HIGHLIGHT_NAMES, type DataDirs, type Settings } from '../ty
 import { HighlightRules } from './HighlightRules'
 import { Select, Button, FormRow, SideModal, Switch } from './ui'
 
-type Page = 'look' | 'tree' | 'messages' | 'detail' | 'perf' | 'store' | 'data'
+type Page = 'look' | 'tree' | 'messages' | 'detail' | 'store' | 'data'
 
 /** 界面字体的几个预设。“自定义…”不在保存的值里，它只是让输入框出现。 */
 const FONT_PRESETS = [
@@ -21,6 +22,9 @@ const FONT_PRESETS = [
   { value: 'Consolas', label: 'Consolas' },
   { value: 'Cascadia Mono', label: 'Cascadia Mono' },
 ]
+
+/** 硬件加速渲染现在生效的值：设置里写过就按写的；没写过时按平台取默认（Windows 上关着，其它平台开着，和桌面端 App.HardwareAccel 一致）。 */
+const hwAccelOf = (v: boolean | null | undefined) => v ?? !System.IsWindows()
 
 /** 数据目录里给用户看的几项：哪一项、叫什么、里面放的是什么 */
 const DATA_ROWS: { key: 'config' | 'recordings' | 'logs'; label: string; what: string }[] = [
@@ -69,12 +73,17 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
   }
 
   const doSave = async (keepOpen: boolean) => {
+    // 浏览器的启动参数只在程序启动时给一次：硬件加速改了要重新打开程序才生效，保存后提醒一句
+    const hwChanged = hwAccelOf(draft.hwAccel) !== hwAccelOf(useStore.getState().settings?.hwAccel)
     try {
       await svc.SaveSettings(draft)
       await useStore.getState().init()
+      // 后台刷新的节拍按新设置马上重算（改了“后台自动优化内存 / 后台时”不用等下一次切窗口）
+      useStore.getState().setSettings(draft)
       // 保存过的配置和预览里的已经一样了，还原的逻辑跳过；关不关窗口看按的是哪个按钮
-      if (keepOpen) toast('设置已保存，改了别的接着点“保存”就行')
-      else onClose()
+      if (hwChanged) toast('“硬件加速渲染”在重新打开程序后生效')
+      else if (keepOpen) toast('设置已保存，改了别的接着点“保存”就行')
+      if (!keepOpen) onClose()
     } catch (e) {
       toast(`保存设置失败：${errMsg(e)}`, 'error')
     }
@@ -101,7 +110,6 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
         { value: 'tree', label: '主题树', icon: 'tree' },
         { value: 'messages', label: '消息列表', icon: 'messages' },
         { value: 'detail', label: '消息详情', icon: 'panelRight' },
-        { value: 'perf', label: '性能', icon: 'gauge' },
         { value: 'store', label: '默认存储', icon: 'database' },
         { value: 'data', label: '数据目录', icon: 'folderOpen' },
       ]}
@@ -219,6 +227,38 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
               ))}
             </Select>
           </FormRow>
+          {/* 关着时画面由处理器画：启动少占三十多 MB、不占显卡，刷新和滚动的流畅度实测不变，只有正在滚动时处理器多用一些（2026-12-14 用户：启动就占 200MB） */}
+          <Switch
+            checked={hwAccelOf(draft.hwAccel)}
+            onChange={(on) => set({ hwAccel: on })}
+            label="硬件加速渲染"
+            hint="开着用显卡画界面，关着由处理器画。关着时启动少占三十多 MB、不占显卡，消息刷新和滚动一样流畅，只有正在滚动的那几秒处理器多用一些。屏幕很大（4K 或 150% 以上缩放）觉得滚动发卡时再打开。改了要重新打开程序才生效"
+          />
+          {/* 界面内存的兜底（2026-12-14 用户：内存持续增长，实在不行自动重启）：有流量时界面进程会随时间慢慢涨，
+              涨过上限、而且用户有一阵没操作时自动重载界面，打开的页签和选中的主题会恢复 */}
+          <FormRow label="界面内存上限" hint="界面各进程的内存加起来超过这个数时自动把界面重载一次，内存回到刚启动时的大小。打开的页签和选中的主题会恢复，正在收的消息不受影响；发布框里的内容本来就记着，也在。窗口在前台时要等 5 分钟没碰鼠标键盘才重载，在后台时不用等">
+            <Select className="input input-sm" value={String(draft.memLimit ?? 350)} onChange={(v) => set({ memLimit: Number(v) })}>
+              <option value="250">250 MB</option>
+              <option value="350">350 MB（默认）</option>
+              <option value="500">500 MB</option>
+              <option value="800">800 MB</option>
+              <option value="0">不自动重载</option>
+            </Select>
+          </FormRow>
+          <Switch
+            checked={draft.bgOptimize ?? true}
+            onChange={(on) => set({ bgOptimize: on })}
+            label="窗口在后台时自动优化内存"
+            hint="窗口没有焦点、或者最小化了，就算“在后台”：定时刷新放慢/停掉，界面不干活就不再产生内核垃圾；后台里内存超过上面的上限时直接重载（不用等空闲）。回到前台立刻按正常间隔刷新，停着这段时间的新消息也补回来"
+          />
+          {draft.bgOptimize !== false && (
+            <FormRow label="后台时" hint="放慢：每 2 秒刷新一次，离开 5 分钟还没有回来就停；暂停：一切到别的窗口就停（适合窗口只开一个、不看就切走的用法）">
+              <Select className="input input-sm" value={draft.bgMode || 'slow'} onChange={(v) => set({ bgMode: v })}>
+                <option value="slow">放慢刷新，离开 5 分钟后暂停（默认）</option>
+                <option value="pause">切到别的窗口就暂停</option>
+              </Select>
+            </FormRow>
+          )}
         </div>
       )}
 
@@ -226,8 +266,14 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
         <div className="settings-page">
           <div className="settings-intro">主题树里显示什么。这几项是以后新打开的连接的默认样子；当前这条连接上，主题抽屉右上角的“显示”里也能改。</div>
           <Switch checked={draft.treeCounts} onChange={(on) => set({ treeCounts: on })} label="消息数" hint="每个主题收到了多少条。数量本来就有，显示出来不花额外的力气" />
-          <Switch checked={draft.treeRates} onChange={(on) => set({ treeRates: on })} label="频率" hint="每个主题最近的速率。统计要每秒把活跃的主题都过一遍，主题多、消息密时很占处理器，看完记得关。要先打开“性能”里的实时动态展示才生效" />
+          <Switch checked={draft.treeRates} onChange={(on) => set({ treeRates: on })} label="频率" hint="每个主题最近的速率。统计要每秒把活跃的主题都过一遍，主题多、消息密时很占处理器，看完记得关" />
           <Switch checked={draft.treeLast} onChange={(on) => set({ treeLast: on })} label="最新消息" hint="每一行下面显示名下最新的一条消息。关着时一行只有一个主题，更清爽" />
+          <Switch
+            checked={draft.treeTopicNames}
+            onChange={(on) => set({ treeTopicNames: on })}
+            label="主题中文名"
+            hint="按翻译规范在主题后面显示中文名。只有规范里给这个主题起了名字才显示；开着时桌面端要按看得见的主题查规范，树很大时多花一点"
+          />
           <Switch checked={!draft.hideSysTopics} onChange={(on) => set({ hideSysTopics: !on })} label="系统主题" hint="显示 $ 开头的主题，例如 $SYS/broker/…，那是 Broker 自己的状态消息" />
         </div>
       )}
@@ -292,6 +338,24 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
               ))}
             </Select>
           </FormRow>
+          <Switch checked={draft.msgZebra ?? true} onChange={(on) => set({ msgZebra: on })} label="斑马纹" hint="隔一行铺一层淡底色，看长列表时不容易串行" />
+          <FormRow label="内容的字段（默认值）" hint="没有规则管着的主题怎么过滤内容。一个主题匹配上规则时用那条规则（规则在消息列表的“显示方式 → 选择字段…”里管，2026-12-14 起是全局的、按主题匹配）">
+            <div className="settings-inline">
+              <Select className="input input-sm" value={draft.msgPickMode ?? 'off'} onChange={(v) => set({ msgPickMode: v })}>
+                <option value="off">不过滤</option>
+                <option value="pick">只显示选中的</option>
+                <option value="hide">排除选中的</option>
+              </Select>
+              <input
+                className="input input-sm mono"
+                spellCheck={false}
+                title="字段路径，逗号隔开；例如 data.state, items[].id"
+                placeholder={draft.msgPickMode === 'off' ? '（模式是不过滤时不用填）' : '字段路径，逗号隔开'}
+                value={(draft.msgPick ?? []).join(', ')}
+                onChange={(e) => set({ msgPick: e.target.value.split(',').map((x) => x.trim()).filter((x) => x !== '') })}
+              />
+            </div>
+          </FormRow>
         </div>
       )}
 
@@ -322,19 +386,6 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
             。
           </div>
           <HighlightRules value={draft.highlights ?? []} onChange={(next) => set({ highlights: next })} />
-        </div>
-      )}
-
-      {page === 'perf' && (
-        <div className="settings-page">
-          <div className="settings-intro">哪些地方让界面自己动起来。关着的功能后台也不算、不取；消息列表的刷新不算在内，一直是开着的。</div>
-          <Switch
-            checked={draft.liveShow}
-            onChange={(on) => set({ liveShow: on })}
-            label="实时动态展示"
-            hint="打开后这些地方会跟着消息实时变化：详情跟着最新的一条走、主题树统计各主题的速率、客户端和录制面板里的计时和概览里的曲线每秒刷新。每来一条消息都要重新解析、重画一遍，消息量大时明显多占处理器和内存，所以默认关闭。关着时详情停在选中的那条，点详情上的“跟随最新”可以单独打开"
-          />
-          <div className="muted small">主题树的“频率”要这里打开之后才生效；格式化视图里的实时翻译在详情的“显示方式”里单独开关。</div>
         </div>
       )}
 

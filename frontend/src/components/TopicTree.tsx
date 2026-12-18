@@ -5,8 +5,8 @@
 import { memo, useEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent as ReactMouseEvent } from 'react'
 import { useVirtualizer } from '@tanstack/react-virtual'
 import { errMsg, svc } from '../api'
-import { fmtNum, fmtRate } from '../format'
-import { useRefreshMs, useStore } from '../store'
+import { fmtDateTime, fmtNum, fmtRate } from '../format'
+import { useRefreshMs, useStore, useUiInterval } from '../store'
 import { levelColor, useTree } from '../tree'
 import { isCompact, treeRowHeights } from '../density'
 import { branchFilter, leafOf, type NodeInfo, type Settings } from '../types'
@@ -76,9 +76,13 @@ export const TopicTree = memo(function TopicTree({
 }: Props) {
   const model = useTree(connId)
   const refreshMs = useRefreshMs(connId)
-  // 实时动态展示（设置 → 性能）：关着时不统计各主题的速率
-  const liveShow = useStore((s) => s.settings?.liveShow ?? false)
+  // 界面刷新的节拍：窗口在后台时放慢，最小化或者离开久了就停（0 表示停，见 store 的 UiCadence）
+  const pollMs = useUiInterval(Math.max(refreshMs, 250))
+  const flatMs = useUiInterval(Math.max(refreshMs, 500))
   const hideSys = useStore((s) => s.settings?.hideSysTopics ?? false)
+  // 主题树里的中文名（topic 翻译）默认不显示（2026-12-15 用户）：只对规范里起了名字的主题有用，
+  // 开着时每一行都多一段文字，树窄了更挤。开关在主题抽屉的“显示”里，也记在设置里给新连接用
+  const showNames = useStore((s) => s.settings?.treeTopicNames ?? false)
   const theme = useStore((s) => s.theme)
   const palette = useStore((s) => s.palette)
   // 一行多高跟着布局密度走：紧凑时行矮一些
@@ -89,6 +93,9 @@ export const TopicTree = memo(function TopicTree({
   const pins = useStore((s) => s.connections.find((c) => c.id === connId)?.pins ?? [])
   // 消息被清空之后，手里缓存的摘要都不作数了
   const clearSeq = useStore((s) => s.clears[connId] ?? 0)
+  // 各主题的中文名（topic 翻译，2026-12-14 用户）：按看得见的主题一批一批取，取过的存着；规范变了重取
+  const specStamp = useStore((s) => s.specStamp)
+  const [tnames, setTnames] = useState<Map<string, string>>(() => new Map())
   const saveSettings = useStore((s) => s.saveSettings)
   const toast = useStore((s) => s.toast)
   const refresh = useStore((s) => s.refreshConnections)
@@ -162,13 +169,15 @@ export const TopicTree = memo(function TopicTree({
         running = false
       }
     }
+    // 停着的时候（窗口最小化、离开久了）连第一次也不取：回来的时候这个效应会重跑
+    if (pollMs === 0) return
     void tick()
-    const timer = window.setInterval(() => void tick(), Math.max(refreshMs, 250))
+    const timer = window.setInterval(() => void tick(), pollMs)
     return () => {
       stopped = true
       window.clearInterval(timer)
     }
-  }, [connId, model, refreshMs, pins, last])
+  }, [connId, model, pollMs, pins, last])
 
   // 输入关键字后在整棵树里搜索，稍等一下再发请求，避免每敲一个字都查一遍
   useEffect(() => {
@@ -224,13 +233,14 @@ export const TopicTree = memo(function TopicTree({
       const r = await svc.TreeFlat(connId, MAX_EXPAND).catch(() => null)
       if (!stopped && r) setFlatNodes(r)
     }
+    if (flatMs === 0) return
     void tick()
-    const timer = window.setInterval(() => void tick(), Math.max(refreshMs, 500))
+    const timer = window.setInterval(() => void tick(), flatMs)
     return () => {
       stopped = true
       window.clearInterval(timer)
     }
-  }, [connId, flat, searching, refreshMs, clearSeq])
+  }, [connId, flat, searching, flatMs, clearSeq])
 
   const virtualizer = useVirtualizer({
     count: rows.length,
@@ -249,35 +259,57 @@ export const TopicTree = memo(function TopicTree({
   // 搜索是在整棵树里搜的，搜到的主题上面几级可能都收着、树里还没有它：先把它记下来，右边的内容才找得到它
   const pickedFromSearch = useRef<NodeInfo | null>(null)
 
+  /** 把一个树里可能还没有的主题的上级一级一级取回并展开（搜索结果里选中的、自动重载后恢复的都是这样），
+   *  最后把它滚到看得见的地方。收藏的主题排在最上面。 */
+  const revealPath = async (node: NodeInfo) => {
+    const parts = node.full.split('/')
+    let parent = 0
+    for (let i = 0; i < parts.length; i++) {
+      // 这一级的子节点还没取回来就先取
+      if (!model.loaded.has(parent)) {
+        const kids = await svc.TreeChildren(connId, parent).catch(() => null)
+        if (kids === null) return
+        model.setChildren(parent, kids)
+      }
+      const id = model.idOf(parts.slice(0, i + 1).join('/'))
+      if (!id) return
+      // 最后一级是它自己，不用展开
+      if (i < parts.length - 1) model.expand(id)
+      parent = id
+    }
+    // 树很长时把它滚到看得见的地方。收藏的主题排在最上面
+    window.setTimeout(() => {
+      const at = model.visibleRows().findIndex((r) => r.node.id === node.id)
+      if (at >= 0) virtualizer.scrollToIndex(at + (pins.length > 0 ? pins.length + 1 : 0), { align: 'auto' })
+    }, 0)
+  }
+
   // 清掉关键字之后，把从搜索结果里选中的那个主题的上级一级一级取回并展开，让它在树上露出来、是选中的
   useEffect(() => {
     const node = pickedFromSearch.current
     if (searching || !node || model.selected !== node.id) return
     pickedFromSearch.current = null
-    void (async () => {
-      const parts = node.full.split('/')
-      let parent = 0
-      for (let i = 0; i < parts.length; i++) {
-        // 这一级的子节点还没取回来就先取
-        if (!model.loaded.has(parent)) {
-          const kids = await svc.TreeChildren(connId, parent).catch(() => null)
-          if (kids === null) return
-          model.setChildren(parent, kids)
-        }
-        const id = model.idOf(parts.slice(0, i + 1).join('/'))
-        if (!id) return
-        // 最后一级是它自己，不用展开
-        if (i < parts.length - 1) model.expand(id)
-        parent = id
-      }
-      // 树很长时把它滚到看得见的地方。收藏的主题排在最上面
-      window.setTimeout(() => {
-        const at = model.visibleRows().findIndex((r) => r.node.id === node.id)
-        if (at >= 0) virtualizer.scrollToIndex(at + (pins.length > 0 ? pins.length + 1 : 0), { align: 'auto' })
-      }, 0)
-    })()
+    void revealPath(node)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [searching, connId, model])
+
+  // 界面内存超限自动重载之后：把重载前选中的主题选回来（2026-12-14 用户）。树是刚重新起来的，那个主题上面几级可能还没取回，
+  // 所以和搜索结果一样逐级取回、展开。主题抽屉关着时不做，等它打开、这个组件挂上再做；用户已经自己选了别的主题就不抢
+  const resumeTopic = useStore((st) => st.resumeTopic[connId] ?? '')
+  const resumed = useRef(false)
+  useEffect(() => {
+    if (resumed.current || resumeTopic === '' || model.selected !== 0) return
+    resumed.current = true
+    void (async () => {
+      const node = (await svc.TreeByTopics(connId, [resumeTopic]).catch(() => null))?.[0]
+      if (!node || model.selected !== 0) return
+      model.putNode(node)
+      model.select(node.id)
+      onSelect(node)
+      await revealPath(node)
+    })()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [connId, resumeTopic])
 
   /** 立刻取回一个节点的子节点。展开的时候不等下一次轮询，点了就出来。 */
   const loadChildren = async (id: number) => {
@@ -436,6 +468,33 @@ export const TopicTree = memo(function TopicTree({
     }
   }
 
+  // 看得见的主题里还没有中文名的，去桌面端取一批（只挑规范里起了名字的）。规范变了、连接换了就重取。
+  // 开关关着时一个都不取：桌面端不用按主题查规范，树大时省掉这一趟（2026-12-15 用户：主题翻译要开关、默认关）
+  const visibleTopics = useMemo(() => (showNames ? rows.filter((r) => r.kind === 'node').map((r) => (r as { node: NodeInfo }).node.full) : []), [rows, showNames])
+  const nameKey = visibleTopics.filter((t) => !tnames.has(t)).join('\n')
+  useEffect(() => {
+    if (nameKey === '') return
+    let cancelled = false
+    const topics = nameKey.split('\n')
+    // 一批最多 200 个：树很大时不用一次把几千个主题都送过去
+    void svc.TopicNames(connId, topics.slice(0, 200))
+      .then((got) => {
+        if (cancelled) return
+        const out = got ?? {}
+        if (Object.keys(out).length === 0) return
+        setTnames((old) => {
+          const next = new Map(old)
+          for (const [t, n] of Object.entries(out)) if (n) next.set(t, n)
+          return next
+        })
+      })
+      .catch(() => undefined)
+    return () => {
+      cancelled = true
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [connId, nameKey, specStamp])
+
   /** 打开或关闭各主题的频率统计。关着的时候桌面端每秒不用把活跃的节点过一遍。 */
   const toggleRates = async (on: boolean) => {
     try {
@@ -477,8 +536,9 @@ export const TopicTree = memo(function TopicTree({
           width={270}
         >
           <Switch checked={counts} onChange={(on) => saveSetting({ treeCounts: on })} label="消息数" hint="每个主题收到了多少条" />
-          <Switch checked={rates} disabled={!liveShow} onChange={(on) => void toggleRates(on)} label="频率" hint={liveShow ? '最近的速率。主题多、消息密时很占处理器，看完记得关' : '要先在 设置 → 性能 里打开“实时动态展示”'} />
+          <Switch checked={rates} onChange={(on) => void toggleRates(on)} label="频率" hint="最近的速率。主题多、消息密时很占处理器，看完记得关" />
           <Switch checked={last} onChange={(on) => saveSetting({ treeLast: on })} label="最新消息" hint="每一行下面显示名下最新的一条消息" />
+          <Switch checked={showNames} onChange={(on) => saveSetting({ treeTopicNames: on })} label="主题中文名" hint="按翻译规范给主题显示中文名（规范里起了名字的才有）。只对配了规范的主题有用，默认关着" />
           <Switch checked={!hideSys} onChange={(on) => saveSetting({ hideSysTopics: !on })} label="系统主题" hint="$ 开头的主题，是 Broker 自己的状态消息" />
         </Popover>
         {/* 一键全部收起、全部展开：有展开着的就全部收起（只留最上面一层），全都收着就把整棵树展开。面板窄时只留图标。
@@ -543,6 +603,7 @@ export const TopicTree = memo(function TopicTree({
                 rowH={rowH}
                 start={row.start}
                 odd={row.index % 2 === 1}
+                tname={showNames ? (tnames.get(node.full) ?? '') : ''}
                 handlers={handlersRef}
               />
             )
@@ -565,6 +626,8 @@ interface TreeRowHandlers {
 
 /** TreeRow 的入参：节点对象加上一批基本值。除 handlers（固定的 ref）外全部参与相等比较。 */
 interface TreeRowProps {
+  /** 这个主题的中文名（topic 翻译，来自翻译规范），没起名字时为空。 */
+  tname: string
   node: NodeInfo
   depth: number
   pinned: boolean
@@ -590,6 +653,7 @@ const countTitle = (n: NodeInfo) => `本级 ${fmtNum(n.own)} 条，含下级 ${f
 /** 行有没有变化：节点的修订号（mod，桌面端每次变化加一，缩略内容、翻译、最新一条的变化都算）加上几个便宜的计数，
  *  再加上这一行的显示状态。都没变就跳过重渲染——消息密集时树里大多数行每次轮询都没变。 */
 function treeRowEqual(a: TreeRowProps, b: TreeRowProps): boolean {
+  if (a.tname !== b.tname) return false
   const x = a.node
   const y = b.node
   return (
@@ -604,7 +668,7 @@ function treeRowEqual(a: TreeRowProps, b: TreeRowProps): boolean {
 }
 
 /** TreeRow 画主题树里的一行（收藏分组的标题行不在这里）。memo 住：轮询刷新时没变化的行整个跳过。 */
-const TreeRow = memo(function TreeRow({ node, depth, pinned, isSel, open, flatRow, searching, counts, rates, last, compact, pinsOn, color, rowH, start, odd, handlers }: TreeRowProps) {
+const TreeRow = memo(function TreeRow({ node, depth, pinned, isSel, open, flatRow, searching, counts, rates, last, compact, pinsOn, color, rowH, start, odd, tname, handlers }: TreeRowProps) {
   const hasKids = node.children > 0
   const known = node.id !== 0
   // 第二行和上一行的主题名对齐：缩进、展开箭头、圆点各占的地方都算进去
@@ -629,6 +693,12 @@ const TreeRow = memo(function TreeRow({ node, depth, pinned, isSel, open, flatRo
         <span className="tree-name ellipsis" style={{ color }} title={searching || pinned || flatRow ? undefined : node.full}>
           {searching || pinned || flatRow ? <TopicPath topic={node.full} /> : node.name || '(空)'}
         </span>
+        {/* 主题的中文名（topic 翻译，2026-12-14 用户）：有名字才占地方，跟在主题名后面，最多占半行（紧凑模式也显示） */}
+        {tname && (
+          <span className="tree-tname ellipsis" title={`${tname}\n来自翻译规范`}>
+            {tname}
+          </span>
+        )}
         {node.retain && <span className="tag tag-retain">R</span>}
         {/* 紧凑模式：数量跟在名字后面，写成 MQTT Explorer 那样的括号说明，父主题带主题数，右边的整列都省出来给名字 */}
         {compact && counts && (
@@ -707,5 +777,5 @@ function fmtWhen(ms: number): string {
   if (diff < 5000) return '刚刚'
   if (diff < 60000) return `${Math.floor(diff / 1000)} 秒前`
   if (diff < 3600000) return `${Math.floor(diff / 60000)} 分钟前`
-  return new Date(ms).toLocaleString()
+  return fmtDateTime(ms)
 }

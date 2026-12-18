@@ -193,11 +193,11 @@ export function DeleteSpec(id: string): $CancellablePromise<void> {
 }
 
 /**
- * DeleteSpecRule 删除一份规范里第 index 条规则（界面“规范库”的主题范围清单里按行删除，RulesList 的下标就是它）。
- * 同一个主题范围在文件里写了好几条时各是一行，各删各的，互不影响。其余规则的先后保持不变，立即对所有用它的连接生效。
+ * DeleteSpecTopic 删除一份规范里的一个主题范围（界面“规范库”的主题清单里按行删除，topic 是那一行的主题范围）。
+ * 文件里同一个范围写了好几条时一起删。其余规则的先后保持不变，立即对所有用它的连接生效。
  */
-export function DeleteSpecRule(id: string, index: number): $CancellablePromise<$models.SpecMeta> {
-    return $Call.ByID(3890446954, id, index);
+export function DeleteSpecTopic(id: string, topic: string): $CancellablePromise<$models.SpecMeta> {
+    return $Call.ByID(652044635, id, topic);
 }
 
 /**
@@ -277,10 +277,28 @@ export function FieldValues(id: string, node: number, field: string): $Cancellab
 }
 
 /**
+ * GetResume 取出界面重载前记下的现场，取过就清掉。只认三分钟之内记下的：更早的不恢复（记下之后界面没有重载、
+ * 或者中途出过别的事），免得哪次打开程序突然冒出一堆页签。
+ */
+export function GetResume(): $CancellablePromise<$models.ResumeState> {
+    return $Call.ByID(1958225207);
+}
+
+/**
  * GetSettings 返回全局设置。
  */
 export function GetSettings(): $CancellablePromise<$models.Settings> {
     return $Call.ByID(3238237225);
+}
+
+/**
+ * HardwareAccel 返回内置浏览器要不要用显卡画界面。设置里写过就按写的；没写过时按平台取默认：
+ * Windows 上关着——画面由处理器画，启动少占三十多 MB、不占显卡，实测刷新和滚动的帧节奏不变，
+ * 只有正在滚动的那几秒处理器多用一些（2026-12-14 用户：启动就占 200MB）；其它平台保持开着，没有在那上面实测过。
+ * 主程序在创建窗口之前调用：浏览器的启动参数只在创建时给一次，改了设置要重新打开程序才生效。
+ */
+export function HardwareAccel(): $CancellablePromise<boolean> {
+    return $Call.ByID(3616713720);
 }
 
 /**
@@ -574,6 +592,13 @@ export function SaveLogs(id: string): $CancellablePromise<string> {
 }
 
 /**
+ * SaveResume 记下界面重载前的现场。连接已经不存在的页签不记。
+ */
+export function SaveResume(state: $models.ResumeState): $CancellablePromise<void> {
+    return $Call.ByID(1079606810, state);
+}
+
+/**
  * SaveSettings 保存全局设置。
  */
 export function SaveSettings(st: $models.Settings): $CancellablePromise<void> {
@@ -648,7 +673,8 @@ export function SetFilter(id: string, f: core$0.CaptureFilter): $CancellableProm
 
 /**
  * SetKeepHistory 切换一条连接的“历史保存到本地”开关并保存配置。返回切换后的状态。
- * 开着→关着：立即停止存盘（文件保留）；关着→开着：连接打开着时立刻把文件里已有的消息装回内存并开始存盘。
+ * 开着→关着：立即停止存盘（文件保留）；关着→开着：连接打开着时立刻把文件里已有的消息装回内存、
+ * 把内存里已经收到的消息补写进文件，然后开始存盘。
  */
 export function SetKeepHistory(id: string, on: boolean): $CancellablePromise<boolean> {
     return $Call.ByID(2418685579, id, on);
@@ -662,11 +688,37 @@ export function SetSpecOn(id: string, on: boolean): $CancellablePromise<void> {
 }
 
 /**
+ * SetSpecProtocol 设置一份规范针对的协议（mqtt、ws、kafka…），空串表示不限协议。
+ * 改了之后按协议重新挑规范，打开着的连接马上换上对应的翻译规则（2026-12-13 用户：规范是针对协议的）。
+ */
+export function SetSpecProtocol(id: string, protocol: string): $CancellablePromise<$models.SpecMeta> {
+    return $Call.ByID(684876183, id, protocol);
+}
+
+/**
+ * SetSpecTopicInfo 给一份规范里的一个主题范围起中文名（topic 翻译）、写说明。规范里还没有这个范围时补一条只有名字的规则。
+ * 名字和说明只给人看，不进接入管道的翻译规则，所以打开着的连接不用重新翻译历史（界面自己重新取主题的名字）。
+ */
+export function SetSpecTopicInfo(id: string, topic: string, name: string, desc: string): $CancellablePromise<$models.SpecMeta> {
+    return $Call.ByID(1721004878, id, topic, name, desc);
+}
+
+/**
  * SetTreeRates 打开或关闭这个连接各主题的频率统计，并且记为以后新打开的连接的默认值。
  * 统计各主题的频率要每秒把所有活跃的节点过一遍，关着的时候桌面端不算。
  */
 export function SetTreeRates(id: string, on: boolean): $CancellablePromise<void> {
     return $Call.ByID(3986518051, id, on);
+}
+
+/**
+ * SetUiCadence 界面报告它现在的刷新节拍（active / slow / paused，见 store.ts 的 UiCadence）。
+ * 不在前台时（slow、paused）界面已经不干活、不再产生新的垃圾，这里顺手把它各进程的工作集清掉，
+ * 把物理内存还给系统——后台没人看着，那些页留着只是白占；回到前台一访问，缺的页自己读回来（见 uimem_trim_windows.go）。
+ * 界面每次节拍变化都会调一次（切窗口、最小化、回来），重复的清空没有副作用。
+ */
+export function SetUiCadence(cadence: string): $CancellablePromise<void> {
+    return $Call.ByID(2360509069, cadence);
 }
 
 /**
@@ -695,7 +747,9 @@ export function SpecGuideText(): $CancellablePromise<string> {
 }
 
 /**
- * SpecRules 把一份规范拆成一条一条的规则（只拆带取值对照表的字段），给“逐条编辑”用。顺序是规范的先后、规则里按字段路径。
+ * SpecRules 把一份规范拆成一条一条的规则，给“逐条编辑”用：主题范围下的所有字段各一条，带不带取值对照表都给
+ * （editorMappings；2026-12-16 用户：只展示了有枚举的字段，应该展示主题下所有字段）。
+ * 接入管道用的规则另走 orderedMappings（只拆带对照表或者带单位的）。顺序是规范的先后、主题范围里按字段路径。
  */
 export function SpecRules(id: string): $CancellablePromise<core$0.FieldMapping[] | null> {
     return $Call.ByID(2912080154, id);
@@ -792,6 +846,19 @@ export function ToggleTestConnection(id: string): $CancellablePromise<void> {
 }
 
 /**
+ * TopicNames 返回一批主题的中文名（topic 翻译），没起名字的主题不在结果里。
+ * 这条连接用得上的规范里，匹配这个主题、起了名字的规则中，范围最具体的那条为准；一样具体时排在后面的规范（规则）为准。
+ * 主题树按看得见的那几十个主题一批来取，取过的主题界面自己记着，规范改动过再重取。
+ * 
+ * 末尾带 # 的兜底规则（例如 thing/product/+/#，名字叫“全部消息（兜底）”）说的是“这棵子树下的所有消息”，
+ * 不是一个具体节点的名字：它盖到每个设备节点上时，整棵树每行都写着同一句话（2026-12-15 用户截图）。
+ * 所以这种规则只在主题正好等于它去掉 # 的那一段时才算数，往下匹配到的节点不给名字。
+ */
+export function TopicNames(id: string, topics: string[] | null): $CancellablePromise<{ [_ in string]?: string } | null> {
+    return $Call.ByID(2998022853, id, topics);
+}
+
+/**
  * TopicSpec 返回一个主题用到的翻译：这条连接用得上的规范里，所有匹配这个主题的规则合并成一张表。
  * 详情打开某个主题时取，换主题再取；没有匹配的规则时返回空表。
  */
@@ -878,6 +945,22 @@ export function TreeUnwatchAll(id: string): $CancellablePromise<void> {
  */
 export function TreeUpdates(id: string): $CancellablePromise<core$0.NodeInfo[] | null> {
     return $Call.ByID(2780690486, id);
+}
+
+/**
+ * TrimUiMemory 立刻把界面各进程的工作集清空一次，给状态栏的“释放内存”按钮用。
+ * 用户点它时页面还在前台，清完会马上被访问读回来一部分，但仍能把攒着的垃圾页换出去。
+ */
+export function TrimUiMemory(): $CancellablePromise<void> {
+    return $Call.ByID(2084394825);
+}
+
+/**
+ * UiMemoryMB 返回界面各进程（WebView2）现在一共占用的专用工作集，单位 MB，给状态栏显示。
+ * 第二个值表示量没量成（不是用 WebView2 跑的、界面还没起来）。
+ */
+export function UiMemoryMB(): $CancellablePromise<[number, boolean]> {
+    return $Call.ByID(2971945294);
 }
 
 /**

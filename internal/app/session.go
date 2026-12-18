@@ -108,8 +108,8 @@ func (a *App) newSession(c Connection, password string) (*session, error) {
 	// 这条连接用得上的翻译规范拆成规则装进管道：配了规则才解析载荷；进来之前先把规则装好，第一条消息就能带上翻译
 	s.pipe.SetMappings(a.connRulesFor(&c))
 	// 各主题的频率统计默认是关的：它每秒要把所有活跃的节点过一遍，消息密、主题多时开销不小。
-	// 它属于“实时动态展示”，那一项关着时这里也不开（2026-12-12 用户：性能优先，关掉的功能不要后台处理）
-	s.pipe.SetRates(a.store.Settings().TreeRates && a.store.Settings().LiveShow)
+	// 由“频率”那项自己的开关控制，关着时后台不算（2026-12-12 用户：性能优先，关掉的功能不要后台处理）
+	s.pipe.SetRates(a.store.Settings().TreeRates)
 	s.pipe.Start()
 	// “历史保存到本地”开着时，把上次存下的消息装回内存，并开始把新消息写进文件。
 	// 装不装得动都不影响连接：装回的条数和失败的原因写进操作日志
@@ -220,7 +220,7 @@ func (a *App) dial(s *session, c Connection, password string) error {
 		})
 	}
 	// 连接后自动恢复保存的订阅，单条失败不影响其他订阅
-	if c.Protocol == ProtocolMQTT {
+	if isMQTT(c.Protocol) {
 		// 换了一个新的适配器会话，它上面还没有任何订阅。MQTT 只发真正需要的订阅（被别的订阅覆盖的不再重复发，见 subs.go），
 		// 之前开着客户端上下线事件的监听，那两个主题也一起恢复
 		s.resetSubs()
@@ -280,6 +280,13 @@ func (a *App) redial(id string, s *session) error {
 	a.emit("session:state", s.info())
 
 	s.pipe.Start()
+	// 断开时存盘停了，这里接着开：装回断开期间写进文件的那一段（装完再开存盘，见 attachHistory），
+	// 并把断开期间还留在内存里的消息补写进去。原来重新连接时没有这一步，断开以后收的消息不再保存到本地
+	if n, err := a.attachHistory(s, conn); err != nil {
+		s.log(LogConnect, LogWarn, "本地历史没有接着存上："+err.Error())
+	} else if n > 0 {
+		s.log(LogConnect, LogInfo, fmt.Sprintf("已从本地历史装入 %d 条消息", n))
+	}
 	err := a.dial(s, conn, a.store.Password(id))
 	s.mu.Lock()
 	s.dialing = false
@@ -698,6 +705,23 @@ func clientEventTime(raw json.RawMessage) int64 {
 	return 0
 }
 
+// aliyunEndpointInstance 取出阿里云接入点里的实例 ID（接入点写成“实例ID.mqtt.aliyuncs.com”），
+// 不是这个形式时返回空串。
+func aliyunEndpointInstance(broker string) string {
+	host := broker
+	if i := strings.Index(host, "://"); i >= 0 {
+		host = host[i+3:]
+	}
+	if i := strings.IndexAny(host, ":/"); i >= 0 {
+		host = host[:i]
+	}
+	const suffix = ".mqtt.aliyuncs.com"
+	if len(host) <= len(suffix) || !strings.EqualFold(host[len(host)-len(suffix):], suffix) {
+		return ""
+	}
+	return host[:len(host)-len(suffix)]
+}
+
 // mqttConfig 把界面上填的 MQTT 参数整理成适配器的配置。
 // password 是从钥匙串取出的密码。
 func mqttConfig(c Connection, password string) (mqtt.Config, error) {
@@ -714,9 +738,33 @@ func mqttConfig(c Connection, password string) (mqtt.Config, error) {
 	if clientID == "" {
 		clientID = "msgclient-" + newID(6)
 	}
+	// 阿里云云消息队列 MQTT 的签名鉴权（2026-12-16 用户：阿里云连不上）：用户名和密码不在这里算，
+	// 把 AccessKey ID、实例 ID 和 Secret（密码栏）交给适配器，由它按握手时实际使用的客户端标识现算
+	// （见 adapter/mqtt 的 auth）。原来在这里算好了再传进去：连接测试会在客户端标识后面加随机后缀，
+	// 算好的密码对应的是没加后缀的标识，服务器回“未授权连接”。客户端标识是 GroupID@@@设备ID
+	var aliyunKey, aliyunInst string
+	if a := m.Aliyun; a != nil {
+		aliyunKey, aliyunInst = a.AccessKey, a.InstanceID
+		// 阿里云的接入点就是“实例ID.mqtt.aliyuncs.com”：两处不一致时阿里云直接拒绝握手，只回“未授权连接”，
+		// 看不出是哪一项填错了。在这里先核对，把两处的值都写出来（2026-12-16 用户把实例 ID 末尾抄成了 03，接入点里是 01）
+		if a.InstanceID != "" && a.InstanceID != aliyunEndpointInstance(m.Broker) && aliyunEndpointInstance(m.Broker) != "" {
+			return mqtt.Config{}, fmt.Errorf("阿里云 MQTT 的实例 ID（%s）和接入点里的实例（%s）不一致：请核对实例 ID，或者接入点填错了", a.InstanceID, aliyunEndpointInstance(m.Broker))
+		}
+		if a.GroupID != "" {
+			dev := a.DeviceID
+			if dev == "" {
+				dev = "svr"
+			}
+			clientID = a.GroupID + "@@@" + dev
+		}
+		if a.AccessKey != "" && a.InstanceID != "" {
+			// 阿里云的云消息队列 MQTT 只支持 5.0；用户选了 3.1.1 时也按 5 连
+			version = mqtt.Version5
+		}
+	}
 	return mqtt.Config{
 		URL: url, Version: version, ClientID: clientID,
-		Username: m.Username, Password: []byte(password),
+		Username: m.Username, Password: []byte(password), AliyunAccessKey: aliyunKey, AliyunInstanceID: aliyunInst,
 		KeepAlive: m.KeepAlive, CleanSession: m.CleanSession,
 		TLS: m.TLS, Headers: mqttHeaders(m.Headers),
 	}, nil

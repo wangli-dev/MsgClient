@@ -210,9 +210,13 @@ export function diffLines(a: string, b: string): DiffLine[] {
   return out
 }
 
+/** 千分位数字的格式化器。每调一次 toLocaleString() 都会新建一个 Intl.NumberFormat（ICU 那边要分配），
+ *  而状态栏、计数每秒要格式化好几次，统一用这一个（2026-12-14：界面内存的垃圾主要来自这类每次新建的格式化对象）。 */
+const NUM_FMT = new Intl.NumberFormat('en-US')
+
 /** 数字转千分位。 */
 export function fmtNum(n: number): string {
-  return n.toLocaleString('en-US')
+  return NUM_FMT.format(n)
 }
 
 /** 毫秒时间戳离现在多久，写成“刚刚”“12 秒前”这种简短的说法。now 是现在的毫秒时间戳。 */

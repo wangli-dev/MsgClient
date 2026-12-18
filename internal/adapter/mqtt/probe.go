@@ -193,9 +193,11 @@ func subConfirmV5(ctx context.Context, c *paho.Client, subs []SubProbe) (string,
 		opts = append(opts, paho.SubscribeOptions{Topic: t.Filter, QoS: t.QoS})
 	}
 	ack, err := c.Subscribe(ctx, &paho.Subscribe{Subscriptions: opts})
-	if err != nil {
+	if err != nil && ack == nil {
 		return "", fmt.Errorf("订阅失败: %w", err)
 	}
+	// 库在应答码不小于 0x80 时也会返回错误，但应答本身在 ack 里：这时照样把是哪个过滤器、应答码多少写出来，
+	// 只写“订阅失败”看不出是被拒了还是没收到应答（2026-12-16 用户：阿里云连不上，握手成功、订阅被拒）
 	var granted []string
 	for i, r := range ack.Reasons {
 		name := "?"
@@ -203,7 +205,7 @@ func subConfirmV5(ctx context.Context, c *paho.Client, subs []SubProbe) (string,
 			name = subs[i].Filter
 		}
 		if r > 127 {
-			return "", fmt.Errorf("服务器拒绝了订阅 %s（应答码 0x%02X），正式连接也订不上", name, r)
+			return "", fmt.Errorf("服务器拒绝了订阅 %s（%s，应答码 0x%02X），正式连接也订不上", name, connackText5(r), r)
 		}
 		granted = append(granted, fmt.Sprintf("%s→QoS %d", name, r))
 	}
@@ -246,10 +248,12 @@ func subConfirmV3(conn net.Conn, subs []SubProbe) (string, error) {
 // handshakeV5 在现成的连接上完成一次 MQTT 5.0 握手，成功时返回连着的客户端，由调用方断开。
 func handshakeV5(ctx context.Context, conn net.Conn, cfg Config) (*paho.Client, string, error) {
 	c := paho.NewClient(paho.ClientConfig{Conn: conn, Router: paho.NewStandardRouter()})
+	// cfg.ClientID 是测试实际用的标识（可能带随机后缀）：阿里云的密码要按它算（见 auth）
+	authUser, authPass := auth(cfg, cfg.ClientID)
 	ack, err := c.Connect(ctx, &paho.Connect{
 		ClientID: cfg.ClientID, KeepAlive: 30, CleanStart: true,
-		Username: cfg.Username, Password: cfg.Password,
-		UsernameFlag: cfg.Username != "", PasswordFlag: len(cfg.Password) > 0,
+		Username: authUser, Password: authPass,
+		UsernameFlag: authUser != "", PasswordFlag: len(authPass) > 0,
 	})
 	if err != nil && ack == nil {
 		return nil, "", fmt.Errorf("服务器没有正常应答: %w", err)
@@ -263,11 +267,13 @@ func handshakeV5(ctx context.Context, conn net.Conn, cfg Config) (*paho.Client, 
 
 // handshakeV3 在现成的连接上完成一次 MQTT 3.1.1 握手，由调用方断开。
 func handshakeV3(conn net.Conn, cfg Config) (string, error) {
+	// cfg.ClientID 是测试实际用的标识（可能带随机后缀）：阿里云的密码要按它算（见 auth）
+	authUser, authPass := auth(cfg, cfg.ClientID)
 	cp := &pktopackets.ConnectPacket{
 		FixedHeader:  pktopackets.FixedHeader{MessageType: pktopackets.Connect},
 		ProtocolName: "MQTT", ProtocolVersion: 4, CleanSession: true, Keepalive: 30,
-		ClientIdentifier: cfg.ClientID, Username: cfg.Username, Password: cfg.Password,
-		UsernameFlag: cfg.Username != "", PasswordFlag: len(cfg.Password) > 0,
+		ClientIdentifier: cfg.ClientID, Username: authUser, Password: authPass,
+		UsernameFlag: authUser != "", PasswordFlag: len(authPass) > 0,
 	}
 	rc, _ := pahov3.ConnectMQTT(conn, cp, 4)
 	if rc != 0 {

@@ -6,6 +6,9 @@ package mqtt
 
 import (
 	"context"
+	"crypto/hmac"
+	"crypto/sha1"
+	"encoding/base64"
 	"fmt"
 	"net"
 	"net/url"
@@ -35,6 +38,30 @@ type Config struct {
 	Headers      map[string]string // WebSocket 的额外请求头
 	Subprotocols []string          // WebSocket 的子协议
 	Subs         []SubProbe        // 连接测试时要在握手之后确认的订阅，正式连接用不到
+	// 阿里云云消息队列 MQTT 的签名鉴权（2026-12-16 用户：阿里云连不上）。两个都填了时，Password 里放的是 AccessKey Secret，
+	// 用户名和密码按“实际使用的客户端标识”现算（见 auth）。不能在外面算好了放进 Username 和 Password：
+	// 连接测试会在客户端标识后面加随机后缀（见 Probe），算好的密码对应的是没加后缀的标识，服务器回“未授权连接”
+	AliyunAccessKey  string
+	AliyunInstanceID string
+}
+
+/** auth 按实际使用的客户端标识算出握手时用的用户名和密码。阿里云云消息队列 MQTT 的签名鉴权：
+ *  用户名是 Signature|AccessKey ID|实例 ID，密码是用 AccessKey Secret 对客户端标识做 HMAC-SHA1 再 Base64。
+ *  密码和客户端标识绑定，所以要用握手时真正发出去的标识来算：连接测试的标识带随机后缀，正式连接的不带。
+ *  没填阿里云的参数时原样返回 Username 和 Password。 */
+func auth(cfg Config, clientID string) (string, []byte) {
+	if cfg.AliyunAccessKey == "" || cfg.AliyunInstanceID == "" || len(cfg.Password) == 0 {
+		return cfg.Username, cfg.Password
+	}
+	mac := hmac.New(sha1.New, cfg.Password)
+	mac.Write([]byte(clientID))
+	return AliyunUsername(cfg.AliyunAccessKey, cfg.AliyunInstanceID), []byte(base64.StdEncoding.EncodeToString(mac.Sum(nil)))
+}
+
+// AliyunUsername 是阿里云签名鉴权握手时用的用户名。界面和“客户端”页要把实际连上去的用户名给人看时也用它，
+// 写法只在这里定一处。
+func AliyunUsername(accessKey, instanceID string) string {
+	return "Signature|" + accessKey + "|" + instanceID
 }
 
 // SubProbe 是连接测试要确认的一条订阅：过滤器和期望的服务质量等级。

@@ -4,7 +4,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { errMsg, svc } from '../api'
 import { fmtBytes, fmtElapsed, fmtNum } from '../format'
-import { useStore } from '../store'
+import { useStore, useUiInterval } from '../store'
 import type { RecordState } from '../types'
 import { Button, Field, IconButton, SegTabs } from './ui'
 
@@ -38,7 +38,9 @@ export function RecordPanel({ connId, preset }: Props) {
   const [note, setNote] = useState('')
   const [busy, setBusy] = useState(false)
   const [now, setNow] = useState(Date.now())
-  const liveShow = useStore((s) => s.settings?.liveShow ?? false)
+  // 界面刷新的节拍：窗口在后台时放慢，最小化或者离开久了就停（见 store 的 UiCadence）
+  const pollMs = useUiInterval(state?.on ? 1000 : 2000)
+  const clockMs = useUiInterval(1000)
   const lastPreset = useRef(0)
 
   /** 收下桌面端报回来的录制状态，并让图标栏上的红点跟着变。 */
@@ -59,20 +61,21 @@ export function RecordPanel({ connId, preset }: Props) {
       }
     }
     void tick()
-    // 正在录制时每秒取一次进度；没在录制时两秒一次就够。每秒重画时间的那个定时器只在“实时动态展示”开着时留
+    if (pollMs === 0) return
+    // 正在录制时每秒取一次进度；没在录制时两秒一次就够。面板开着时时间每秒重画（关了不跑定时器）。
+    // 取进度和时钟同一个节拍时不另起定时器
     const timer = window.setInterval(() => {
       void tick()
-      // 录制中的进度每秒取；没在录制时两秒一次。关着实时动态展示时时间跟着这次刷新走，不留单独的每秒定时器
-      if (!liveShow) setNow(Date.now())
-    }, state?.on ? 1000 : 2000)
-    const clock = liveShow ? window.setInterval(() => setNow(Date.now()), 1000) : 0
+      setNow(Date.now())
+    }, pollMs)
+    const clock = clockMs !== pollMs ? window.setInterval(() => setNow(Date.now()), clockMs) : 0
     return () => {
       stopped = true
       window.clearInterval(timer)
-      if (clock) window.clearInterval(clock)
+      window.clearInterval(clock)
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [connId, liveShow, state?.on])
+  }, [connId, state?.on, pollMs, clockMs])
 
   // 从主题树的右键菜单带着范围过来：填进“指定的主题”
   const presetFilter = preset?.filter ?? ''

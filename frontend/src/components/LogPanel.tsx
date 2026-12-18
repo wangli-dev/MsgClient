@@ -4,7 +4,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { errMsg, onEvent, svc } from '../api'
 import { fmtBytes, fmtElapsed, fmtNum, fmtTime } from '../format'
-import { useStore } from '../store'
+import { useStore, useUiInterval } from '../store'
 import type { BrokerOverview, LogEntry, TraceState } from '../types'
 import { Icon } from './Icon'
 import { askConfirm, Button, IconButton, SegTabs } from './ui'
@@ -89,6 +89,9 @@ export function LogPanel({ connId, onOpenClients }: Props) {
     }
   }
 
+  // 界面刷新的节拍：窗口在后台时放慢，最小化或者离开久了就停（见 store 的 UiCadence）
+  const logMs = useUiInterval(1000)
+
   // 每秒取一次；桌面端记下一条自己的操作日志时也会发事件，收到就马上取
   useEffect(() => {
     let running = false
@@ -110,7 +113,8 @@ export function LogPanel({ connId, onOpenClients }: Props) {
       }
     }
     void tick()
-    const timer = window.setInterval(() => void tick(), 1000)
+    if (logMs === 0) return
+    const timer = window.setInterval(() => void tick(), logMs)
     let lastEvent = 0
     const off = onEvent<string>('session:log', (id) => {
       if (id !== connId) return
@@ -125,7 +129,7 @@ export function LogPanel({ connId, onOpenClients }: Props) {
       off()
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [connId])
+  }, [connId, logMs])
 
   // 服务器概况：配了管理接口才去取
   const loadOverview = async () => {

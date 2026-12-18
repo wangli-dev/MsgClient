@@ -29,8 +29,10 @@ var trimMu sync.Mutex
 // 连接开得多时在用的堆本来就可能很大，写死一个上限会让回收一直追着上限跑、白烧 CPU。
 func initMemoryPolicy() {
 	if os.Getenv("GOGC") == "" && os.Getenv("GOMEMLIMIT") == "" {
-		// 堆涨到在用的 1.6 倍就收（默认是 2 倍）。消息工具每秒的分配量不大，多收几次的开销可以忽略
-		debug.SetGCPercent(60)
+		// 堆涨到在用的 1.3 倍就收（默认是 2 倍，原来设的是 1.6 倍）。历史装满时在用的堆有四十多MB
+		// （1500 个主题的连接：32MB 载荷预算加每条消息的结构），余量每少一成就省四五MB——2026-12-14 实测
+		// 同样的负载 Go 进程从 75MB 降到 64MB，而那个负载下四十多秒才多一次回收，处理器上看不出差别。
+		debug.SetGCPercent(30)
 	}
 }
 
@@ -72,5 +74,64 @@ func (a *App) watchMemory(stop <-chan struct{}) {
 		if ms.HeapIdle-ms.HeapReleased > memIdleTrim && alloc < memQuietAlloc {
 			trimMemory()
 		}
+		// 界面各进程的内存另有一道兜底，每半分钟量一次（见 checkUiMemory）
+		a.checkUiMemory()
 	}
+}
+
+// memLimitDefault 是界面内存的默认上限（MB）：WebView2 各进程（浏览器主进程、渲染、显卡、工具）的专用工作集之和。
+// 刚启动时开着硬件加速大约 200MB、关着大约 150MB；有流量时渲染进程里浏览器内核那一半每分钟还在涨 1.5～2.6MB，
+// V8 的参数管不到它、也没定位到分配点（设计文档 50.4）。所以超过上限时把界面重载一次，把它清回启动时的样子。
+const memLimitDefault = 350
+
+// memLimitBytes 返回界面内存的上限（字节），0 表示不自动重载。
+func (a *App) memLimitBytes() uint64 {
+	mb := memLimitDefault
+	if st := a.store.Settings(); st.MemLimit != nil {
+		mb = *st.MemLimit
+	}
+	if mb <= 0 {
+		return 0
+	}
+	return uint64(mb) << 20
+}
+
+// UiMemoryMB 返回界面各进程（WebView2）现在一共占用的专用工作集，单位 MB，给状态栏显示。
+// 第二个值表示量没量成（不是用 WebView2 跑的、界面还没起来）。
+func (a *App) UiMemoryMB() (float64, bool) {
+	b, ok := webviewPrivateBytes()
+	return float64(b) / float64(1<<20), ok
+}
+
+// SetUiCadence 界面报告它现在的刷新节拍（active / slow / paused，见 store.ts 的 UiCadence）。
+// 不在前台时（slow、paused）界面已经不干活、不再产生新的垃圾，这里顺手把它各进程的工作集清掉，
+// 把物理内存还给系统——后台没人看着，那些页留着只是白占；回到前台一访问，缺的页自己读回来（见 uimem_trim_windows.go）。
+// 界面每次节拍变化都会调一次（切窗口、最小化、回来），重复的清空没有副作用。
+func (a *App) SetUiCadence(cadence string) {
+	if cadence == "active" {
+		return
+	}
+	// 放到 goroutine 里：跨进程清工作集要几十毫秒，别挡住界面这一次调用
+	go trimUiWorkingSet()
+}
+
+// TrimUiMemory 立刻把界面各进程的工作集清空一次，给状态栏的“释放内存”按钮用。
+// 用户点它时页面还在前台，清完会马上被访问读回来一部分，但仍能把攒着的垃圾页换出去。
+func (a *App) TrimUiMemory() {
+	go trimUiWorkingSet()
+}
+
+// checkUiMemory 量一次界面各进程的内存，超过上限就通知界面（事件 ui:memlimit，带着现在用了多少字节）。
+// 界面上还要看用户是不是有一阵没操作了才会真的重载——正在用的时候重载会打断人；
+// 那边没重载的话这里每半分钟再提醒一次，等用户闲下来。量不成（界面还没起来）时什么都不做。
+func (a *App) checkUiMemory() {
+	limit := a.memLimitBytes()
+	if limit == 0 {
+		return
+	}
+	used, ok := webviewPrivateBytes()
+	if !ok || used <= limit {
+		return
+	}
+	a.emit("ui:memlimit", used)
 }

@@ -7,7 +7,7 @@ import { Suspense, lazy, useCallback, useEffect, useRef, useState, type ReactNod
 import { loadRailOrder, moveRailKey, saveRailOrder } from '../rail'
 import { clamp, dropPayloads, errMsg, svc } from '../api'
 import { fmtBytes, fmtNum } from '../format'
-import { defaultUi, useRefreshMs, useStore, type MainPane } from '../store'
+import { defaultUi, useRefreshMs, useStore, useUiInterval, type MainPane } from '../store'
 import { useTree } from '../tree'
 import { LAYOUT_DEFAULTS, LAYOUT_LIMITS, canListTopics, canSubscribe, newConnection, panelSize, type HistoryInfo, type MessageDetail, type NodeInfo, type SessionStats } from '../types'
 import { BrokerTopicsDialog } from './BrokerTopicsDialog'
@@ -18,7 +18,7 @@ import { ExportDialog } from './ExportDialog'
 import { FilterDialog } from './FilterDialog'
 import { Icon } from './Icon'
 const LogPanel = lazy(() => import('./LogPanel').then((m) => ({ default: m.LogPanel })))
-import { MessageDetail as DetailPanel } from './MessageDetail'
+import { MessageDetail as DetailPanel, TopicPicker } from './MessageDetail'
 import { DETAIL_FIND } from '../search'
 import { MessageList } from './MessageList'
 import { Overview } from './Overview'
@@ -27,7 +27,7 @@ const RecordPanel = lazy(() => import('./RecordPanel').then((m) => ({ default: m
 const StatsPanel = lazy(() => import('./StatsPanel').then((m) => ({ default: m.StatsPanel })))
 import { SubsBar } from './SubsBar'
 import { TopicTree } from './TopicTree'
-import { askConfirm, Drawer, IconButton, Menu, PanelBoundary, SegTabs, StateBadge } from './ui'
+import { askConfirm, CopyButton, Drawer, IconButton, Menu, PanelBoundary, SegTabs, StateBadge } from './ui'
 
 /** 抽屉和旁边的内容之间留的间隙，单位像素。 */
 const GAP = 8
@@ -53,12 +53,14 @@ export function SessionView({ connId }: { connId: string }) {
   const setSpecDialog = useStore((s) => s.setSpecDialog)
   const layout = useStore((s) => s.settings?.layout)
   const refreshMs = useRefreshMs(connId)
+  // 界面刷新的节拍：窗口在后台时放慢，最小化或者离开久了就停（0 表示停，见 store 的 UiCadence）
+  const statMs = useUiInterval(1000)
+  const recordMs = useUiInterval(2000)
+  const localMs = useUiInterval(2000)
+  const detailMs = useUiInterval(Math.max(refreshMs, 500))
   const clearSeq = useStore((s) => s.clears[connId] ?? 0)
   const treeLast = useStore((s) => s.settings?.treeLast ?? false)
   const defaultRates = useStore((s) => s.settings?.treeRates ?? false)
-  // 实时动态展示（设置 → 性能，默认关着，2026-12-12 用户：性能优先）。关着时详情不跟着最新消息走、各主题不统计速率、
-  // 面板里的计时不每秒刷新；消息列表照常刷新
-  const liveShow = useStore((s) => s.settings?.liveShow ?? false)
   const model = useTree(connId)
   const ui = useStore((s) => s.sessionUi[connId] ?? defaultUi(s.settings?.layout))
   const protocol = conn?.protocol ?? 'mqtt'
@@ -67,16 +69,11 @@ export function SessionView({ connId }: { connId: string }) {
   const [latest, setLatest] = useState<MessageDetail | null>(null)
   // 用户在消息列表里点了一条消息时，详情停在它上面
   const [pinnedSeq, setPinnedSeq] = useState(0)
-  // 详情是不是暂停刷新了：暂停时手上那条不换，继续时再取最新的。
-  // 实时动态展示关着时默认就是暂停的：选中一个主题取一次最新的，之后来了新消息也不换（每换一条都要重新解析、重画）
-  const [detailPaused, setDetailPaused] = useState(() => !liveShow)
+  // 详情是不是暂停刷新了：暂停时手上那条不换，继续时再取最新的。默认跟着最新走（行级 memo 后只有变了的行重画，
+  // 原来的“实时动态展示”总开关作用不大，2026-12-13 去掉）；要停在手上那条就点“暂停”。
+  const [detailPaused, setDetailPaused] = useState(false)
   const pausedRef = useRef(false)
   pausedRef.current = detailPaused
-  // “实时动态展示”开关变了，详情的跟随跟着变：打开就跟着最新走，关掉就停在手上的那条
-  useEffect(() => {
-    setDetailPaused(!liveShow)
-    if (liveShow) lastSeq.current = 0
-  }, [liveShow])
   const [filterOpen, setFilterOpen] = useState(false)
   // 服务器上的主题列表（挑着订阅用）
   const [topicsOpen, setTopicsOpen] = useState(false)
@@ -96,6 +93,8 @@ export function SessionView({ connId }: { connId: string }) {
   const lastSeq = useRef(0)
 
   const publishH = panelSize(layout?.publish, LAYOUT_DEFAULTS.publish, LAYOUT_LIMITS.publish[0], LAYOUT_LIMITS.publish[1])
+  // 打开发送历史之前发布抽屉的高度：关历史时抽屉缩回这个高度（见下面 onHistoryToggle）
+  const publishHBeforeHistory = useRef<number | undefined>(undefined)
   const savedTree = panelSize(layout?.tree, LAYOUT_DEFAULTS.tree, LAYOUT_LIMITS.tree[0], LAYOUT_LIMITS.tree[1])
   const savedMsg = panelSize(layout?.messages, LAYOUT_DEFAULTS.messages, LAYOUT_LIMITS.messages[0], LAYOUT_LIMITS.messages[1])
 
@@ -159,12 +158,13 @@ export function SessionView({ connId }: { connId: string }) {
       }
     }
     void tick()
-    const timer = window.setInterval(() => void tick(), 1000)
+    if (statMs === 0) return
+    const timer = window.setInterval(() => void tick(), statMs)
     return () => {
       stopped = true
       window.clearInterval(timer)
     }
-  }, [connId])
+  }, [connId, statMs])
 
   /** 做完一个会改变运行状态的动作，马上取一份最新的数据，并作废途中发出的轮询结果。 */
   const refreshStats = async () => {
@@ -193,14 +193,14 @@ export function SessionView({ connId }: { connId: string }) {
       }
     }
     void tick()
-    if (!watchRecord) return
-    const timer = window.setInterval(() => void tick(), 2000)
+    if (!watchRecord || recordMs === 0) return
+    const timer = window.setInterval(() => void tick(), recordMs)
     return () => {
       stopped = true
       window.clearInterval(timer)
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [connId, watchRecord])
+  }, [connId, watchRecord, recordMs])
 
   // Ctrl+F 把焦点送到主题抽屉的过滤框上，抽屉没开就先打开
   useEffect(() => {
@@ -287,23 +287,31 @@ export function SessionView({ connId }: { connId: string }) {
   // 看得见详情（或者概览）时才留定时器；看统计、客户端、录制、日志时什么都不留
   const wantLatest = !ui.main || ui.pane === 'detail'
   // 暂停着的时候，换了主题仍然把那个主题当前最新的一条取回来一次，只是之后不再跟着换
+  // 分成两个效应：这个只管“换了主题、消息被清空、右边改看别的面板”，这时手上那条作废、从头取；下面那个只管定时器。
+  // 原来写在一起，而刷新间隔按速率分档（10 条/秒、30 条/秒两个阈值），速率在档位附近时间隔会来回切，
+  // 每切一次就把详情清空、取回后再重建：整个面板闪一下“这个主题名下还没有消息”（2026-12-14 隐藏桌面实测抓到）
+  const latestTick = useRef<() => void>(() => undefined)
   useEffect(() => {
     let stopped = false
     let running = false
     let primed = false
     lastSeq.current = 0
     setLatest(null)
-    if (!nodeId || !wantLatest) return
+    if (!nodeId || !wantLatest) {
+      latestTick.current = () => undefined
+      return
+    }
     const tick = async () => {
       if (running || stopped || (pausedRef.current && primed)) return
       running = true
       try {
         const d = await svc.LatestMessage(connId, nodeId, lastSeq.current)
         if (!stopped && d && d.info && d.info.seq > 0) {
+          // 桌面端手上那条还是最新时本来就回小应答；轮询到同一条时（例如没有新消息的空闲主题）
+          // 不再 setLatest——set 了新对象会把详情/概览整个重画一遍（2026-12-13 用户：刷新不必每次都读设置重画）
+          if (d.info.seq !== lastSeq.current || !primed) setLatest(d)
           lastSeq.current = d.info.seq
-          setLatest(d)
           // 取到过消息才算“取过一次”：空主题第一次取是空的，之后来了消息还要能取到
-          // （实时动态展示关着时默认暂停， primed 早了会让空主题永远空白）
           primed = true
         }
       } catch {
@@ -312,14 +320,21 @@ export function SessionView({ connId }: { connId: string }) {
         running = false
       }
     }
+    latestTick.current = tick
     void tick()
-    // 跟着最新走时也不必每条都重画详情：半秒一次足够看值，分配和重画减半（2026-12-13 用户：动态渲染优化）
-    const timer = window.setInterval(() => void tick(), Math.max(refreshMs, 500))
     return () => {
       stopped = true
-      window.clearInterval(timer)
     }
-  }, [connId, nodeId, refreshMs, clearSeq, wantLatest])
+    // 刷新间隔不在这里：它变了只换定时器，不动手上那条
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [connId, nodeId, clearSeq, wantLatest])
+
+  // 定时取最新的一条。跟着最新走时也不必每条都重画详情：半秒一次足够看值，分配和重画减半（2026-12-13 用户：动态渲染优化）
+  useEffect(() => {
+    if (!nodeId || !wantLatest || detailMs === 0) return
+    const timer = window.setInterval(() => void latestTick.current(), detailMs)
+    return () => window.clearInterval(timer)
+  }, [nodeId, wantLatest, detailMs])
 
   // 消息被清空（整条连接或者某个范围）之后：停在那一条上的消息已经没了，取过的内容缓存也作废
   useEffect(() => {
@@ -349,11 +364,11 @@ export function SessionView({ connId }: { connId: string }) {
   const keepOn = local?.kept ?? false
   useEffect(() => {
     void loadLocal()
-    if (!keepOn) return
-    const timer = window.setInterval(() => void loadLocal(), 2000)
+    if (!keepOn || localMs === 0) return
+    const timer = window.setInterval(() => void loadLocal(), localMs)
     return () => window.clearInterval(timer)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [connId, keepOn])
+  }, [connId, keepOn, localMs])
 
   /** 打开或者关掉“把收到的消息保存到本地”。关掉以后文件留着，下次打开不再自动加载。 */
   const toggleKeepHistory = async () => {
@@ -569,6 +584,30 @@ export function SessionView({ connId }: { connId: string }) {
     },
     [connId, setUi],
   )
+  // 工具栏上主题的中文名（topic 翻译）。只取当前选中的这一个，换主题、规范变了重取
+  const specStamp = useStore((s) => s.specStamp)
+  const selectedFull = selected?.full ?? ''
+  const [barTname, setBarTname] = useState('')
+  useEffect(() => {
+    setBarTname('')
+    if (!selectedFull) return
+    let cancelled = false
+    void svc.TopicNames(connId, [selectedFull])
+      .then((got) => {
+        if (!cancelled) setBarTname(got?.[selectedFull] ?? '')
+      })
+      .catch(() => undefined)
+    return () => {
+      cancelled = true
+    }
+  }, [connId, selectedFull, specStamp])
+
+  // 选中的主题记到 store 里：界面内存超限自动重载之后按它把选中的主题恢复回来（2026-12-14 用户）
+  useEffect(() => {
+    if (!useStore.getState().tabs.includes(connId)) return
+    useStore.setState((st) => (st.resumeTopic[connId] === selectedFull ? st : { resumeTopic: { ...st.resumeTopic, [connId]: selectedFull } }))
+  }, [connId, selectedFull])
+
   /** 在详情里自己选了要显示哪个主题：主题树里也跟着选中它。 */
   const onPickTopic = useCallback(
     async (full: string) => {
@@ -680,7 +719,9 @@ export function SessionView({ connId }: { connId: string }) {
           <Icon name="plus" size={15} />
         </button>
         <RailButton {...railDragProps('tree')} icon="tree" label="主题" active={ui.tree} onClick={() => setUi(connId, { tree: !ui.tree })} />
-        <RailButton {...railDragProps('messages')} icon="messages" label="消息" active={ui.messages} disabled={!selected} onClick={() => setUi(connId, { messages: !ui.messages })} />
+        {/* 消息抽屉不跟着“有没有选主题”禁用（2026-12-16 用户：消息按钮没有高亮）：
+            抽屉开着、按钮却是灰的，看着像没选中。没选主题时抽屉自己会写一句“先在主题树里点一个主题” */}
+        <RailButton {...railDragProps('messages')} icon="messages" label="消息" active={ui.messages} onClick={() => setUi(connId, { messages: !ui.messages })} />
         <RailButton {...railDragProps('main')} icon="panelRight" label="详情" active={ui.main && (ui.pane === 'detail' || ui.pane === 'stats')} onClick={() => toggleMain('detail', 'stats')} />
         <RailButton {...railDragProps('publish')} icon="send" label="发布" active={ui.publish} onClick={() => setUi(connId, { publish: !ui.publish })} />
         <RailButton {...railDragProps('clients')} icon="users" label="客户端" active={ui.main && ui.pane === 'clients'} onClick={() => toggleMain('clients')} />
@@ -695,6 +736,14 @@ export function SessionView({ connId }: { connId: string }) {
           {/* 录制状态、运行数据、采集过滤和清空都是这条连接的：紧跟在连接状态后面，
               中间一条细线隔开，一眼看得出这一组是给当前连接用的（以前隔着一大段空白，分不清属于谁） */}
           <SubsBar connId={connId} canSub={canSubscribe(protocol)} canList={canListTopics(protocol)} live={live} activeScope={treeScope} onScope={setTreeScope} onSubscribe={onSubscribe} onUnsubscribe={onUnsubscribe} onOpenTopics={() => setTopicsOpen(true)} />
+          <i className="bar-sep" />
+          {/* 当前选中的主题：原来在消息列表的标题和详情的头部各写一遍，和主题树里的选中重复了，现在只在工具栏写这一处
+              （2026-12-14 用户）。点它可以搜一个主题换过去，复制按钮跟在它后面 */}
+          <span className="bar-topic" title={selected ? `${selected.full}\n本级 ${fmtNum(selected.own)} 条，含下级 ${fmtNum(selected.total)} 条` : undefined}>
+            <TopicPicker connId={connId} current={selected?.full ?? ''} onPick={(full) => void onPickTopic(full)} />
+            {selected && barTname && <span className="bar-topic-name ellipsis" title={`${barTname}\n来自翻译规范`}>{barTname}</span>}
+            {selected && <CopyButton text={selected.full} />}
+          </span>
           <i className="bar-sep" title="下面是这条连接的运行数据和操作" />
           {recording && (
             <button type="button" className="chip-btn is-live" title="正在录制这条连接的消息，点击打开录制" onClick={() => setUi(connId, { main: true, pane: 'record' })}>
@@ -836,7 +885,6 @@ export function SessionView({ connId }: { connId: string }) {
                     tail={tail}
                     onTogglePause={toggleDetailPause}
                     onUnpin={() => setPinnedSeq(0)}
-                    onPickTopic={(full) => void onPickTopic(full)}
                     onReuse={onReuse}
                     onStatField={onStatField}
                     onSpecs={onSpecs}
@@ -879,9 +927,18 @@ export function SessionView({ connId }: { connId: string }) {
                 topicHint={selected?.full ?? null}
                 reuse={reuse}
                 onClose={() => setUi(connId, { publish: false })}
-                // 发送历史和表单上下分这块高度，表单太矮时历史只剩一条缝，打开历史时先把抽屉拉高
+                // 发送历史和表单上下分这块高度，表单太矮时历史只剩一条缝，打开历史时先把抽屉拉高；
+                // 关历史时再缩回拉高之前的高度（用户中途自己拖过抽屉的话，保留用户拖的）。
+                // 原来关了历史抽屉不缩回去，内容框比打开历史之前大出一截（2026-12-17 用户：发送历史关闭后内容框大小不能恢复）
                 onHistoryToggle={(open) => {
-                  if (open && publishH < 380) saveLayout({ publish: 380 })
+                  if (open) {
+                    publishHBeforeHistory.current = publishH < 380 ? publishH : undefined
+                    if (publishH < 380) saveLayout({ publish: 380 })
+                  } else {
+                    const before = publishHBeforeHistory.current
+                    publishHBeforeHistory.current = undefined
+                    if (before !== undefined && publishH === 380) saveLayout({ publish: before })
+                  }
                 }}
                 // 内容框上面的横杠调的也是抽屉的高度
                 height={publishH}

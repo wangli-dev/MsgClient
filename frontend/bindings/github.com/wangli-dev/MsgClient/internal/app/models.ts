@@ -9,6 +9,31 @@ import * as adapter$0 from "../adapter/models.js";
 import * as core$0 from "../core/models.js";
 
 /**
+ * AliyunAuth 是阿里云 MQTT 的签名参数。AK/SK 一起填才生效；SK 不在配置里（钥匙串）。
+ */
+export interface AliyunAuth {
+    /**
+     * AccessKey ID
+     */
+    "accessKey": string;
+
+    /**
+     * 实例 ID，例如 post-cn-xxx
+     */
+    "instanceId": string;
+
+    /**
+     * 服务端自己的 GroupID，例如 GID_xxx
+     */
+    "groupId": string;
+
+    /**
+     * 设备 ID（clientId 里 @@@ 后面那一段），例如 svr
+     */
+    "deviceId": string;
+}
+
+/**
  * BranchLevel 是“全部展开”一次取回来的一层：某个节点和它的直接子节点。
  */
 export interface BranchLevel {
@@ -282,7 +307,7 @@ export interface Connection {
     "name": string;
 
     /**
-     * mqtt、ws、kafka、redis、rabbitmq、rocketmq、serial 或 modbus
+     * mqtt、aliyun、ws、kafka、redis、rabbitmq、rocketmq、serial 或 modbus
      */
     "protocol": string;
 
@@ -774,6 +799,14 @@ export interface MQTTConfig {
      * 管理接口的设置，没填过时没有这一项
      */
     "brokerApi"?: BrokerAPI | null;
+
+    /**
+     * 阿里云云消息队列 MQTT 的签名鉴权（2026-12-16 用户：有阿里云的连接信息，工具连不上）。
+     * 填了 AK 和 SK 就由程序按阿里云的新版（Token 模式）规则算用户名和密码，界面上不用手算：
+     * 用户名 = Signature|AccessKey|实例ID，密码 = Base64(HMAC-SHA1(SecretKey, 完整 clientId))，
+     * 完整 clientId 要写成 GroupID@@@设备ID。AccessKey Secret 存在系统钥匙串里，这里只有 ID。
+     */
+    "aliyun"?: AliyunAuth | null;
 }
 
 /**
@@ -1010,29 +1043,36 @@ export interface ModbusPoint {
 }
 
 /**
- * MsgFieldRule 是一条连接的一个主题在消息列表里“内容里的字段”的过滤设置：mode 是 pick 时只显示 Paths 里的字段，hide 时把它们去掉。
- * 按主题记，换一个主题互不影响；改了立刻存盘，下次打开这条连接、选中这个主题还看得到。
+ * MsgFieldRule 是消息列表里“内容里的字段”的一条过滤规则：mode 是 pick 时只显示 Paths 里的字段，hide 时把它们去掉。
+ * 规则是全局的（2026-12-14 用户：一处添加，所有连接都能用），按主题匹配：Topic 是主题范围，写法同订阅的过滤器（+、#），
+ * 留空表示所有主题；Protocol 限定协议，留空表示不限。一个主题匹配上几条时用最具体的那条（见前端 fieldRules.ts 的 ruleForTopic）。
+ * off 是明确不过滤：盖住范围更宽的规则和全局默认值。改了立刻存盘。
  */
 export interface MsgFieldRule {
     /**
-     * 连接编号
+     * 旧版本按连接记规则时留下的连接编号。读到就清掉，规则现在是全局的
      */
-    "conn": string;
+    "conn"?: string;
 
     /**
-     * 选中的主题的完整地址
+     * 主题范围，可以写通配符；空串表示所有主题
      */
     "topic": string;
 
     /**
-     * pick 或 hide
+     * 协议（mqtt、ws…），空串表示不限
+     */
+    "protocol"?: string;
+
+    /**
+     * pick、hide 或 off
      */
     "mode": string;
 
     /**
      * 字段路径
      */
-    "paths": string[] | null;
+    "paths"?: string[] | null;
 }
 
 /**
@@ -1288,6 +1328,40 @@ export interface RedisConfig {
 }
 
 /**
+ * ResumeState 是界面重载之前记下的现场：打开着哪些页签、当前停在哪个页签。
+ * 界面内存超限自动重载时用（mem.go 的 checkUiMemory）：桌面端的会话不随界面重载而断开，
+ * 界面重新起来之后按这份现场把页签重新打开、选中原来的主题。只放在内存里，不落盘。
+ */
+export interface ResumeState {
+    "tabs": ResumeTab[] | null;
+
+    /**
+     * 当前停在的页签（连接编号）
+     */
+    "active": string;
+
+    /**
+     * 记下的时刻（毫秒时间戳）
+     */
+    "savedAt": number;
+}
+
+/**
+ * ResumeTab 是界面重载前记下的一个页签：哪条连接、选中的是哪个主题。
+ */
+export interface ResumeTab {
+    /**
+     * 连接编号
+     */
+    "id": string;
+
+    /**
+     * 这个页签里选中的主题（完整地址），没选时为空
+     */
+    "topic"?: string;
+}
+
+/**
  * RocketConfig 是 RocketMQ 连接的参数。ACL 的 SecretKey 和别的协议的密码一样存在系统钥匙串里，这里不出现。
  */
 export interface RocketConfig {
@@ -1385,6 +1459,27 @@ export interface SelfClient {
      * 这个连接保存的订阅
      */
     "subs": Subscription[] | null;
+
+    /**
+     * 下面几项是阿里云云消息队列 MQTT 的签名参数，只有阿里云的连接才有：连上去实际用的是哪一组。
+     * 实例 ID
+     */
+    "instanceId": string;
+
+    /**
+     * Group ID
+     */
+    "groupId": string;
+
+    /**
+     * 设备 ID，没填时客户端标识里用的是 svr
+     */
+    "deviceId": string;
+
+    /**
+     * AccessKey ID
+     */
+    "accessKeyId": string;
 }
 
 /**
@@ -1501,6 +1596,26 @@ export interface Settings {
     "uiRefreshMs": number;
 
     /**
+     * 界面要不要用显卡画（硬件加速渲染）。没设置过时按平台取默认，见 App.HardwareAccel；改了要重新打开程序才生效（2026-12-14 用户：启动就占 200MB）
+     */
+    "hwAccel": boolean | null;
+
+    /**
+     * 界面各进程（WebView2）的内存上限，单位 MB：超过它、而且用户有一阵没操作时自动重载界面（打开的页签和选中的主题会恢复）。没设置过是 mem.go 里的默认值，0 是不自动重载（2026-12-14 用户）
+     */
+    "memLimit": number | null;
+
+    /**
+     * 窗口在后台（没有焦点）时界面怎么刷新：留空（默认）放慢刷新、离开 5 分钟后暂停；pause 一切到别的窗口就暂停。后台自动优化内存开着时才起作用（2026-12-15 用户：页面不聚焦时不处理前端渲染）
+     */
+    "bgMode"?: string;
+
+    /**
+     * 窗口在后台（没有焦点）时自动优化内存：界面放慢/停掉定时刷新，后台里界面内存超过上限时直接重载。没设置过是开
+     */
+    "bgOptimize": boolean | null;
+
+    /**
      * 新打开的连接是否显示各主题的消息数
      */
     "treeCounts": boolean;
@@ -1514,6 +1629,11 @@ export interface Settings {
      * 主题树的每一行下面是否显示名下最新的一条消息。默认关着，关着时一行只有一个主题
      */
     "treeLast": boolean;
+
+    /**
+     * 主题树里是否在主题后面显示中文名（来自翻译规范的 topic 翻译）。默认关着：名字只对起了名字的主题有用，开着时整棵树每行都多一段（2026-12-15 用户：主题树中的主题翻译需要开关，默认关闭）
+     */
+    "treeTopicNames": boolean;
 
     /**
      * 消息详情里的 JSON 默认展开到第几层，更深的层不格式化
@@ -1536,14 +1656,14 @@ export interface Settings {
     "detailTs": boolean;
 
     /**
-     * 实时动态展示：详情跟着最新消息走、主题树统计速率、面板里的计时和曲线每秒刷新。默认关着（2026-12-12 用户：性能优先），这些都要跟着每条消息重画；消息列表的刷新不算在内
-     */
-    "liveShow": boolean;
-
-    /**
      * 消息详情的格式化视图里显示实时翻译（每行内容后面跟着中文名和含义）。默认关着：每条消息都要解析一遍内容并逐行生成翻译，消息量大时多占 CPU 和内存，用户想用再打开（2026-12-12 用户）
      */
     "detailTransOn": boolean;
+
+    /**
+     * 实时翻译的样式（2026-12-15 用户：翻译可选、翻译样式优化）：line 每行后面的注释（默认）、tag 只在有翻译的行后面跟一个小标签（悬停看全部）
+     */
+    "transStyle"?: string;
 
     /**
      * 消息详情里要着色高亮的文字
@@ -1610,6 +1730,11 @@ export interface Settings {
     "msgLines": number;
 
     /**
+     * 消息列表是否隔行铺底色。指针区分“没填”（铺）和“填了 false”（不铺），旧配置里没有这一项（2026-12-13 用户：斑马纹开关）
+     */
+    "msgZebra": boolean | null;
+
+    /**
      * 鼠标停在一行上时是否浮出完整内容
      */
     "msgHover": boolean;
@@ -1651,6 +1776,49 @@ export interface Settings {
 export interface SpecBatch {
     "results": SpecResult[] | null;
     "failed": string[] | null;
+}
+
+/**
+ * SpecConflict 是两份规范之间的取值冲突：同一个主题范围、同一个字段、同一个原值，翻出来的中文不一样。
+ * 两份都没限定协议、又都开着时，一条 MQTT 连接会同时用上它们，后进库的那份悄悄盖掉前面的——
+ * 界面上看到的翻译“不对”，其实是另一份规范赢了（2026-12-15 用户：其他 mqtt 翻译协议的相关问题）。
+ * 列出来让用户自己决定是改译文、给规范限定协议，还是在连接里只挑一份。
+ */
+export interface SpecConflict {
+    /**
+     * 撞的那份规范叫什么
+     */
+    "spec": string;
+
+    /**
+     * 主题范围
+     */
+    "topic": string;
+
+    /**
+     * 字段路径
+     */
+    "field": string;
+
+    /**
+     * 原值
+     */
+    "raw": string;
+
+    /**
+     * 这份规范翻成什么
+     */
+    "mine": string;
+
+    /**
+     * 那份规范翻成什么
+     */
+    "theirs": string;
+
+    /**
+     * 现在实际生效的是不是那份（按进库先后，后面的为准）
+     */
+    "wins": boolean;
 }
 
 /**
@@ -1712,14 +1880,24 @@ export interface SpecMeta {
     "source": string;
 
     /**
+     * 针对的协议（mqtt、ws…），空串表示不限协议
+     */
+    "protocol": string;
+
+    /**
      * 明确挑了它的连接数（没有挑过“用哪几份”的连接默认用全部，不算在里面）
      */
     "usedBy": number;
 
     /**
-     * 每条规则的主题范围和字段数
+     * 按主题范围列的清单：一个范围一行（同一个范围在文件里写了几条时并成一行）
      */
     "rulesList": SpecRuleInfo[] | null;
+
+    /**
+     * 和别的规范撞了的地方：同一个主题范围、同一个原值，两份规范翻成了不一样的中文
+     */
+    "conflicts": SpecConflict[] | null;
 }
 
 /**
@@ -1743,7 +1921,7 @@ export interface SpecResult {
 }
 
 /**
- * SpecRuleInfo 是规范里一条规则的概况。
+ * SpecRuleInfo 是规范里一个主题范围的概况。
  */
 export interface SpecRuleInfo {
     /**
@@ -1752,12 +1930,17 @@ export interface SpecRuleInfo {
     "topic": string;
 
     /**
+     * 这个主题范围的中文名（topic 翻译），没起时为空
+     */
+    "name": string;
+
+    /**
      * 这类消息的说明
      */
     "desc": string;
 
     /**
-     * 字段数
+     * 字段数（同范围的几条规则加起来）
      */
     "fields": number;
 }

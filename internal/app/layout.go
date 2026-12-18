@@ -2,6 +2,7 @@ package app
 
 import (
 	"errors"
+	"runtime"
 	"strings"
 )
 
@@ -15,6 +16,17 @@ func (a *App) SaveLayout(l Layout) error {
 // WindowLayout 返回上次记住的窗口和各个面板的大小。为零值的项由使用方补默认值。
 func (a *App) WindowLayout() Layout {
 	return a.store.Settings().Layout
+}
+
+// HardwareAccel 返回内置浏览器要不要用显卡画界面。设置里写过就按写的；没写过时按平台取默认：
+// Windows 上关着——画面由处理器画，启动少占三十多 MB、不占显卡，实测刷新和滚动的帧节奏不变，
+// 只有正在滚动的那几秒处理器多用一些（2026-12-14 用户：启动就占 200MB）；其它平台保持开着，没有在那上面实测过。
+// 主程序在创建窗口之前调用：浏览器的启动参数只在创建时给一次，改了设置要重新打开程序才生效。
+func (a *App) HardwareAccel() bool {
+	if on := a.store.Settings().HwAccel; on != nil {
+		return *on
+	}
+	return runtime.GOOS != "windows"
 }
 
 // ConnectionPassword 返回一个连接保存的密码，没有保存过时返回空串。

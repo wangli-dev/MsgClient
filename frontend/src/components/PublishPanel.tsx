@@ -6,7 +6,7 @@ import { draftOf, errMsg, hexToBytes, setDraft, svc } from '../api'
 import { fmtBytes, fmtDateTime, fmtTime, tryJson } from '../format'
 import { useStore } from '../store'
 import { treeOf } from '../tree'
-import { LAYOUT_DEFAULTS, type PublishRecord, type PublishRequest } from '../types'
+import { LAYOUT_DEFAULTS, isMqttProtocol, type PublishRecord, type PublishRequest } from '../types'
 import { Icon } from './Icon'
 const CodeEditor = lazy(() => import('./CodeEditor').then((m) => ({ default: m.CodeEditor })))
 import { Select, askConfirm, Button, CopyButton, IconButton, useDismiss } from './ui'
@@ -405,9 +405,10 @@ export function PublishPanel({ connId, protocol, live, topicHint, reuse, onClose
               </button>
             ))}
           </div>
-          {protocol === 'mqtt' && (
+          {/* 服务质量和保留标志：走 MQTT 的协议都有，阿里云 MQTT 也算（2026-12-17 用户：aliyun mqtt 的状态展示不全） */}
+          {isMqttProtocol(protocol) && (
             <>
-              <Select className="input input-sm" title="服务质量：0 至多一次，1 至少一次，2 恰好一次" value={qos} onChange={(v) => setQos(Number(v))}>
+              <Select className="input" title="服务质量：0 至多一次，1 至少一次，2 恰好一次" value={qos} onChange={(v) => setQos(Number(v))}>
                 <option value={0}>QoS 0</option>
                 <option value={1}>QoS 1</option>
                 <option value={2}>QoS 2</option>
@@ -419,7 +420,7 @@ export function PublishPanel({ connId, protocol, live, topicHint, reuse, onClose
             </>
           )}
           {protocol === 'ws' && (
-            <Select className="input input-sm" title="帧类型。通用 WebSocket 不支持服务质量和保留标志" value={binary ? '1' : '0'} onChange={(v) => setBinary(v === '1')}>
+            <Select className="input" title="帧类型。通用 WebSocket 不支持服务质量和保留标志" value={binary ? '1' : '0'} onChange={(v) => setBinary(v === '1')}>
               <option value="0">文本帧</option>
               <option value="1">二进制帧</option>
             </Select>

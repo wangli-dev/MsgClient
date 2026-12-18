@@ -27,6 +27,9 @@ type FieldMapping struct {
 	Values map[string]string `json:"values"`         // 原值到翻译的对应
 	Unit   string            `json:"unit,omitempty"` // 数值的单位。只有单位、没有对照表的字段也算一条规则：翻译时原值后面跟着单位
 	Desc   string            `json:"desc,omitempty"` // 这个字段的备注，只给人看（鼠标停上去）
+	// TopicName 是这个主题范围的中文名（topic 翻译），主题树和会话工具栏上显示。
+	// 同一主题范围下每条规则都带着它（逐条编辑里在第一列起的名字）；为空表示不改，沿用规范里原来的。
+	TopicName string `json:"topicName,omitempty"`
 }
 
 // Translator 是编译好的一组翻译规则。没有规则时 Translate 不花任何代价。

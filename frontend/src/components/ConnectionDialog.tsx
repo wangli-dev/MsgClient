@@ -3,7 +3,7 @@ import { useEffect, useState, type ReactNode } from 'react'
 import { errMsg, svc } from '../api'
 import { useStore } from '../store'
 import {
-  COLORS, ICONS, SPEC_ALL, canSubscribe, emptyModbus, kvToText, linesToText, splitProtocols, textToKv, textToLines, tidyWsHeaders, withSerialDefaults,
+  COLORS, ICON_NAMES, ICONS, SPEC_ALL, canSubscribe, defaultName, emptyModbus, isMqttProtocol, kvToText, linesToText, splitProtocols, textToKv, textToLines, tidyWsHeaders, withSerialDefaults,
   type Connection, type KafkaTopic, type KV, type ProbeReport, type Subscription,
 } from '../types'
 import { Icon } from './Icon'
@@ -32,11 +32,20 @@ function testHint(protocol: string): string {
       return '只把串口打开再关上，不收发数据，也不保存上面填的内容。打开串口时有些板子（例如 Arduino）会复位一下。'
     case 'modbus':
       return '只连一次从站、读第一个采集点，不写任何数据，也不保存上面填的内容。'
+    case 'aliyun':
+      return '按阿里云的签名规则算好用户名和密码，连上去握手，再把“订阅”页里填的过滤器发给服务器核对一遍。不发布、不消费，也不保存上面填的内容。'
     case 'mqtt':
       return '逐步连上去握手，最后把“订阅”页里填的过滤器真的发给服务器核对一遍（服务器会拒绝权限不够的订阅），不发布、不消费，也不保存上面填的内容。测试用的是干净会话，断开即销毁。'
     default:
       return '只做连接和握手（Kafka、RocketMQ 再取一次主题清单），不发布、不消费，也不保存上面填的内容。'
   }
+}
+
+/** 取出阿里云接入点里的实例 ID（接入点写成“实例ID.mqtt.aliyuncs.com”），不是这个形式时返回空串。 */
+function aliyunEndpointInstance(broker: string): string {
+  const host = broker.replace(/^[a-z][a-z0-9+.-]*:\/\//i, '').split(/[:/]/)[0] ?? ''
+  const suffix = '.mqtt.aliyuncs.com'
+  return host.toLowerCase().endsWith(suffix) ? host.slice(0, host.length - suffix.length) : ''
 }
 
 /** 打开编辑窗口时整理过通用 WebSocket 的请求头，就说一声整理了什么。 */
@@ -115,7 +124,7 @@ export function ConnectionDialog({ conn, onClose }: { conn: Connection; onClose:
 
   // 只在编辑已有连接时问一次：连接开着才拿得到实际在用的客户端标识，没开着、或者请求失败都保持空
   useEffect(() => {
-    if (!conn.id || conn.protocol !== 'mqtt') return
+    if (!conn.id || !isMqttProtocol(conn.protocol)) return
     let cancelled = false
     svc.Clients(conn.id)
       .then((list) => {
@@ -146,6 +155,16 @@ export function ConnectionDialog({ conn, onClose }: { conn: Connection; onClose:
 
   const set = (patch: Partial<Connection>) => setDraft((d) => ({ ...d, ...patch }))
   const setMqtt = (patch: Partial<Connection['mqtt']>) => setDraft((d) => ({ ...d, mqtt: { ...d.mqtt, ...patch } }))
+  // 阿里云的签名参数：填了之后由程序算用户名和密码（见后端 mqttConfig）
+  const aliyun = draft.mqtt.aliyun ?? null
+  const setAliyun = (patch: Partial<NonNullable<Connection['mqtt']['aliyun']>>) =>
+    setDraft((d) => ({
+      ...d,
+      mqtt: {
+        ...d.mqtt,
+        aliyun: { accessKey: '', instanceId: '', groupId: '', deviceId: '', ...(d.mqtt.aliyun ?? {}), ...patch },
+      },
+    }))
   const setWs = (patch: Partial<Connection['ws']>) => setDraft((d) => ({ ...d, ws: { ...d.ws, ...patch } }))
   const setMqttTls = (patch: Partial<Connection['mqtt']['tls']>) =>
     setDraft((d) => ({ ...d, mqtt: { ...d.mqtt, tls: { ...d.mqtt.tls, ...patch } } }))
@@ -228,11 +247,19 @@ export function ConnectionDialog({ conn, onClose }: { conn: Connection; onClose:
 
   const doSave = async () => {
     setBusy(true)
+    // 新建的连接保存前记下已有的编号：保存后从连接列表里认出刚存进去的那一条，让列表选中它、滚到看得见的位置
+    // （2026-12-16 用户：保存的连接在连接列表找不到——按自定义分组时新连接排在最末尾的“未分组”里，在二十条连接下面）
+    const isNew = !draft.id
+    const before = new Set(useStore.getState().connections.map((c) => c.id))
     try {
       await svc.SaveConnection(build(), password)
       // 把填出来的密码删光再保存，就是不要密码了。没取到已保存的密码时，空框表示不修改
       if (passwordLoaded && password === '' && draft.hasPassword) await svc.ClearPassword(draft.id)
       await refresh()
+      if (isNew) {
+        const added = useStore.getState().connections.find((c) => !before.has(c.id))
+        if (added) useStore.getState().revealConnection(added.id)
+      }
       // 这条连接正开着、用的规范和原来不一样时，桌面端已经按新规范重新翻译了历史消息：让详情和消息列表重新取
       await bumpSpec([draft.id])
       toast(conn.id ? '连接已保存，重新连接后新的设置才会生效' : '连接已保存')
@@ -281,6 +308,34 @@ export function ConnectionDialog({ conn, onClose }: { conn: Connection; onClose:
     )
   }
 
+  /** 密码那一格（阿里云那一页里放的是 AccessKey Secret）：眼睛按钮和“已保存”的说明。 */
+  const passwordField = (label: string): ReactNode => (
+    <Field
+      label={label}
+      hint={!draft.hasPassword ? undefined : passwordLoaded ? (password === '' ? '已清空，保存后不再保存密码' : '已保存，可以直接改') : '已保存，留空则不修改'}
+    >
+      <div className="input-group">
+        <input
+          className="input"
+          type={showPassword ? 'text' : 'password'}
+          autoComplete="new-password"
+          spellCheck={false}
+          value={password}
+          onChange={(e) => setPassword(e.target.value)}
+        />
+        <IconButton icon={showPassword ? 'eyeOff' : 'eye'} title={showPassword ? '隐藏密码' : '显示密码'} disabled={password === ''} onClick={() => setShowPassword((v) => !v)} />
+      </div>
+    </Field>
+  )
+
+  /** 换协议：换成阿里云时把签名参数补上一份空的，表单里才有东西可以填。 */
+  const changeProtocol = (v: string) =>
+    setDraft((d) => ({
+      ...d,
+      protocol: v,
+      mqtt: v === 'aliyun' && !d.mqtt.aliyun ? { ...d.mqtt, aliyun: { accessKey: '', instanceId: '', groupId: '', deviceId: '' } } : d.mqtt,
+    }))
+
   /** 账号、密码和清除密码的那几项，各协议都用，密码放在同一个状态里。labels 是这两个框的名字，默认是“用户名”“密码”。 */
   const authFields = (username: string, onUser: (v: string) => void, labels: [string, string] = ['用户名', '密码']): ReactNode => (
     <>
@@ -288,22 +343,7 @@ export function ConnectionDialog({ conn, onClose }: { conn: Connection; onClose:
         <Field label={labels[0]} hint="可空">
           <input className="input" autoComplete="off" value={username} onChange={(e) => onUser(e.target.value)} />
         </Field>
-        <Field
-          label={labels[1]}
-          hint={!draft.hasPassword ? undefined : passwordLoaded ? (password === '' ? '已清空，保存后不再保存密码' : '已保存，可以直接改') : '已保存，留空则不修改'}
-        >
-          <div className="input-group">
-            <input
-              className="input"
-              type={showPassword ? 'text' : 'password'}
-              autoComplete="new-password"
-              spellCheck={false}
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-            />
-            <IconButton icon={showPassword ? 'eyeOff' : 'eye'} title={showPassword ? '隐藏密码' : '显示密码'} disabled={password === ''} onClick={() => setShowPassword((v) => !v)} />
-          </div>
-        </Field>
+        {passwordField(labels[1])}
       </div>
       {draft.hasPassword && (
         <div className="row">
@@ -357,13 +397,22 @@ export function ConnectionDialog({ conn, onClose }: { conn: Connection; onClose:
       <div className="dialog-page">
         {tab === 'basic' && (
           <>
-            <div className="grid-2">
-              <Field label="名称">
-                <input className="input" autoFocus value={draft.name} placeholder="例如：测试环境" onChange={(e) => set({ name: e.target.value })} />
+            {/* 名称、类型、图标、颜色排成一行（2026-12-16 用户：图标颜色改成下拉放到名称后面，界面紧凑一点）。
+                图标原来是一排 8 个按钮、颜色另起一行，占了两三行的高度 */}
+            <div className="conn-head">
+              <Field label="名称" hint="留空自动命名">
+                <input
+                  className="input"
+                  autoFocus
+                  value={draft.name}
+                  placeholder={`留空就叫做“${defaultName(draft.protocol)}”`}
+                  onChange={(e) => set({ name: e.target.value })}
+                />
               </Field>
               <Field label="类型">
-                <Select className="input" value={draft.protocol} onChange={(v) => set({ protocol: v })}>
+                <Select className="input" value={draft.protocol} onChange={changeProtocol}>
                   <option value="mqtt">MQTT</option>
+                  <option value="aliyun">阿里云 MQTT</option>
                   <option value="ws">通用 WebSocket</option>
                   <option value="kafka">Kafka</option>
                   <option value="redis">Redis</option>
@@ -373,27 +422,44 @@ export function ConnectionDialog({ conn, onClose }: { conn: Connection; onClose:
                   <option value="modbus">Modbus</option>
                 </Select>
               </Field>
-            </div>
-            <div className="icon-row">
-              <span className="field-label">图标</span>
-              <span className="icon-picker">
-                {ICONS.map((ic) => (
-                  <button key={ic} type="button" className={`icon-opt${draft.icon === ic ? ' is-active' : ''}`} title={ic} onClick={() => set({ icon: ic })}>
-                    <Icon name={ic} size={17} />
-                  </button>
-                ))}
-              </span>
-              <span className="field-label">颜色</span>
-              <span className="color-select">
-                <i className="color-dot" style={{ background: draft.color }} />
-                <Select className="input input-sm" value={draft.color} onChange={(v) => set({ color: v })}>
-                  {COLORS.map((c) => (
-                    <option key={c.value} value={c.value}>
-                      {c.name}
+              <Field label="图标">
+                <Select className="input conn-look" value={draft.icon} onChange={(v) => set({ icon: v })} title="连接的图标">
+                  {ICONS.map((ic) => (
+                    <option key={ic} value={ic}>
+                      <span className="conn-look-label">
+                        <Icon name={ic} size={14} />
+                        {ICON_NAMES[ic] ?? ic}
+                      </span>
                     </option>
                   ))}
                 </Select>
-              </span>
+              </Field>
+              <Field label="颜色">
+                <Select className="input conn-look" value={draft.color} onChange={(v) => set({ color: v })} title="图标的颜色">
+                  {COLORS.map((c) => (
+                    <option key={c.value} value={c.value}>
+                      <span className="conn-look-label">
+                        <i className="color-dot" style={{ background: c.value }} />
+                        {c.name}
+                      </span>
+                    </option>
+                  ))}
+                </Select>
+              </Field>
+              {/* 分组原来在下面单独占半行，右边空着；挪到这一行来（2026-12-17 用户：分组位置上挪）。
+                  在连接列表里用拖动或者右键也能调整 */}
+              <Field label="分组" hint="连接列表按自定义分组显示时用。在连接列表里用拖动或者右键也能调整">
+                <Select className="input" value={draft.group ?? ''} onChange={(v) => set({ group: v })}>
+                  <option value="">不分组</option>
+                  {groups.map((g) => (
+                    <option key={g} value={g}>
+                      {g}
+                    </option>
+                  ))}
+                  {/* 这个连接所在的分组已经被删掉了，选项里也要有它，否则下拉框显示不出来 */}
+                  {draft.group && !groups.includes(draft.group) && <option value={draft.group}>{draft.group}</option>}
+                </Select>
+              </Field>
             </div>
 
             {draft.protocol === 'redis' ? (
@@ -406,6 +472,67 @@ export function ConnectionDialog({ conn, onClose }: { conn: Connection; onClose:
               <SerialForm value={draft.serial} onChange={setSerial} />
             ) : draft.protocol === 'modbus' ? (
               <ModbusForm value={draft.modbus} onChange={setModbus} />
+            ) : draft.protocol === 'aliyun' ? (
+              <>
+                {/* 阿里云云消息队列 MQTT 单独一页（2026-12-16 用户：aliyun 的单独做一个协议页面）：
+                    用户名和密码由程序按签名规则自动算，这一页只问阿里云控制台里能直接看到的几项 */}
+                <Field label="接入点" hint="实例的接入点地址和端口，在阿里云控制台实例详情的“接入点”里，例如 post-cn-xxx.mqtt.aliyuncs.com:1883">
+                  <input
+                    className="input mono"
+                    value={draft.mqtt.broker}
+                    placeholder="post-cn-xxx.mqtt.aliyuncs.com:1883"
+                    onChange={(e) => {
+                    const v = e.target.value.trim()
+                    setMqtt({ broker: v })
+                    // 阿里云的接入点就是“实例ID.mqtt.aliyuncs.com”：实例 ID 还空着时直接按接入点填上，免得手抄错一位
+                    // （2026-12-16 用户把实例 ID 末尾抄成了 03，接入点里是 01，服务器直接拒绝握手）
+                    const inst = aliyunEndpointInstance(v)
+                    if (inst !== '' && !aliyun?.instanceId) setAliyun({ instanceId: inst })
+                  }}
+                  />
+                </Field>
+                <div className="grid-2">
+                  <Field label="实例 ID" hint="实例的 ID，例如 post-cn-xxx；要和接入点属于同一个实例">
+                    <input className="input mono" autoComplete="off" value={aliyun?.instanceId ?? ''} placeholder="post-cn-xxx" onChange={(e) => setAliyun({ instanceId: e.target.value.trim() })} />
+                  </Field>
+                  <Field label="Group ID" hint="这个连接所在的 Group ID，例如 GID_xxx。要先在阿里云控制台这个实例下创建好，否则连接被拒">
+                    <input className="input mono" autoComplete="off" value={aliyun?.groupId ?? ''} placeholder="GID_xxx" onChange={(e) => setAliyun({ groupId: e.target.value.trim() })} />
+                  </Field>
+                  <Field label="设备 ID" hint="同一个 Group ID 下面用它区分不同的客户端，例如 svr。两个连接用同一个会被互踢">
+                    <input className="input mono" autoComplete="off" value={aliyun?.deviceId ?? ''} placeholder="svr" onChange={(e) => setAliyun({ deviceId: e.target.value.trim() })} />
+                  </Field>
+                  <Field label="心跳（秒）">
+                    <input className="input" type="number" min={0} value={draft.mqtt.keepAlive} onChange={(e) => setMqtt({ keepAlive: Number(e.target.value) })} />
+                  </Field>
+                </div>
+                <div className="grid-2">
+                  <Field label="AccessKey ID" hint="阿里云账号的 AccessKey ID，在控制台“访问控制”的 AccessKey 管理里">
+                    <input className="input mono" autoComplete="off" value={aliyun?.accessKey ?? ''} placeholder="LTAI…" onChange={(e) => setAliyun({ accessKey: e.target.value.trim() })} />
+                  </Field>
+                  {passwordField('AccessKey Secret')}
+                </div>
+                {draft.hasPassword && (
+                  <div className="row">
+                    <Button icon="broom" onClick={() => void doClearPassword()}>
+                      清除已保存的 Secret
+                    </Button>
+                  </div>
+                )}
+                <div className="row">
+                  <label className="check" title="勾上：断开后服务器丢弃这个会话，订阅和没送达的消息都没了。阿里云的连接一般都勾着">
+                    <input type="checkbox" checked={draft.mqtt.cleanSession} onChange={(e) => setMqtt({ cleanSession: e.target.checked })} />
+                    干净会话
+                  </label>
+                </div>
+                <div className="aliyun-note muted small">
+                  用户名和密码由程序按阿里云的签名规则自动计算，客户端标识是{' '}
+                  <span className="mono">
+                    {aliyun?.groupId || 'Group ID'}@@@{aliyun?.deviceId || '设备 ID'}
+                  </span>{' '}
+                  ，按 MQTT 5.0 连接，这几项不用手填。测试报“未授权连接”时依次检查：Group ID 有没有在这个实例下创建；实例 ID
+                  和接入点是不是同一个实例；这组 AccessKey 有没有这个实例的权限（RAM 子账号要先授权）。
+                </div>
+              </>
             ) : draft.protocol === 'kafka' ? (
               <>
                 <Field label="Broker 地址" hint="一行一个，只写主机名时用 9092 端口">
@@ -550,22 +677,6 @@ export function ConnectionDialog({ conn, onClose }: { conn: Connection; onClose:
               </>
             )}
 
-            <div className="grid-2">
-              <Field label="分组" hint="连接列表按自定义分组显示时用">
-                <Select className="input" value={draft.group ?? ''} onChange={(v) => set({ group: v })}>
-                  <option value="">不分组</option>
-                  {groups.map((g) => (
-                    <option key={g} value={g}>
-                      {g}
-                    </option>
-                  ))}
-                  {/* 这个连接所在的分组已经被删掉了，选项里也要有它，否则下拉框显示不出来 */}
-                  {draft.group && !groups.includes(draft.group) && <option value={draft.group}>{draft.group}</option>}
-                </Select>
-              </Field>
-            </div>
-            <div className="muted small dialog-note">分组可以在连接列表里用拖动或者右键来调整。</div>
-
             {/* 翻译规范是全局的，按主题匹配：默认全部规范都生效；也可以只给这条连接挑其中几份（2026-12-10 用户：一个连接可以同时用多种规范） */}
             <Field label="翻译规范" hint="全局的规范库，按主题匹配：消息的主题落在哪份规范的范围里，就用哪份翻译。默认全部生效，也可以只给这条连接挑几份">
               <div className="field-picks spec-picks">
@@ -586,38 +697,6 @@ export function ConnectionDialog({ conn, onClose }: { conn: Connection; onClose:
               </div>
               {specList.length === 0 && <div className="muted small">还没有导入翻译规范。顶栏的“翻译规范”按钮可以导入：把协议文档交给 AI 生成规范，所有连接都生效。</div>}
             </Field>
-
-            <div className="test-box">
-              <div className="row">
-                <Button icon="bolt" disabled={busy} onClick={() => void doTest()}>
-                  测试连接
-                </Button>
-                <span className="muted">{testHint(draft.protocol)}</span>
-              </div>
-              {report && (
-                <div className={`test-report ${report.ok ? 'ok' : 'bad'}`}>
-                  {/* 图标在左，右边一列放说明和耗时：说明再长也是在它自己那一列里折行，不会把图标和耗时挤到别的行去 */}
-                  <div className="test-summary">
-                    <span className="test-summary-icon">{report.ok ? <StateBadge state="connected" /> : <Icon name="close" size={14} />}</span>
-                    <div className="test-summary-text">
-                      <b>{report.message}</b>
-                      <span className="muted">共 {report.millis} 毫秒</span>
-                    </div>
-                  </div>
-                  <table className="test-steps">
-                    <tbody>
-                      {(report.steps ?? []).map((s) => (
-                        <tr key={s.name} className={s.ok ? '' : 'bad'}>
-                          <td className="step-name">{s.name}</td>
-                          <td className="step-ms">{s.ok ? `${s.millis} ms` : '失败'}</td>
-                          <td className={s.ok ? 'muted' : 'err-text'}>{s.ok ? s.detail : s.err}</td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              )}
-            </div>
           </>
         )}
 
@@ -739,7 +818,7 @@ export function ConnectionDialog({ conn, onClose }: { conn: Connection; onClose:
 
         {tab === 'advanced' && (
           <>
-            {draft.protocol === 'ws' || draft.protocol === 'mqtt' ? (
+            {draft.protocol === 'ws' || isMqttProtocol(draft.protocol) ? (
               <>
                 <div className="section-title">TLS</div>
                 {draft.protocol === 'ws' ? tlsFields('ws') : tlsFields('mqtt')}
@@ -754,8 +833,43 @@ export function ConnectionDialog({ conn, onClose }: { conn: Connection; onClose:
       </div>
 
       <div className="dialog-foot">
+        {/* “测试连接”原来在“基本”页的最底下，页面一长要滚到底才找得到；挪到最底下这一行，四个页签上都能点
+            （2026-12-17 用户）。结果就显示在这一行的上面，不管停在哪一页都看得见 */}
+        {report && (
+          <div className="test-box">
+            <div className={`test-report ${report.ok ? 'ok' : 'bad'}`}>
+              {/* 图标在左，右边一列放说明和耗时：说明再长也是在它自己那一列里折行，不会把图标和耗时挤到别的行去 */}
+              <div className="test-summary">
+                <span className="test-summary-icon">{report.ok ? <StateBadge state="connected" /> : <Icon name="close" size={14} />}</span>
+                <div className="test-summary-text">
+                  <b>{report.message}</b>
+                  <span className="muted">共 {report.millis} 毫秒</span>
+                </div>
+              </div>
+              <table className="test-steps">
+                <tbody>
+                  {(report.steps ?? []).map((s) => (
+                    <tr key={s.name} className={s.ok ? '' : 'bad'}>
+                      <td className="step-name">{s.name}</td>
+                      <td className="step-ms">{s.ok ? `${s.millis} ms` : '失败'}</td>
+                      <td className={s.ok ? 'muted' : 'err-text'}>{s.ok ? s.detail : s.err}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        )}
+        <Button icon="bolt" disabled={busy} onClick={() => void doTest()}>
+          测试连接
+        </Button>
+        {/* 说明原来是一整段跟在按钮后面（截图里挤成四行、把按钮顶到左边）。收成一个问号，悬停看全文（2026-12-16 用户） */}
+        <span className="field-hint is-tip" title={testHint(draft.protocol)} role="note" aria-label="测试连接做了什么">
+          ?
+        </span>
         <Button onClick={onClose}>取消</Button>
-        <Button kind="primary" disabled={busy || draft.name.trim() === ''} onClick={() => void doSave()}>
+        {/* 名称留空也能保存：桌面端按协议给一个默认名称（2026-12-16 用户：没填名称不让保存，下次还得填一遍） */}
+        <Button kind="primary" disabled={busy} onClick={() => void doSave()}>
           保存
         </Button>
       </div>

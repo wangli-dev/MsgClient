@@ -1,5 +1,5 @@
 // 程序的主界面：顶栏（兼作窗口的标题栏、页签在这里），下面是一个页签都没打开时的连接列表页，或者当前页签的会话页面。
-import { Suspense, lazy, useEffect } from 'react'
+import { Suspense, lazy, useEffect, useState } from 'react'
 import { Events, System, Window } from '@wailsio/runtime'
 import { CaptionButtons } from './components/CaptionButtons'
 import { PanelBoundary } from './components/ui'
@@ -11,11 +11,13 @@ import { SessionView } from './components/SessionView'
 const SpecDialog = lazy(() => import('./components/SpecDialog').then((m) => ({ default: m.SpecDialog })))
 import { ConnHoverCard } from './components/ConnectionList'
 import { Icon } from './components/Icon'
-import { ConfirmHost, HoverCard, IconButton, useHoverAnchor } from './components/ui'
+import { askConfirm, ConfirmHost, HoverCard, IconButton, useHoverAnchor } from './components/ui'
 import { fmtBytes, fmtNum, fmtRate } from './format'
+import { svc } from './api'
 import { focusSearch } from './search'
-import { useStore } from './store'
+import { useStore, useUiInterval } from './store'
 import type { Connection, Layout } from './types'
+import { aliyunUser } from './types'
 
 /** App 是整个界面。 */
 export default function App() {
@@ -216,6 +218,9 @@ function connUser(c: Connection): string {
   switch (c.protocol) {
     case 'mqtt':
       return c.mqtt?.username ?? ''
+    case 'aliyun':
+      // 阿里云的用户名是按签名规则算出来的（Signature|AccessKey ID|实例 ID），连接里没有存这一项
+      return aliyunUser(c)
     case 'kafka':
       return c.kafka?.username ?? ''
     case 'redis':
@@ -234,6 +239,9 @@ function connUser(c: Connection): string {
 function connAddr(c: Connection): string {
   switch (c.protocol) {
     case 'mqtt':
+      return c.mqtt?.broker ?? ''
+    case 'aliyun':
+      // 阿里云的连接和 MQTT 存在同一个地方；原来漏了这一种，状态栏上协议名后面是空的（2026-12-17 用户：状态展示不全）
       return c.mqtt?.broker ?? ''
     case 'ws':
       return c.ws?.url ?? ''
@@ -298,6 +306,78 @@ function StatusBar() {
           {info.error}
         </span>
       )}
+      <UiMemoryItem />
     </div>
+  )
+}
+
+/** UiMemoryItem 是状态栏最右边的“界面内存 + 重载界面”：界面（WebView2）的内存随界面干活慢慢涨，
+ *  这里显示现在多少、给一个随时可点的“重载界面”把内存放掉（打开的页签和选中的主题会恢复）。
+ *  窗口在后台时这里也写一句刷新已放慢/暂停（2026-12-15 用户：内存持续增长、给一个重启界面的按钮；后台自动优化内存）。 */
+function UiMemoryItem() {
+  const cadence = useStore((s) => s.uiCadence)
+  const reloadUi = useStore((s) => s.reloadUi)
+  const [mb, setMb] = useState(0)
+  // 每 5 秒取一次；窗口在后台时跟着停（见 store 的 UiCadence）
+  const every = useUiInterval(5000)
+  useEffect(() => {
+    if (every === 0) return
+    let stopped = false
+    const load = () => {
+      void svc
+        .UiMemoryMB()
+        .then(([m, ok]) => {
+          if (!stopped && ok) setMb(m)
+        })
+        .catch(() => undefined)
+    }
+    load()
+    const timer = window.setInterval(load, every)
+    return () => {
+      stopped = true
+      window.clearInterval(timer)
+    }
+  }, [every])
+  const reload = async () => {
+    const ok = await askConfirm({
+      title: '重载界面',
+      body: <>重载界面释放内存？打开的页签和每个页签选中的主题会恢复，正在收的消息不受影响；弹框里没保存的内容会丢。</>,
+      ok: '重载',
+    })
+    if (ok) await reloadUi()
+  }
+  /** 释放内存：把界面各进程的工作集清掉（换出到页面文件），不重建页面、不丢任何现场。
+   *  切走看别的窗口时程序自己也会做（见 SetUiCadence）；这里是给“现在就想腾一点”的人一个按钮。 */
+  const trim = async () => {
+    try {
+      await svc.TrimUiMemory()
+      // 清完立刻重新量一次，数字当场掉下来
+      window.setTimeout(() => void svc.UiMemoryMB().then(([m, ok]) => ok && setMb(m)).catch(() => undefined), 400)
+    } catch {
+      // 量不成就算了，下次定时器还会再量
+    }
+  }
+  const bg = cadence === 'slow' ? '刷新已放慢' : cadence === 'paused' ? '刷新已暂停' : ''
+  return (
+    <span className="statusbar-mem">
+      {bg && (
+        <span className="statusbar-item statusbar-bg" title="窗口不在前台：界面不再频繁取数和重画，各进程的工作集也已经清掉，内存不再随消息增长。点一下窗口回到前台就恢复，停着的这段时间的消息也会补回来">
+          {bg}
+        </span>
+      )}
+      {mb > 0 && (
+        <span className="statusbar-item" title="界面进程（WebView2 各进程）现在占用的内存，专用工作集口径，和任务管理器一致">
+          界面 {Math.round(mb)} MB
+        </span>
+      )}
+      <button type="button" className="statusbar-reload" title="释放内存：把界面各进程的工作集换出到页面文件，内存当场降下来。不重建页面、不丢现场，回到界面时缺的页自己读回来" onClick={() => void trim()}>
+        <Icon name="broom" size={11} />
+        释放内存
+      </button>
+      <button type="button" className="statusbar-reload" title="重载界面：重新建一次页面，内存回到刚启动时的大小；打开的页签和选中的主题会恢复，正在收的消息不受影响" onClick={() => void reload()}>
+        <Icon name="refresh" size={11} />
+        重载界面
+      </button>
+    </span>
   )
 }

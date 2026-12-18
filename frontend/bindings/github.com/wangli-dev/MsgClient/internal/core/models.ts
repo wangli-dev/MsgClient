@@ -103,6 +103,12 @@ export interface FieldMapping {
      * 这个字段的备注，只给人看（鼠标停上去）
      */
     "desc"?: string;
+
+    /**
+     * TopicName 是这个主题范围的中文名（topic 翻译），主题树和会话工具栏上显示。
+     * 同一主题范围下每条规则都带着它（逐条编辑里在第一列起的名字）；为空表示不改，沿用规范里原来的。
+     */
+    "topicName"?: string;
 }
 
 /**
@@ -389,9 +395,14 @@ export interface TopicSpec {
     "fields": { [_ in string]?: TransField } | null;
 
     /**
-     * Specs 是用到的规范各叫什么（按先后）。同一个字段在几份规范里都有时，排在后面的那份为准
+     * Specs 是用到的规范各叫什么（按先后）。同一个字段在几份规范里都有时并成一份，同一个原值以排在后面的为准
      */
     "specs"?: string[] | null;
+
+    /**
+     * TopicName 是这个主题的中文名（topic 翻译）：匹配的规则里起了名字的，排在后面的为准；都没有起名字时为空
+     */
+    "topicName"?: string;
 }
 
 /**

@@ -66,8 +66,8 @@ func dialV5(parent context.Context, cfg Config, ev adapter.Events) (adapter.Sess
 	}
 	// 这几个是嵌入的底层客户端配置里的字段，单独赋值
 	cc.ClientID = cfg.ClientID
-	cc.ConnectUsername = cfg.Username
-	cc.ConnectPassword = cfg.Password
+	// 阿里云签名鉴权的密码和客户端标识绑定：按实际使用的客户端标识现算（见 auth）
+	cc.ConnectUsername, cc.ConnectPassword = auth(cfg, cfg.ClientID)
 	cc.Router = paho.NewStandardRouter()
 	// 收消息的回调必须写进连接配置里。这个版本的库在连接建立后再登记回调，
 	// 登记早了会丢、重连后也不保证还在；写进配置则每次新建底层连接都会带上。

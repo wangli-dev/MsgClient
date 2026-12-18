@@ -158,17 +158,24 @@ func (a *App) SaveConnection(conn Connection, password string) error {
 	if conn.ID == "" {
 		conn.ID = newID(6)
 	}
+	// 名称留空也能保存：按协议给一个默认名称（2026-12-16 用户：没填名称不让保存，下次还得填一遍）
 	conn.Name = strings.TrimSpace(conn.Name)
-	if conn.Name == "" {
-		return fmt.Errorf("请填写连接名称")
-	}
 	if conn.Protocol == "" {
 		conn.Protocol = ProtocolMQTT
 	}
+	if conn.Name == "" {
+		conn.Name = defaultName(conn.Protocol)
+	}
 	switch conn.Protocol {
-	case ProtocolMQTT:
+	case ProtocolMQTT, ProtocolAliyun:
 		if _, _, err := mqtt.ParseBroker(conn.MQTT.Broker); err != nil {
 			return err
+		}
+		if conn.Protocol == ProtocolAliyun {
+			a := conn.MQTT.Aliyun
+			if a == nil || a.AccessKey == "" || a.InstanceID == "" {
+				return fmt.Errorf("阿里云 MQTT 要填 AccessKey ID 和实例 ID")
+			}
 		}
 	case ProtocolWS:
 		if _, _, err := ws.ParseURL(conn.WS.URL); err != nil {
@@ -267,18 +274,7 @@ func (a *App) DeleteConnection(id string) error {
 		return err
 	}
 	a.history.Clear(id)
-	// 这个连接按主题记的内容字段过滤也跟着删掉，不然设置里越攒越多，还会在“其他主题设过的”里提示一个不存在的连接
-	st := a.store.Settings()
-	kept := make([]MsgFieldRule, 0, len(st.MsgRules))
-	for _, r := range st.MsgRules {
-		if r.Conn != id {
-			kept = append(kept, r)
-		}
-	}
-	if len(kept) != len(st.MsgRules) {
-		st.MsgRules = kept
-		_ = a.store.SaveSettings(st)
-	}
+	// 内容字段的过滤规则是全局的，不跟着连接走，删连接不动它们
 	go trimMemory()
 	return nil
 }
@@ -433,7 +429,21 @@ func probeConnection(ctx context.Context, c Connection, password string) adapter
 			cfg.Subs = append(cfg.Subs, mqtt.SubProbe{Filter: f, QoS: sub.QoS})
 		}
 	}
-	return mqtt.Probe(ctx, cfg)
+	rep := mqtt.Probe(ctx, cfg)
+	// 阿里云连不上时分两种情况把该查的项写出来（2026-12-16 用户：阿里云连不上）。
+	// 握手就被拒：“未授权连接”“用户名或密码错误”通常不是密码抄错了，而是 Group ID 没在实例下建、实例 ID 和接入点
+	// 不是同一个实例、或者这组 AccessKey 没有实例的权限。握手通过、订阅被拒：签名和连接都没问题，是服务器没给这个
+	// 主题的订阅权限（实测原因码 135）
+	if c.Protocol == ProtocolAliyun && !rep.OK {
+		msg := rep.Message
+		switch {
+		case strings.Contains(msg, "握手失败") && (strings.Contains(msg, "未授权") || strings.Contains(msg, "用户名或密码")):
+			rep.Message += "。请依次检查：① Group ID 已在阿里云控制台这个实例下创建；② 实例 ID 和接入点属于同一个实例；③ 这组 AccessKey 有这个实例的权限（RAM 子账号要先授权）"
+		case strings.Contains(msg, "订阅") && strings.Contains(msg, "未授权"):
+			rep.Message += "。连接和签名已经通过，是服务器没有给这个主题的订阅权限：请确认这组 AccessKey 对这个 Group ID 有订阅权限（RAM 子账号要先授权）；实例如果用的是「一机一密」或「自定义鉴权」，要换成对应的设备密钥"
+		}
+	}
+	return rep
 }
 
 // ---------- 设置 ----------
@@ -453,10 +463,10 @@ func (a *App) SaveSettings(st Settings) error {
 	return nil
 }
 
-// applyLive 让各主题的频率统计和“实时动态展示”的开关对上：那一项关着时统计一律关（后台不再每秒算），
-// 打开时按“频率”那项自己的设置来。
+// applyLive 让各主题的频率统计跟着“频率”那项自己的设置走：关着时后台不再每秒算。
+// 频率默认关，要看再打开（2026-12-13 用户：原来的“实时动态展示”总开关作用不大，去掉了，频率独立控制）。
 func (a *App) applyLive() {
-	want := a.store.Settings().TreeRates && a.store.Settings().LiveShow
+	want := a.store.Settings().TreeRates
 	a.mu.Lock()
 	all := make([]*session, 0, len(a.sessions))
 	for _, s := range a.sessions {
@@ -613,7 +623,7 @@ func (a *App) Subscribe(id, filter string, qos byte) error {
 	if !ok {
 		return fmt.Errorf("连接还没有建立")
 	}
-	if s.conn.Protocol == ProtocolMQTT {
+	if isMQTT(s.conn.Protocol) {
 		// MQTT 只发真正需要的订阅：新加的这个要是已经被别的订阅覆盖，就不再重复发（见 subs.go）
 		changes, failed, err := s.syncSubs(sess, conn.Subscriptions, s.listeningClientEvents())
 		s.logSubChanges(changes)
@@ -678,7 +688,7 @@ func (a *App) Unsubscribe(id, filter string) error {
 		// 以前这里报错，界面上看着像“删不掉”。
 		return nil
 	}
-	if s.conn.Protocol == ProtocolMQTT {
+	if isMQTT(s.conn.Protocol) {
 		// MQTT 退掉一个订阅之后，原来被它覆盖着的订阅要补上（见 subs.go）
 		wasSent := s.subWasSent(filter)
 		changes, failed, _ := s.syncSubs(sess, conn.Subscriptions, s.listeningClientEvents())
@@ -833,7 +843,8 @@ func (a *App) ClearMessages(id string) error {
 	}
 	conn, _ := a.store.Get(id)
 	if keepHistory(&conn) {
-		if _, err := a.attachHistory(s, conn); err != nil {
+		// 刚清空过，不要再把内存里的补写回去
+		if _, err := a.attachHistoryFill(s, conn, false); err != nil {
 			s.log(LogConnect, LogWarn, "重新开始本地历史存盘失败："+err.Error())
 		}
 	}

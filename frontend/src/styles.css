@@ -45,8 +45,11 @@
   --diff-del: rgba(239, 68, 68, 0.18);
   --shadow: 0 12px 32px rgba(0, 0, 0, 0.5);
   --zebra: rgba(255, 255, 255, 0.04);
-  /* 消息列表的斑马纹比别处深一点，一行一行才分得清。深色底上用中性色，浅色底上带一点强调色 */
-  --msg-zebra: rgba(255, 255, 255, 0.07);
+  /* 消息列表的斑马纹比别处深一点，一行一行才分得清。深色底上用中性色，浅色底上带一点强调色。
+     2026-12-15 用户：7% 看不出来，加到 9%（内容块不再单独铺底色，整行都是这一层） */
+  --msg-zebra: rgba(255, 255, 255, 0.09);
+  /* 消息内容块原来单独铺一层底色（--msg-block/--msg-block-odd），2026-12-15 用户要求主题和内容用同一个背景，
+     内容块不再上色、由整行的斑马纹铺满，这两个变量已经不用了 */
   --msg-time: #a8b2c0;
   /* 消息内容的颜色：比正文色暗两档的灰白。纯白的大段内容在深色底上太刺眼（用户 2026-12-09 说“有点苍白”） */
   --msg-text: #c4ccd6;
@@ -88,7 +91,8 @@
   --diff-del: rgba(220, 38, 38, 0.14);
   --shadow: 0 12px 32px rgba(0, 0, 0, 0.2);
   --zebra: rgba(0, 0, 0, 0.04);
-  --msg-zebra: rgb(var(--accent-rgb) / 0.07);
+  --msg-zebra: rgb(var(--accent-rgb) / 0.1);
+  /* 内容块不再单独铺底色（2026-12-15 用户：主题和内容用同一个背景），整行由 --msg-zebra 铺满 */
   --msg-time: #556070;
   /* 浅色底上消息内容用略柔的深灰，纯黑看着发硬 */
   --msg-text: #2a313b;
@@ -254,6 +258,13 @@ body {
   user-select: none;
 }
 
+/* 窗口最大化时四条边都拉不动（这时系统不处理边缘的拖动），可是运行库照样在鼠标离窗口边缘 5 像素时把鼠标换成缩放的双向箭头，
+   看着像那条边能拖（2026-12-15 用户：最大化后底边的白线还支持拖拽，但实际不能拖）。运行库写的是 body 的内联样式，
+   这里用 !important 盖掉；没最大化时没有这个属性，照常显示缩放的光标。见 useMaximised */
+:root[data-maximised] body {
+  cursor: default !important;
+}
+
 :root,
 :root[data-theme='dark'] {
   --canvas: #0f1216;
@@ -380,11 +391,13 @@ pre {
 .topbar {
   --wails-draggable: drag;
   flex: none;
-  height: 44px;
+  /* 高度从 44 收到 38（2026-12-16 用户：窗口顶部工具栏紧凑一点）：页签和图标按钮跟着小一号，
+     窗口按钮（38×28）留着原来的尺寸——用户对它提过四次，别再改 */
+  height: 38px;
   display: flex;
   align-items: center;
-  gap: 6px;
-  padding: 0 10px;
+  gap: 4px;
+  padding: 0 8px;
 }
 
 .topbar > * {
@@ -840,6 +853,29 @@ select.input:focus {
   color: var(--fg-2);
 }
 
+/* 长说明收成一个问号小标（2026-12-16 用户：这个页面优化下）：悬停看全文，
+   标签不会再被一大段说明挤成三行、把下面的控件压矮 */
+.field-hint.is-tip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 13px;
+  height: 13px;
+  margin-left: 5px;
+  border: 1px solid var(--line);
+  border-radius: 50%;
+  font-size: calc(9.5px * var(--font-scale));
+  line-height: 1;
+  color: var(--fg-2);
+  cursor: help;
+  vertical-align: 1px;
+}
+
+.field-hint.is-tip:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
 .field .input {
   width: 100%;
 }
@@ -1258,6 +1294,59 @@ select.input:focus {
   align-self: center;
 }
 
+/* 新建连接的第一行：名称、类型、图标、颜色挨着排（2026-12-16 用户：图标颜色改成下拉放到名称后面，界面紧凑一点）。
+   图标和颜色原来是单独一行（8 个图标按钮 + 颜色下拉），占两三行；现在各是一个下拉，名称占剩下的宽度 */
+.conn-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin-bottom: 10px;
+  flex-wrap: wrap;
+}
+
+.conn-head > .field {
+  flex: 1 1 200px;
+  margin-bottom: 0;
+  min-width: 0;
+}
+
+.conn-head > .field:nth-child(2) {
+  flex: 0 0 132px;
+}
+
+.conn-head > .field:nth-child(3) {
+  flex: 0 0 96px;
+}
+
+.conn-head > .field:nth-child(4) {
+  flex: 0 0 84px;
+}
+
+/* 第五个是分组：原来在下面单独占半行，挪到这一行（2026-12-17 用户：分组位置上挪） */
+.conn-head > .field:nth-child(5) {
+  flex: 0 0 128px;
+}
+
+/* 图标、颜色下拉的按钮：不放左侧的内边距，图标和颜色点紧挨着名字 */
+.conn-look.select-btn {
+  padding-left: 9px;
+  padding-right: 6px;
+}
+
+.conn-look-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.aliyun-note {
+  line-height: 1.6;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--bg-2);
+}
+
 .icon-row {
   display: flex;
   align-items: center;
@@ -1332,8 +1421,13 @@ select.input:focus {
   line-height: 1.5;
 }
 
+/* “测试连接”的结果放在编辑窗口最底下那一行（2026-12-17 用户：测试连接按钮放到最底部那一行）：
+   单独占满一行、在这一行的按钮上面，结果长时它自己滚动，不把按钮挤出窗口 */
 .test-box {
-  margin-top: 14px;
+  flex: 1 0 100%;
+  min-width: 0;
+  max-height: min(320px, 38vh);
+  overflow: auto;
   padding: 10px;
   border: 1px solid var(--line);
   border-radius: 10px;
@@ -1341,7 +1435,13 @@ select.input:focus {
 }
 
 .test-report {
-  margin-top: 8px;
+  margin-top: 0;
+}
+
+/* 最底下那一行里“测试连接”旁边的问号：和按钮垂直居中，不被拉高 */
+.dialog-foot > .field-hint {
+  flex: none;
+  align-self: center;
 }
 
 .test-summary {
@@ -1960,9 +2060,9 @@ select.input:focus {
 /* 页签右边的加号：新建一个空白页签 */
 .tab-add {
   flex: none;
-  width: 26px;
-  height: 26px;
-  margin-left: 4px;
+  width: 22px;
+  height: 22px;
+  margin-left: 3px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -1984,10 +2084,11 @@ select.input:focus {
   align-items: center;
   gap: 6px;
   max-width: 220px;
-  min-width: 110px;
-  height: 30px;
-  padding: 0 4px 0 10px;
-  border-radius: 8px;
+  min-width: 104px;
+  /* 页签高度 30 → 26，跟着顶栏收窄（2026-12-16 用户：顶部工具栏紧凑一点） */
+  height: 26px;
+  padding: 0 3px 0 9px;
+  border-radius: 7px;
   color: var(--fg-1);
   cursor: pointer;
   transition: background 0.12s, color 0.12s;

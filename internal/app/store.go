@@ -129,12 +129,13 @@ func normalizeSettings(st *Settings) {
 		st.MsgLines = d.MsgLines
 	}
 	st.Highlights = cleanHighlights(st.Highlights)
-	// 按主题记的内容字段过滤：模式只认 pick/hide，路径去掉空的；最多留最近 200 条，免得设置文件越攒越大
+	// 内容字段的过滤规则是全局的、按主题匹配的（2026-12-14 用户：一处添加，所有连接都能用）：模式只认 pick/hide/off，路径去掉空的；
+	// 主题范围和协议都相同的多条只留最后一条（后记的为准），位置留在原来那条的地方；旧版本按连接记的连接编号清掉。
+	// 主题范围留空表示所有主题，是合法写法，不丢；off 是明确不过滤，要盖住范围更宽的规则和全局默认值，没有字段也留。
+	// 最多留最近 200 条，免得设置文件越攒越大
 	rules := make([]MsgFieldRule, 0, len(st.MsgRules))
 	for _, r := range st.MsgRules {
-		// 主题范围留空表示这条连接的所有主题，是合法写法，不丢
-		// off 是墓碑：这个主题明确不过滤，要盖住全局默认和通配符规则，没有字段也留
-		if r.Conn == "" || (r.Mode != "pick" && r.Mode != "hide" && r.Mode != "off") {
+		if r.Mode != "pick" && r.Mode != "hide" && r.Mode != "off" {
 			continue
 		}
 		paths := make([]string, 0, len(r.Paths))
@@ -143,11 +144,23 @@ func normalizeSettings(st *Settings) {
 				paths = append(paths, p)
 			}
 		}
-		if len(paths) == 0 && r.Mode != "off" {
-			continue
-		}
+		// 一个字段都没选的规则也留着：规则库里刚新建、还没来得及勾字段的规则不能一存盘就没了。
+		// 它不起过滤作用（界面上匹配时跳过没有字段的规则，见前端 ruleForTopic）
+		r.Conn = ""
+		r.Topic = strings.TrimSpace(r.Topic)
+		r.Protocol = strings.ToLower(strings.TrimSpace(r.Protocol))
 		r.Paths = paths
-		rules = append(rules, r)
+		replaced := false
+		for i := range rules {
+			if rules[i].Topic == r.Topic && rules[i].Protocol == r.Protocol {
+				rules[i] = r
+				replaced = true
+				break
+			}
+		}
+		if !replaced {
+			rules = append(rules, r)
+		}
 	}
 	if len(rules) > 200 {
 		rules = rules[len(rules)-200:]
@@ -155,6 +168,24 @@ func normalizeSettings(st *Settings) {
 	st.MsgRules = rules
 	if st.MsgGap == nil {
 		st.MsgGap = boolPtr(true)
+	}
+	// 窗口在后台时怎么刷新，只认三个值；别的（含旧配置里的空值）当成默认的放慢
+	// 实时翻译的样式：只认 tag，别的（含旧配置里的空值）都是默认的行尾注释
+	if st.TransStyle != "tag" {
+		st.TransStyle = ""
+	}
+	switch st.BgMode {
+	case "pause":
+	default:
+		st.BgMode = ""
+	}
+	// 界面内存上限：负数当成没设置；最大 8GB（再大就没有意义了，32 位下的换算也会溢出）
+	if st.MemLimit != nil {
+		if *st.MemLimit < 0 {
+			st.MemLimit = nil
+		} else if *st.MemLimit > 8192 {
+			st.MemLimit = intPtr(8192)
+		}
 	}
 	if st.Density != "compact" {
 		st.Density = "cozy"

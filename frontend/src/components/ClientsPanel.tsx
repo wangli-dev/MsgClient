@@ -3,8 +3,9 @@
 import { useEffect, useMemo, useState } from 'react'
 import { errMsg, svc } from '../api'
 import { fmtAgo, fmtDateTime, fmtElapsed, fmtNum } from '../format'
-import { useStore } from '../store'
+import { useStore, useUiInterval } from '../store'
 import type { BrokerAPI, BrokerAPITest, ClientInfo, ClientList } from '../types'
+import { isMqttProtocol } from '../types'
 import { Icon } from './Icon'
 import { Select, Button, Field, IconButton, Modal } from './ui'
 
@@ -29,10 +30,8 @@ export function ClientsPanel({ connId }: Props) {
   const [showSecret, setShowSecret] = useState(false)
   // “测试并识别”的结果；没测过，或者改了上面的输入框之后为空
   const [test, setTest] = useState<BrokerAPITest | null>(null)
-  // 面板开着的时候界面上的时间要跟着走
+  // 面板开着的时候界面上的时间要跟着走（面板只在打开时才挂载，关了不跑定时器）
   const [now, setNow] = useState(Date.now())
-  // 实时动态展示关着时不留每秒的定时器：“已连 N”这些时间跟着两秒一次的数据刷新走（2026-12-12 用户：性能优先）
-  const liveShow = useStore((s) => s.settings?.liveShow ?? false)
 
   const load = async () => {
     try {
@@ -42,20 +41,24 @@ export function ClientsPanel({ connId }: Props) {
     }
   }
 
+  // 界面刷新的节拍：窗口在后台时放慢，最小化或者离开久了就停（见 store 的 UiCadence）
+  const pollMs = useUiInterval(2000)
+  const clockMs = useUiInterval(1000)
   useEffect(() => {
     void load()
+    if (pollMs === 0) return
     const timer = window.setInterval(() => {
       void load()
-      // 实时动态展示关着时不留每秒的定时器，“已连 N”跟着这次数据刷新走
-      if (!liveShow) setNow(Date.now())
-    }, 2000)
-    const clock = liveShow ? window.setInterval(() => setNow(Date.now()), 1000) : 0
+      setNow(Date.now())
+    }, pollMs)
+    // 取进度和时钟同一个节拍时不另起定时器
+    const clock = clockMs !== pollMs ? window.setInterval(() => setNow(Date.now()), clockMs) : 0
     return () => {
       window.clearInterval(timer)
-      if (clock) window.clearInterval(clock)
+      window.clearInterval(clock)
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [connId, liveShow])
+  }, [connId, pollMs, clockMs])
 
   /** 打开或者关闭对上下线事件的监听。 */
   const toggleListen = async () => {
@@ -147,13 +150,35 @@ export function ClientsPanel({ connId }: Props) {
               <span className="kv-v selectable">{self.username || '–'}</span>
               <span className="kv-k">协议</span>
               <span className="kv-v">{self.protocol}</span>
+              {/* 阿里云的连接把签名的这几项也列出来：用户名是算出来的，客户端标识是 Group ID@@@设备 ID（2026-12-17 用户：状态展示不全） */}
+              {!!self.instanceId && (
+                <>
+                  <span className="kv-k">实例 ID</span>
+                  <span className="kv-v mono selectable" title="点击复制" onClick={() => copy(self.instanceId)}>
+                    {self.instanceId}
+                  </span>
+                  <span className="kv-k">Group ID</span>
+                  <span className="kv-v mono selectable" title="点击复制" onClick={() => copy(self.groupId)}>
+                    {self.groupId}
+                  </span>
+                  <span className="kv-k">设备 ID</span>
+                  <span className="kv-v mono selectable" title="点击复制" onClick={() => copy(self.deviceId)}>
+                    {self.deviceId}
+                  </span>
+                  <span className="kv-k">AccessKey ID</span>
+                  <span className="kv-v mono selectable" title="点击复制" onClick={() => copy(self.accessKeyId)}>
+                    {self.accessKeyId}
+                  </span>
+                </>
+              )}
               <span className="kv-k">连接地址</span>
               <span className="kv-v mono selectable" title="点击复制" onClick={() => copy(self.address)}>
                 {self.address}
               </span>
               <span className="kv-k">本机地址</span>
               <span className="kv-v mono selectable">{self.local || '–'}</span>
-              {protocol === 'mqtt' && (
+              {/* 阿里云也是 MQTT，这三项照常显示（原来只认 mqtt，阿里云的连接上少三行，2026-12-17 用户） */}
+              {isMqttProtocol(protocol) && (
                 <>
                   <span className="kv-k">心跳</span>
                   <span className="kv-v">{self.keepalive > 0 ? `${self.keepalive} 秒` : '–'}</span>
@@ -190,12 +215,20 @@ export function ClientsPanel({ connId }: Props) {
           )}
         </div>
 
-        {protocol === 'mqtt' && (
+        {isMqttProtocol(protocol) && (
           <div className="card">
             <div className="card-title">
               Broker 上的其他客户端
               <span className="muted small">{list?.clients ? `共 ${fmtNum(list.clients.length)} 个，在线 ${online} 个` : ''}</span>
             </div>
+            {protocol === 'aliyun' ? (
+              // 阿里云的实例不允许订阅 Broker 的系统主题（$SYS），管理接口也只支持 EMQX，这两种方式都用不上。
+              // 原来整张卡不显示，看上去像少了一块；现在写明原因
+              <div className="muted small card-note">
+                阿里云的实例不允许订阅 Broker 的系统主题，也没有这里能用的管理接口，所以列不出别的客户端和它们的订阅。哪个客户端在线、订阅了什么，请到阿里云控制台这个实例的页面里看。
+              </div>
+            ) : (
+              <>
             <div className="muted small card-note">
               列出别的客户端要 Broker 配合，各家的做法不一样，下面两种方式都是能用到哪种用哪种：
               <b>监听上下线事件</b>
@@ -236,6 +269,8 @@ export function ClientsPanel({ connId }: Props) {
                   <ClientRows key={c.id} c={c} open={openId === c.id} now={now} onToggle={() => setOpenId(openId === c.id ? null : c.id)} onCopy={copy} />
                 ))}
               </div>
+            )}
+              </>
             )}
           </div>
         )}

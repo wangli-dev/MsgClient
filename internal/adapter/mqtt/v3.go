@@ -81,8 +81,10 @@ func dialV3(ctx context.Context, cfg Config, ev adapter.Events) (adapter.Session
 			ev.OnUp()
 		}).
 		SetConnectionLostHandler(func(_ pahov3.Client, err error) { ev.OnDown(err) })
-	if cfg.Username != "" || len(cfg.Password) > 0 {
-		opts = opts.SetUsername(cfg.Username).SetPassword(string(cfg.Password))
+	// 用户名和密码按实际使用的客户端标识现算（阿里云签名鉴权的密码和客户端标识绑定，见 auth）
+	authUser, authPass := auth(cfg, cfg.ClientID)
+	if authUser != "" || len(authPass) > 0 {
+		opts = opts.SetUsername(authUser).SetPassword(string(authPass))
 	}
 	if isTLS(cfg.URL) && tlsCfg != nil {
 		opts = opts.SetTLSConfig(tlsCfg)

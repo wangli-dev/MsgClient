@@ -90,14 +90,26 @@ func (h *host) ShowInFolder(path string) error {
 }
 
 // main 是程序入口：命令行 record 子命令走命令行录制模式，其余情况开图形界面。
-// memoryArgs 给内置浏览器的 V8 堆设上限。界面每收一条消息都要解析、重画，分配量大；
-// V8 默认按分配量一路扩堆、不主动缩（2026-12-12 实测：两分钟 committed 从 21MB 涨到 60MB，活对象只有 10MB 左右），
-// 开着收消息跑几个小时界面进程能涨到几百 MB。设 128MB 上限让它及时做整堆回收：
-// 活对象加各级缓存远小于这个数，留了足够余量；代价是整堆回收更勤一点，实测 CPU 增加可忽略。
-func memoryArgs() []string {
-	// expose-gc 让界面能主动整堆回收：V8 两次整堆回收之间不主动缩堆，收消息跑久了内存一路涨；
-	// 界面里跑的都是自己的代码，消息只是数据不是脚本，暴露 gc 没有安全面问题。store.ts 里每分钟收一次。
-	return []string{"--js-flags=--max-old-space-size=128 --expose-gc"}
+// memoryArgs 给内置浏览器的启动参数。hwAccel 为假时不用显卡画界面。
+//
+// V8 的几个参数（2026-12-14 逐项实测，负载是消息列表每秒来两条、详情跟着最新走）：
+//   - 上限 128MB 只在最重的时候兜底（“加载全部”一万条时活对象 17MB，加上页面里几处缓存最坏四十多MB），平时不起作用。
+//   - 起步额度 16MB（initial-old-space-size）：只给上限时 V8 一开始就按上限的一半（64MB）放着，实测渲染进程 3 分钟从 56MB 一路涨到 113MB 不回落。
+//   - 新生代 2MB（max-semi-space-size）：这是真正起作用的一项，回收之后已提交的堆能缩回十几MB。渲染进程稳定在 64～72MB。
+//     几个参数必须写在同一对引号里：不写引号时浏览器在空格处断开，空格后面的成了另一个（无效的）启动参数
+//     （第三十五轮的 --expose-gc 就是这样丢的，页面上“每分钟整堆回收”一直没跑）。
+//     后来也实测过页面里调 gc()：只清垃圾，已提交的内存和进程占用都不降，所以那个定时器一并去掉了。
+//
+// 不用显卡画界面（--disable-gpu，2026-12-14 用户：启动就占 200MB）：启动内存的大头是浏览器的显卡进程
+// （隐藏桌面实测 1920×1040 的窗口占 48～59MB，正常桌面上更多），关掉后降到 13MB，渲染进程只多 4MB，
+// 全部进程加起来少 33～42MB。画面改由处理器画：实测实时刷新时处理器反而更省，只有正在滚动的那几秒多用约三成的一个核，
+// 刷新和滚动的帧节奏、文字清晰度都没变。默认关着，设置 → 外观 → 硬件加速渲染 里可以打开。
+func memoryArgs(hwAccel bool) []string {
+	var args []string
+	if !hwAccel {
+		args = append(args, "--disable-gpu")
+	}
+	return append(args, `--js-flags="--max-old-space-size=128 --initial-old-space-size=16 --max-semi-space-size=2"`)
 }
 
 func main() {
@@ -132,14 +144,15 @@ func main() {
 			ApplicationShouldTerminateAfterLastWindowClosed: true,
 		},
 		Windows: application.WindowsOptions{
-			AdditionalBrowserArgs: append(memoryArgs(), devtoolsArgs()...),
+			AdditionalBrowserArgs: append(memoryArgs(svc.HardwareAccel()), devtoolsArgs()...),
 			// 界面的缓存跟着数据目录走，不另外在 %APPDATA% 下留一个文件夹；为空时用桌面框架默认的位置
 			WebviewUserDataPath: dirs.Cache,
 		},
-		// 说明：界面进程（WebView2）空闲时就占约 200MB 私有内存，是内存的大头。
-		// 试过给它加关闭后台联网、组件更新、翻译等的启动参数，多次实测没有可重复的改善，所以不加。
-		// 但 V8 堆要设上限：不设的话它按分配量一路扩、不主动缩（实测两分钟从 21MB 涨到 60MB，活对象只有 10MB），
-		// 开着收消息跑几个小时界面进程能涨到几百 MB。见 memoryArgs()。
+		// 说明：启动内存的大头是内置浏览器（WebView2）自己的进程，不是这个程序（2026-12-14 逐进程量过，
+		// 任务管理器口径、1920×1040 的窗口、停在首页）：浏览器主进程 54MB、显卡进程 48～59MB、渲染进程 18MB、
+		// 网络和存储两个工具进程 8.5MB，Go 主进程只有 9MB、页面的 JS 堆只用 1.8MB。
+		// 试过关闭后台联网、组件更新、翻译、把网络服务并入主进程、V8 省内存参数，实测都没有可重复的改善，所以不加。
+		// 唯一有效的是不用显卡画界面（少 33～42MB），做成了设置，见 memoryArgs。
 	})
 	h.app = wapp // 桌面应用创建好了，把引用交给桌面能力的实现
 
@@ -188,6 +201,8 @@ func openMainWindow(wapp *application.App, lay app.Layout) {
 		window.InitialPosition = application.WindowXY
 	}
 	win := wapp.Window.NewWithOptions(window)
+	// Windows 上最大化时把桌面框架延伸进客户区的那 1 像素系统边框收掉（见 frame_windows.go）
+	hookWindowFrame(win)
 	if window.Hidden {
 		// 先最大化再显示：反过来的话窗口会以普通大小先画出来一下
 		win.Maximise()

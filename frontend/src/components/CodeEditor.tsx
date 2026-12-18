@@ -61,26 +61,32 @@ export function CodeEditor({ value, onChange, json, placeholder, title, classNam
   const tokens = useMemo(() => (json && value.length <= MAX_HIGHLIGHT ? highlightJson(value) : null), [json, value])
   // 行号那一栏的宽度：够写下最大的行号，再留一点
   const gutter = `${String(lines.length).length + 1}ch`
-  // 文本框的宽度：够写下最长的一行，再留出几个字符的余量（边框算在宽度里）。放不下时由外面的容器横向滚动
+  // 文本框的宽度：够写下最长的一行，再留出几个字符的余量（边框算在宽度里）。放不下时由外面的容器横向滚动。
+  // 内容为空时还要放得下提示文字（示例）：以前只看内容，空着的框只有一行十来个字符宽，
+  // 示例 {"key": "value"} 被截成 {"key": "va（2026-12-17 用户：内容框中示例不全）
   const cols = useMemo(() => {
-    let max = 8
+    let max = placeholder ? textWidth(placeholder) + 1 : 8
     for (const line of lines) {
       const w = textWidth(line)
       if (w > max) max = w
     }
     return max
-  }, [lines])
+  }, [lines, placeholder])
   // 高度按样式表里的行高（--j-lh，布局密度会改它）算：行号、着色的那一层、文本框三处同高，字才能一行对一行
   const height = `calc(${lines.length} * var(--j-lh) + ${PAD_Y * 2}px)`
   const areaW = `${cols + 4}ch`
 
   return (
     <div className={'code-editor mono ' + className + (tokens ? '' : ' is-plain')} title={title}>
-      <div className="code-inner" style={{ minWidth: `calc(${gutter} + ${areaW} + 12px)` }}>
+      {/* 里面这一层不写行内的宽度：样式表里它的最小宽度是 100%（撑满编辑框）。
+          行内的样式会盖过样式表，以前这里写着按内容算的最小宽度，内容短时整层只有一百多像素宽，
+          点框里右边的大片空白落不到文本框上（2026-12-17 用户：内容框样式不对）。放不下最长的一行由内容区自己的最小宽度保证 */}
+      <div className="code-inner">
         <pre className="code-gutter" style={{ width: gutter }} aria-hidden="true">
           {lines.map((_, i) => i + 1).join('\n')}
         </pre>
-        <div className="code-area" style={{ width: areaW, minHeight: height }}>
+        {/* 内容区至少放得下最长的一行；内容短的时候撑满整个编辑框，这样点框里任何地方都会落到文本框上（见样式表 .code-area） */}
+        <div className="code-area" style={{ minWidth: areaW }}>
           {/* 着色的那一层：和文本框里的字一一对应。末尾补一个换行，文本框里最后那行是空行时高度才对得上 */}
           {tokens && (
             <pre className="code-hl" aria-hidden="true">

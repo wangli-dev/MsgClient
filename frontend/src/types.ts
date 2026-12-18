@@ -80,6 +80,8 @@ export const COLORS = [
 
 /** 连接图标可选的图标名。 */
 export const ICONS = ['cloud', 'server', 'factory', 'chip', 'router', 'database', 'bolt', 'home'] as const
+/** 图标的中文名，图标下拉框里显示（2026-12-16 用户：图标颜色改成下拉）。 */
+export const ICON_NAMES: Record<string, string> = { cloud: '云', server: '服务器', factory: '工厂', chip: '芯片', router: '路由', database: '数据库', bolt: '闪电', home: '房子' }
 
 /** 详情里高亮规则能选的颜色，和桌面端的 HighlightColorList 一致。都是蓝、青、靛这一族的冷色。 */
 export const HIGHLIGHT_COLORS = ['blue', 'cyan', 'teal', 'indigo', 'violet', 'sky'] as const
@@ -180,6 +182,7 @@ export function newConnection(protocol: string = 'mqtt'): Connection {
 
 /** 协议在列表、页签和悬浮卡片上的叫法。 */
 const TYPE_NAMES: Record<string, string> = {
+  aliyun: '阿里云 MQTT',
   ws: 'WebSocket',
   kafka: 'Kafka',
   redis: 'Redis',
@@ -219,6 +222,12 @@ export function addressOf(c: Connection): string {
   return c.mqtt.broker
 }
 
+/** 名称留空时用的默认连接名称（和桌面端 defaultName 一致，2026-12-16 用户：没填名称不让保存）。 */
+export function defaultName(protocol: string): string {
+  if (protocol === 'aliyun') return '阿里云 MQTT'
+  return TYPE_NAMES[protocol] ?? 'MQTT'
+}
+
 /** 连接地址给人看的写法：MQTT 默认的协议头 tcp:// 省掉，列表里省地方。 */
 export function addressText(c: Connection): string {
   return addressOf(c).replace(/^tcp:\/\//, '')
@@ -226,12 +235,33 @@ export function addressText(c: Connection): string {
 
 /** 这个协议能不能在连上之后随时加订阅、退订。Kafka、RocketMQ、Modbus 要读的东西在连接的设置里定，串口和通用 WebSocket 收什么由对端决定。 */
 export function canSubscribe(protocol: string): boolean {
-  return protocol === 'mqtt' || protocol === 'redis' || protocol === 'rabbitmq' || protocol === 'rocketmq'
+  return isMqttProtocol(protocol) || protocol === 'redis' || protocol === 'rabbitmq' || protocol === 'rocketmq'
+}
+
+/** 这条连接是不是走 MQTT 的（含阿里云云消息队列 MQTT）。阿里云只是在 MQTT 上多了一层 AccessKey 签名。 */
+export function isMqttProtocol(protocol: string): boolean {
+  return protocol === 'mqtt' || protocol === 'aliyun'
+}
+
+/** 阿里云连接在握手时实际用的客户端标识：Group ID@@@设备 ID（设备 ID 没填时是 svr，和桌面端 mqttConfig 一致）。
+ *  Group ID 没填时不走签名，按普通 MQTT 的规则自动生成标识，这里返回空串。 */
+export function aliyunClientId(c: Connection): string {
+  const a = c.mqtt?.aliyun
+  if (!a?.groupId) return ''
+  return `${a.groupId}@@@${a.deviceId || 'svr'}`
+}
+
+/** 阿里云签名鉴权在握手时实际用的用户名：Signature|AccessKey ID|实例 ID（写法和适配器里的 AliyunUsername 一致）。
+ *  AccessKey ID、实例 ID、Secret 没填齐时适配器不签名、用户名是空的，这里也返回空串。 */
+export function aliyunUser(c: Connection): string {
+  const a = c.mqtt?.aliyun
+  if (!a?.accessKey || !a.instanceId || !c.hasPassword) return ''
+  return `Signature|${a.accessKey}|${a.instanceId}`
 }
 
 /** 这个协议能不能列出服务器上全部可订阅的主题。 */
 export function canListTopics(protocol: string): boolean {
-  return protocol === 'mqtt' || protocol === 'redis' || protocol === 'rabbitmq' || protocol === 'rocketmq'
+  return isMqttProtocol(protocol) || protocol === 'redis' || protocol === 'rabbitmq' || protocol === 'rocketmq'
 }
 
 /** 订阅输入框里的提示，按协议各给一个例子。 */

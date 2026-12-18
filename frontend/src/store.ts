@@ -62,6 +62,17 @@ export interface StoreState {
   sessionStats: Record<string, SessionStats>
   /** 每个打开的连接在界面上的状态：哪几列开着。 */
   sessionUi: Record<string, SessionUi>
+  /** 界面内存超限自动重载之后要恢复的“选中的主题”：连接编号 → 主题。SessionView 挂上之后用一次（2026-12-14 用户） */
+  resumeTopic: Record<string, string>
+  /** 界面内存超限、用户闲下来（或者窗口在后台）时把界面重载一次 */
+  reloadIfIdle: () => Promise<void>
+  /** 重载界面释放内存（现场先记到桌面端，重新起来之后恢复页签和选中的主题）。状态栏的按钮和超限时都走它 */
+  reloadUi: () => Promise<void>
+  /** 界面重载之后：按桌面端记下的现场重新打开页签（见 restoreAfterReload 的注释） */
+  restoreAfterReload: () => Promise<void>
+  reloaded: boolean
+  /** 界面刷新的节拍（见 UiCadence）：窗口不在前台时放慢或停掉，回到前台照常（2026-12-15 用户） */
+  uiCadence: UiCadence
   /** 每个连接是不是正在录制。录制页和图标栏上的红点都看它。 */
   recording: Record<string, boolean>
   /** 每个连接的消息被清空过几次。清空之后消息列表、详情都要跟着重来，它们看着这个数字。 */
@@ -80,6 +91,9 @@ export interface StoreState {
   specStamp: number
   /** 翻译规范窗口开着时的参数，为空表示没开。 */
   specDialog: SpecDialogState | null
+  /** 刚保存的一条新连接：连接列表要选中它并滚到看得见的位置（2026-12-16 用户：保存的连接在连接列表找不到）。
+   *  nonce 每次都变，同一条连接连着保存两次也会再滚一次 */
+  revealConn: { id: string; nonce: number } | null
   /** 正在新建或编辑的连接，为空表示没有打开编辑窗口。 */
   editing: Connection | null
   settingsOpen: boolean
@@ -101,6 +115,8 @@ export interface StoreState {
   bumpSpec: (connIds?: string[]) => Promise<void>
   /** 打开（或者关掉）翻译规范窗口。 */
   setSpecDialog: (next: SpecDialogState | null) => void
+  /** 让连接列表选中并滚到这条连接。 */
+  revealConnection: (id: string) => void
   applyTheme: () => void
   /** 设置窗口里选了配色主题、布局密度时先换给用户看，不动保存着的设置 */
   previewLook: (patch: { palette?: string; density?: string; uiFont?: string; uiFontSize?: number }) => void
@@ -129,6 +145,8 @@ export interface StoreState {
   markStats: (key: string, on: boolean) => void
   /** 改一项全局设置：界面立刻按新的来，然后存盘。 */
   saveSettings: (patch: Partial<Settings>) => Promise<void>
+  /** 整份设置换掉（设置弹框保存之后），后台刷新的节拍按新设置马上重算 */
+  setSettings: (st: Settings) => void
 }
 
 let toastSeq = 0
@@ -168,6 +186,84 @@ export function defaultUi(layout: Layout | undefined): SessionUi {
   return { conn: !layout?.connClosed, tree: !layout?.treeClosed, messages: !!layout?.messagesOpen, main: !layout?.detailClosed, pane: pane === 'stats' || pane === 'clients' || pane === 'record' || pane === 'log' ? pane : 'detail', publish: !layout?.publishClosed }
 }
 
+/** 界面刷新的节拍（2026-12-15 用户：页面不聚焦时不处理前端页面渲染，聚焦使用时持续渲染）。
+ *  active：窗口在前台，照设置的间隔刷新；slow：窗口看得见但没有焦点，放慢到 UI_SLOW_MS 一次；
+ *  paused：最小化（隐藏）了，或者离开超过 UI_AWAY_MS 还没有回来，界面完全不再取数和重画。
+ *  渲染进程的内存是跟着界面干的活涨的（每秒几次取数、文字更新都是要等内核回收的垃圾），所以不在前台时不干活就不会涨。
+ *  桌面端的会话不受影响，消息照收；回到前台后各处接着取，消息列表先把最新的一页并进来。 */
+export type UiCadence = 'active' | 'slow' | 'paused'
+
+/** 后台（看得见、没有焦点）时两次刷新之间至少隔这么久。 */
+export const UI_SLOW_MS = 2000
+/** 离开这么久还没有回来，界面彻底停掉刷新。 */
+export const UI_AWAY_MS = 5 * 60 * 1000
+
+/** 界面定时刷新用的间隔：前台是 base，后台放慢，停了是 0（调用处拿到 0 就不起定时器）。 */
+export function useUiInterval(base: number): number {
+  const cadence = useStore((st) => st.uiCadence)
+  if (cadence === 'paused') return 0
+  return cadence === 'slow' ? Math.max(base, UI_SLOW_MS) : base
+}
+
+/** 上一次鼠标或键盘操作的时刻。界面内存超限的重载只在用户闲下来之后做，免得打断正在看的东西 */
+let lastInputAt = Date.now()
+
+/** 界面刷新的节拍按窗口焦点和可见性算（见 UiCadence）。装在 window 上，页面里只有一份 */
+let awayTimer = 0
+let cadenceInstalled = false
+
+/** 重新算一次节拍：前台 active、看得见没焦点 slow（离开 5 分钟以上暂停）、最小化或设置成“切走就停”时 paused。 */
+export function computeCadence() {
+  window.clearTimeout(awayTimer)
+  // 后台自动优化内存关掉时一直照常刷新
+  if (useStore.getState().settings?.bgOptimize === false) {
+    applyCadence('active')
+    return
+  }
+  const mode = useStore.getState().settings?.bgMode || 'slow'
+  // 最小化、被别的窗口完全挡住：内核把页面标成隐藏，这时直接停
+  if (document.visibilityState === 'hidden') {
+    applyCadence('paused')
+    return
+  }
+  if (document.hasFocus()) {
+    applyCadence('active')
+    return
+  }
+  if (mode === 'pause') {
+    applyCadence('paused')
+    return
+  }
+  applyCadence('slow')
+  // 离开久了还没有回来：彻底停掉。中途回来过（焦点、可见性变了）会重算，这个定时器就被清掉了
+  awayTimer = window.setTimeout(() => {
+    awayTimer = 0
+    if (document.hasFocus() || document.visibilityState !== 'visible') return
+    applyCadence('paused')
+  }, UI_AWAY_MS)
+}
+
+/** 记下新的节拍，并在变了的时候告诉桌面端：不在前台时它会顺手把界面各进程的工作集清掉（见 SetUiCadence），
+ *  把物理内存还给系统。没变就不必再调一次（切窗口时这个函数会连调好几次）。 */
+function applyCadence(next: UiCadence) {
+  const prev = useStore.getState().uiCadence
+  if (prev === next) return
+  useStore.setState({ uiCadence: next })
+  void svc.SetUiCadence(next).catch(() => undefined)
+}
+
+/** 装上焦点、可见性的监听（页面里只装一次）。 */
+function installCadenceWatcher() {
+  if (cadenceInstalled) return
+  cadenceInstalled = true
+  window.addEventListener('focus', computeCadence)
+  window.addEventListener('blur', computeCadence)
+  document.addEventListener('visibilitychange', computeCadence)
+}
+
+/** 多久没操作算闲下来。界面在空闲时重载，看消息的人不会被突然闪一下 */
+const RELOAD_IDLE_MS = 5 * 60 * 1000
+
 export const useStore = create<StoreState>((set, get) => ({
   settings: null,
   connections: [],
@@ -176,6 +272,9 @@ export const useStore = create<StoreState>((set, get) => ({
   sessionStates: {},
   sessionStats: {},
   sessionUi: {},
+  resumeTopic: {},
+  reloaded: false,
+  uiCadence: 'active',
   recording: {},
   clears: {},
   cleaned: {},
@@ -185,6 +284,7 @@ export const useStore = create<StoreState>((set, get) => ({
   specProblem: '',
   specStamp: 0,
   specDialog: null,
+  revealConn: null,
   editing: null,
   settingsOpen: false,
   theme: 'dark',
@@ -193,11 +293,8 @@ export const useStore = create<StoreState>((set, get) => ({
   toasts: [],
 
   init: async () => {
-    // 定期整堆回收：V8 平时不主动缩堆，收消息跑久了界面进程内存一路涨（2026-12-13 实测：
-    // 停流量加一次整堆回收，committed 从 61MB 回到 13MB）。启动参数给了 --expose-gc（main.go memoryArgs），
-    // 这里每分钟收一次；一次几十毫秒，相对收消息的开销可忽略。没有这个函数（别的平台/旧构建）就跳过。
-    const gc = (globalThis as { gc?: () => void }).gc
-    if (typeof gc === 'function') window.setInterval(() => gc(), 60_000)
+    // 这里原来每分钟调一次 gc()：实测它只清垃圾，V8 已经占着的内存和进程占用都不降（2026-12-14），
+    // 而且“每分钟整堆回收”这个定时器本身每分钟多一次停顿。界面进程的内存现在靠浏览器的启动参数管（main.go memoryArgs）。
     try {
       set({ settings: await svc.GetSettings() })
     } catch (e) {
@@ -205,6 +302,7 @@ export const useStore = create<StoreState>((set, get) => ({
     }
     get().applyTheme()
     await Promise.all([get().refreshConnections(), get().refreshSpecs()])
+    await get().restoreAfterReload()
     if (removeListeners.length > 0) return
     // 监听桌面端推来的会话状态和连接测试的开始、结束
     onEvent<SessionInfo>('session:state', (info) =>
@@ -227,6 +325,60 @@ export const useStore = create<StoreState>((set, get) => ({
     const onSchemeChange = () => get().applyTheme()
     media.addEventListener('change', onSchemeChange)
     removeListeners = [() => media.removeEventListener('change', onSchemeChange)]
+    // 界面内存超过上限：桌面端每半分钟提醒一次，这里看用户是不是有一阵没操作了，闲下来才真的重载
+    onEvent<number>('ui:memlimit', () => void get().reloadIfIdle())
+    const bumpInput = () => {
+      lastInputAt = Date.now()
+    }
+    window.addEventListener('pointerdown', bumpInput, true)
+    window.addEventListener('keydown', bumpInput, true)
+    window.addEventListener('wheel', bumpInput, { capture: true, passive: true })
+    removeListeners.push(
+      () => window.removeEventListener('pointerdown', bumpInput, true),
+      () => window.removeEventListener('keydown', bumpInput, true),
+      () => window.removeEventListener('wheel', bumpInput, true),
+    )
+    // 窗口在不在前台：按焦点和可见性重算界面刷新的节拍（见 UiCadence）。
+    // 用模块级的函数：设置弹框里改了“后台自动优化内存 / 后台时”也要马上按新设置重算（见 setSettings）
+    installCadenceWatcher()
+    computeCadence()
+  },
+
+  /** 界面内存超限自动重载之后：把重载前打开的页签重新打开、选中的主题记下来，各页签挂上之后自己选中它。 */
+  restoreAfterReload: async () => {
+    let state
+    try {
+      state = await svc.GetResume()
+    } catch {
+      return
+    }
+    const tabs = (state?.tabs ?? []).filter((t) => get().connections.some((c) => c.id === t.id))
+    if (tabs.length === 0) return
+    const resumeTopic: Record<string, string> = {}
+    for (const t of tabs) if (t.topic) resumeTopic[t.id] = t.topic
+    set({ resumeTopic })
+    for (const t of tabs) await get().openTab(t.id)
+    const active = state.active && tabs.some((t) => t.id === state.active) ? state.active : tabs[tabs.length - 1].id
+    set({ activeTab: active, reloaded: true })
+    get().toast('界面内存超过了上限，刚才在你空闲时自动重载了一次：打开的页签和选中的主题已经恢复')
+  },
+
+  reloadIfIdle: async () => {
+    // 窗口在前台、用户正在操作时先不打断：桌面端每半分钟还会再提醒，等人闲下来（RELOAD_IDLE_MS 没有鼠标键盘操作）再重载。
+    // 窗口在后台（没有焦点、最小化了）时不等：反正没人看着，直接重载把内存放掉（后台自动优化内存，2026-12-15 用户）
+    if (get().uiCadence === 'active' && Date.now() - lastInputAt < RELOAD_IDLE_MS) return
+    await get().reloadUi()
+  },
+
+  reloadUi: async () => {
+    // 先把现场（页签和每个页签选中的主题）记到桌面端，重载回来按它恢复；重载不影响桌面端收消息
+    const s = get()
+    try {
+      await svc.SaveResume({ tabs: s.tabs.map((id) => ({ id, topic: s.resumeTopic[id] ?? '' })), active: s.activeTab ?? '', savedAt: Date.now() })
+    } catch {
+      return
+    }
+    window.location.reload()
   },
 
   refreshConnections: async () => {
@@ -259,6 +411,7 @@ export const useStore = create<StoreState>((set, get) => ({
   },
 
   setSpecDialog: (next) => set({ specDialog: next }),
+  revealConnection: (id) => set({ revealConn: { id, nonce: Date.now() } }),
 
   applyTheme: () => {
     const st = get().settings
@@ -439,6 +592,13 @@ export const useStore = create<StoreState>((set, get) => ({
   markStats: (key, on) => {
     if ((useStore.getState().statsReady[key] ?? false) === on) return
     set((s) => ({ statsReady: { ...s.statsReady, [key]: on } }))
+  },
+
+  /** 整份设置换掉（设置弹框点保存）。后台刷新的节拍要按新设置马上重算，不用等下一次焦点变化 */
+  setSettings: (st) => {
+    set({ settings: st })
+    get().applyTheme()
+    computeCadence()
   },
 
   saveSettings: async (patch) => {

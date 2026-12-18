@@ -591,7 +591,7 @@ func (a *App) BrokerTopics(id string) (BrokerTopicList, error) {
 	}
 	// 管理接口用不了：列出这条连接收到过消息的主题
 	out.Source = "local"
-	out.Note = "管理接口用不了（" + apiErr.Error() + "），列出的是这条连接收到过消息的主题。要看到服务器上全部的主题，请在这个窗口上面的“管理接口”里填好 EMQX 管理接口的账号和密码。"
+	out.Note = "管理接口用不了（" + apiErr.Error() + "），列出的是这条连接收到过消息的主题。要全部的主题就在上面填好管理接口的账号再刷新。"
 	var seen []string
 	s.pipe.Read(func(t *core.Tree, _ *core.Store) { seen, out.Truncated = t.Seen(localTopicsMax) })
 	out.Topics = markSubscribed(seen, conn.Subscriptions, nil)

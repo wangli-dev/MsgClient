@@ -455,6 +455,17 @@ func (s *Store) NextSeq() uint64 {
 	return s.seq
 }
 
+// SkipTo 把流水号的分配进度抬到 seq（之后的编号都大于它）。装入本地历史时用：
+// 装进来的消息沿用文件里的编号，之后新收到的消息要从它后面接着编，不能和它们撞号。
+func (s *Store) SkipTo(seq uint64) {
+	if seq > s.seq {
+		s.seq = seq
+	}
+}
+
+// Seq 返回现在分配到的流水号。
+func (s *Store) Seq() uint64 { return s.seq }
+
 // Add 把一条消息写入历史。leaf 是它在主题树里的末级节点，seq 是事先用 NextSeq 取好的流水号，
 // preview 和 format 是预先算好的缩略内容和格式。
 // 因字节预算不足没能进入主题历史的消息，仍可能出现在“最近消息”列表里。
@@ -762,6 +773,19 @@ func (s *Store) AfterMany(nodeIDs []uint64, afterSeq uint64, limit int) []*Store
 // Get 按流水号取一条消息，找不到返回 nil。
 func (s *Store) Get(seq uint64) *Stored {
 	return s.bySeq[seq]
+}
+
+// Snapshot 返回内存里现在存着的全部消息，按流水号从旧到新。打开本地保存时用它把已经收到的消息补写进文件。
+// 调用方要已经持有读锁（或者写锁）。
+func (s *Store) Snapshot() []*Stored {
+	out := make([]*Stored, 0, len(s.bySeq))
+	for _, r := range s.topics {
+		for i := 0; i < r.count; i++ {
+			out = append(out, r.at(i))
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Seq < out[j].Seq })
+	return out
 }
 
 // Recent 返回“最近消息”全局列表里最新的最多 limit 条，按时间从旧到新。

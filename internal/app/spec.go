@@ -191,16 +191,66 @@ func sortedFieldPaths(fields map[string]core.TransField) []string {
 	return paths
 }
 
-// orderedMappings 把一份规范拆成一条一条的规则，只拆带取值对照表或者带单位的字段；一条规则里按字段路径的先后。
+// orderedMappings 把一份规范拆成一条一条的规则，只拆带取值对照表或者带单位的字段（接入管道翻译用得上的只有这些）；
+// 一条规则里按字段路径的先后。只起了中文名、一个字段都没有的主题范围也出一条（Field 为空）。
+// 逐条编辑用的是 editorMappings（所有字段都给）。
 func orderedMappings(spec core.TransSpec) []core.FieldMapping {
 	var out []core.FieldMapping
 	for _, r := range spec.Rules {
-		for _, p := range sortedFieldPaths(r.Fields) {
+		paths := sortedFieldPaths(r.Fields)
+		wrote := false
+		for _, p := range paths {
 			f := r.Fields[p]
 			if len(f.Values) == 0 && f.Unit == "" {
 				continue
 			}
-			out = append(out, core.FieldMapping{Topic: r.Topic, Field: p, Name: f.Name, Values: f.Values, Unit: f.Unit, Desc: f.Desc})
+			out = append(out, core.FieldMapping{Topic: r.Topic, TopicName: r.Name, Field: p, Name: f.Name, Values: f.Values, Unit: f.Unit, Desc: f.Desc})
+			wrote = true
+		}
+		if !wrote && r.Name != "" {
+			out = append(out, core.FieldMapping{Topic: r.Topic, TopicName: r.Name, Desc: r.Desc})
+		}
+	}
+	return out
+}
+
+// editorMappings 把一份规范摊成“逐条编辑”用的规则：**主题范围下的所有字段各出一条**，带不带取值对照表都给——
+// 只配了中文名的字段也要能改名、能删（2026-12-16 用户：这里只展示了有枚举的字段？应该展示主题下所有字段）。
+// 只起了中文名、一个字段都没有的主题范围出一条 Field 为空的（第一列要显示它、能改名字，保存时带着 TopicName 回去）。
+// 文件里同一个范围写了好几条时并成一个主题范围：同路径的字段以排在后面的那条为准，中文名、说明取写了的最后一条。
+// 每条都带着所属主题范围的中文名（TopicName），保存时 MergeMappings 用它。顺序是规范的先后、主题范围里按字段路径。
+func editorMappings(spec core.TransSpec) []core.FieldMapping {
+	var order []string
+	names := make(map[string]string)
+	descs := make(map[string]string)
+	fields := make(map[string]map[string]core.TransField)
+	for _, r := range spec.Rules {
+		if _, ok := fields[r.Topic]; !ok {
+			fields[r.Topic] = make(map[string]core.TransField)
+			order = append(order, r.Topic)
+		}
+		if r.Name != "" {
+			names[r.Topic] = r.Name
+		}
+		if r.Desc != "" {
+			descs[r.Topic] = r.Desc
+		}
+		for p, f := range r.Fields {
+			// 空路径不是字段：以前保存“只有名字的主题范围”时会落下一条，这里不带出去
+			if p != "" {
+				fields[r.Topic][p] = f
+			}
+		}
+	}
+	var out []core.FieldMapping
+	for _, t := range order {
+		fs := fields[t]
+		for _, p := range sortedFieldPaths(fs) {
+			f := fs[p]
+			out = append(out, core.FieldMapping{Topic: t, TopicName: names[t], Field: p, Name: f.Name, Values: f.Values, Unit: f.Unit, Desc: f.Desc})
+		}
+		if len(fs) == 0 && names[t] != "" {
+			out = append(out, core.FieldMapping{Topic: t, TopicName: names[t], Desc: descs[t]})
 		}
 	}
 	return out
@@ -225,6 +275,10 @@ func specsFor(all []specFile, c *Connection) []specFile {
 		if f.Off {
 			continue
 		}
+		// 规范针对某个协议时，只给那个协议的连接用；没写协议的不限，所有连接都按主题匹配（2026-12-13 用户）
+		if f.Spec.Protocol != "" && f.Spec.Protocol != c.Protocol {
+			continue
+		}
 		if c.usesAllSpecs() {
 			out = append(out, f)
 			continue
@@ -240,20 +294,52 @@ func specsFor(all []specFile, c *Connection) []specFile {
 }
 
 // connRules 给一条连接算出装进接入管道的翻译规则：它用得上的每一份规范里，带取值对照表的字段各拆成一条。
-// 同一个主题范围里的同一个字段出现在几份规范（或者一条规范的几条规则）里时，排在后面的那份为准，只留一条。
+// 同一个主题范围里的同一个字段出现在几份规范（或者一条规范的几条规则）里时并成一条：名字、单位、备注以排在后面的为准，
+// 对照表逐项合并，同一个原值以排在后面的为准、前面有而后面没写的取值留着。
+// 不能整条替换：后导入的那份规范常常只写了一部分取值，整条盖掉会让前面那份能翻译的取值变成 ?原值
+// （2026-12-15 用户：翻译成了 ?CMD_VideoTransferOn）。
 func connRules(all []specFile, c *Connection) []core.FieldMapping {
 	var out []core.FieldMapping
 	index := make(map[string]int)
 	for _, f := range specsFor(all, c) {
 		for _, m := range orderedMappings(f.Spec) {
 			key := m.Topic + "\x00" + m.Field
-			if at, ok := index[key]; ok {
-				out[at] = m
+			at, ok := index[key]
+			if !ok {
+				index[key] = len(out)
+				out = append(out, m)
 				continue
 			}
-			index[key] = len(out)
-			out = append(out, m)
+			out[at] = mergeMapping(out[at], m)
 		}
+	}
+	return out
+}
+
+// mergeMapping 把后到的一条规则并进前面那条：名字、单位、备注和主题中文名写了才换，对照表逐项合并、同一个原值以后到的为准。
+func mergeMapping(prev, next core.FieldMapping) core.FieldMapping {
+	out := prev
+	if next.Name != "" {
+		out.Name = next.Name
+	}
+	if next.Unit != "" {
+		out.Unit = next.Unit
+	}
+	if next.Desc != "" {
+		out.Desc = next.Desc
+	}
+	if next.TopicName != "" {
+		out.TopicName = next.TopicName
+	}
+	if len(next.Values) > 0 {
+		values := make(map[string]string, len(prev.Values)+len(next.Values))
+		for k, v := range prev.Values {
+			values[k] = v
+		}
+		for k, v := range next.Values {
+			values[k] = v
+		}
+		out.Values = values
 	}
 	return out
 }
@@ -370,27 +456,115 @@ type SpecMeta struct {
 	Fields    int            `json:"fields"`    // 字段总数
 	Imported  string         `json:"imported"`  // 导入的时间
 	Source    string         `json:"source"`    // 来源说明，例如“导入”“新建”
+	Protocol  string         `json:"protocol"`  // 针对的协议（mqtt、ws…），空串表示不限协议
 	UsedBy    int            `json:"usedBy"`    // 明确挑了它的连接数（没有挑过“用哪几份”的连接默认用全部，不算在里面）
-	RulesList []SpecRuleInfo `json:"rulesList"` // 每条规则的主题范围和字段数
+	RulesList []SpecRuleInfo `json:"rulesList"` // 按主题范围列的清单：一个范围一行（同一个范围在文件里写了几条时并成一行）
+	Conflicts []SpecConflict `json:"conflicts"` // 和别的规范撞了的地方：同一个主题范围、同一个原值，两份规范翻成了不一样的中文
 }
 
-// SpecRuleInfo 是规范里一条规则的概况。
+// SpecConflict 是两份规范之间的取值冲突：同一个主题范围、同一个字段、同一个原值，翻出来的中文不一样。
+// 两份都没限定协议、又都开着时，一条 MQTT 连接会同时用上它们，后进库的那份悄悄盖掉前面的——
+// 界面上看到的翻译“不对”，其实是另一份规范赢了（2026-12-15 用户：其他 mqtt 翻译协议的相关问题）。
+// 列出来让用户自己决定是改译文、给规范限定协议，还是在连接里只挑一份。
+type SpecConflict struct {
+	Spec   string `json:"spec"`   // 撞的那份规范叫什么
+	Topic  string `json:"topic"`  // 主题范围
+	Field  string `json:"field"`  // 字段路径
+	Raw    string `json:"raw"`    // 原值
+	Mine   string `json:"mine"`   // 这份规范翻成什么
+	Theirs string `json:"theirs"` // 那份规范翻成什么
+	Wins   bool   `json:"wins"`   // 现在实际生效的是不是那份（按进库先后，后面的为准）
+}
+
+// specConflicts 找出一份规范和别的开着、协议相容的规范之间的取值冲突。
+// 只比同一个主题范围里的同一个字段：范围不同时两份规则本来就不会同时匹配，不构成冲突。
+// 两份规范里至少有一份限定了协议、而且协议不同时，它们不会同时生效，也不算冲突。
+func specConflicts(f specFile, all []specFile) []SpecConflict {
+	var out []SpecConflict
+	for _, other := range all {
+		if other.ID == f.ID || other.Off {
+			continue
+		}
+		if f.Spec.Protocol != "" && other.Spec.Protocol != "" && f.Spec.Protocol != other.Spec.Protocol {
+			continue
+		}
+		// 谁排在后面谁说了算（Added 小的先进库）
+		otherWins := other.Added > f.Added
+		for _, mine := range f.Spec.Rules {
+			for _, theirs := range other.Spec.Rules {
+				if mine.Topic != theirs.Topic {
+					continue
+				}
+				for path, mf := range mine.Fields {
+					tf, ok := theirs.Fields[path]
+					if !ok {
+						continue
+					}
+					for raw, text := range mf.Values {
+						t, ok := tf.Values[raw]
+						if !ok || t == text || text == "" || t == "" {
+							continue
+						}
+						out = append(out, SpecConflict{
+							Spec: specName(other.Spec), Topic: mine.Topic, Field: path, Raw: raw,
+							Mine: text, Theirs: t, Wins: otherWins,
+						})
+					}
+				}
+			}
+		}
+	}
+	// 同一处撞了好几个原值时按主题、字段、原值排，界面上一眼看完
+	sort.SliceStable(out, func(i, j int) bool {
+		if out[i].Topic != out[j].Topic {
+			return out[i].Topic < out[j].Topic
+		}
+		if out[i].Field != out[j].Field {
+			return out[i].Field < out[j].Field
+		}
+		return out[i].Raw < out[j].Raw
+	})
+	return out
+}
+
+// SpecRuleInfo 是规范里一个主题范围的概况。
 type SpecRuleInfo struct {
 	Topic  string `json:"topic"`  // 主题过滤器，空串表示所有主题
+	Name   string `json:"name"`   // 这个主题范围的中文名（topic 翻译），没起时为空
 	Desc   string `json:"desc"`   // 这类消息的说明
-	Fields int    `json:"fields"` // 字段数
+	Fields int    `json:"fields"` // 字段数（同范围的几条规则加起来）
 }
 
-// metaOf 算出一份规范发给界面的概况。conns 是全部连接，用来数有几条明确挑了它。
-func metaOf(f specFile, conns []Connection) SpecMeta {
+// metaOf 算出一份规范发给界面的概况。conns 是全部连接，用来数有几条明确挑了它；all 是规范库里的全部规范，用来找冲突。
+func metaOf(f specFile, conns []Connection, all []specFile) SpecMeta {
 	m := SpecMeta{
-		ID: f.ID, Name: specName(f.Spec), On: !f.Off, Imported: f.Imported, Source: f.From,
-		Rules: len(f.Spec.Rules), RulesList: []SpecRuleInfo{},
+		ID: f.ID, Name: specName(f.Spec), On: !f.Off, Imported: f.Imported, Source: f.From, Protocol: f.Spec.Protocol,
+		Rules: len(f.Spec.Rules), RulesList: []SpecRuleInfo{}, Conflicts: []SpecConflict{},
 	}
+	// 清单按主题范围列，一个范围一行：规范文件里（尤其是 AI 生成的）同一个范围常常写了好几条，一条一行看着像重复
+	// （2026-12-14 用户）。字段数加起来，中文名和说明以排在后面、写了的那条为准
 	for _, r := range f.Spec.Rules {
 		m.Fields += len(r.Fields)
-		m.RulesList = append(m.RulesList, SpecRuleInfo{Topic: r.Topic, Desc: r.Desc, Fields: len(r.Fields)})
+		at := -1
+		for i := range m.RulesList {
+			if m.RulesList[i].Topic == r.Topic {
+				at = i
+				break
+			}
+		}
+		if at < 0 {
+			m.RulesList = append(m.RulesList, SpecRuleInfo{Topic: r.Topic})
+			at = len(m.RulesList) - 1
+		}
+		m.RulesList[at].Fields += len(r.Fields)
+		if r.Name != "" {
+			m.RulesList[at].Name = r.Name
+		}
+		if r.Desc != "" {
+			m.RulesList[at].Desc = r.Desc
+		}
 	}
+	m.Rules = len(m.RulesList)
 	for _, c := range conns {
 		if c.usesAllSpecs() {
 			continue
@@ -401,6 +575,7 @@ func metaOf(f specFile, conns []Connection) SpecMeta {
 			}
 		}
 	}
+	m.Conflicts = specConflicts(f, all)
 	return m
 }
 
@@ -434,7 +609,7 @@ func (a *App) ListSpecs() (SpecLibrary, error) {
 	a.specsLocked()
 	out := SpecLibrary{Specs: make([]SpecMeta, 0, len(a.specCache))}
 	for _, f := range a.specCache {
-		out.Specs = append(out.Specs, metaOf(f, conns))
+		out.Specs = append(out.Specs, metaOf(f, conns, a.specCache))
 	}
 	if len(a.specBroken) > 0 {
 		out.Problem = fmt.Sprintf("规范库里有 %d 份翻译规范读不出来，已经跳过：%s", len(a.specBroken), strings.Join(a.specBroken, "；"))
@@ -478,7 +653,7 @@ func (a *App) ImportSpec(text string, replace string) (SpecResult, error) {
 		return SpecResult{}, err
 	}
 	a.applySpecsAll()
-	return SpecResult{Problems: append([]core.SpecProblem{}, problems...), Info: metaOf(f, a.store.List()), Replaced: replaced}, nil
+	return SpecResult{Problems: append([]core.SpecProblem{}, problems...), Info: metaOf(f, a.store.List(), a.specCache), Replaced: replaced}, nil
 }
 
 // ImportSpecFiles 弹出打开文件对话框，让用户选一个或几个翻译规范文件导入。用户取消时返回空的结果。
@@ -524,7 +699,7 @@ func (a *App) CreateSpec(name string) (SpecMeta, error) {
 	if err != nil {
 		return SpecMeta{}, err
 	}
-	return metaOf(f, a.store.List()), nil
+	return metaOf(f, a.store.List(), a.specCache), nil
 }
 
 // RenameSpec 给一份规范改名。名字只给人看，不改规则，打开着的连接不用重新翻译。
@@ -552,7 +727,7 @@ func (a *App) RenameSpec(id string, name string) (SpecMeta, error) {
 	if err != nil {
 		return SpecMeta{}, err
 	}
-	return metaOf(f, a.store.List()), nil
+	return metaOf(f, a.store.List(), a.specCache), nil
 }
 
 // SetSpecOn 停用或者重新启用一份规范。停用的规范留在库里，但哪条连接都不再用它。
@@ -569,6 +744,23 @@ func (a *App) SetSpecOn(id string, on bool) error {
 	}
 	a.applySpecsAll()
 	return nil
+}
+
+// SetSpecProtocol 设置一份规范针对的协议（mqtt、ws、kafka…），空串表示不限协议。
+// 改了之后按协议重新挑规范，打开着的连接马上换上对应的翻译规则（2026-12-13 用户：规范是针对协议的）。
+func (a *App) SetSpecProtocol(id string, protocol string) (SpecMeta, error) {
+	if !isSpecID(id) {
+		return SpecMeta{}, fmt.Errorf("这份翻译规范不存在，可能已经被删掉了")
+	}
+	f, err := a.updateSpec(id, func(f *specFile) error {
+		f.Spec.Protocol = strings.TrimSpace(protocol)
+		return nil
+	})
+	if err != nil {
+		return SpecMeta{}, err
+	}
+	a.applySpecsAll()
+	return metaOf(f, a.store.List(), a.specCache), nil
 }
 
 // DeleteSpec 从规范库里删除一份规范。挑过它的连接里把这个编号去掉，正在用它的连接马上不再翻译。
@@ -764,7 +956,7 @@ func (a *App) NodeSpec(id string, node uint64) (core.TopicSpec, error) {
 						}
 					}
 					for path, tf := range r.Fields {
-						out.Fields[path] = tf
+						out.Fields[path] = core.MergeTransField(out.Fields[path], tf)
 					}
 				}
 			}
@@ -811,7 +1003,9 @@ func (a *App) SpecTarget(connId string, topic string, field string) (string, err
 
 // ---------- 逐条编辑 ----------
 
-// SpecRules 把一份规范拆成一条一条的规则（只拆带取值对照表的字段），给“逐条编辑”用。顺序是规范的先后、规则里按字段路径。
+// SpecRules 把一份规范拆成一条一条的规则，给“逐条编辑”用：主题范围下的所有字段各一条，带不带取值对照表都给
+// （editorMappings；2026-12-16 用户：只展示了有枚举的字段，应该展示主题下所有字段）。
+// 接入管道用的规则另走 orderedMappings（只拆带对照表或者带单位的）。顺序是规范的先后、主题范围里按字段路径。
 func (a *App) SpecRules(id string) ([]core.FieldMapping, error) {
 	if !isSpecID(id) {
 		return nil, fmt.Errorf("这份翻译规范不存在，可能已经被删掉了")
@@ -821,25 +1015,29 @@ func (a *App) SpecRules(id string) ([]core.FieldMapping, error) {
 	a.specsLocked()
 	for _, f := range a.specCache {
 		if f.ID == id {
-			return orderedMappings(f.Spec), nil
+			return editorMappings(f.Spec), nil
 		}
 	}
 	return nil, fmt.Errorf("这份翻译规范不存在，可能已经被删掉了")
 }
 
-// DeleteSpecRule 删除一份规范里第 index 条规则（界面“规范库”的主题范围清单里按行删除，RulesList 的下标就是它）。
-// 同一个主题范围在文件里写了好几条时各是一行，各删各的，互不影响。其余规则的先后保持不变，立即对所有用它的连接生效。
-func (a *App) DeleteSpecRule(id string, index int) (SpecMeta, error) {
+// DeleteSpecTopic 删除一份规范里的一个主题范围（界面“规范库”的主题清单里按行删除，topic 是那一行的主题范围）。
+// 文件里同一个范围写了好几条时一起删。其余规则的先后保持不变，立即对所有用它的连接生效。
+func (a *App) DeleteSpecTopic(id string, topic string) (SpecMeta, error) {
 	if !isSpecID(id) {
 		return SpecMeta{}, fmt.Errorf("这份翻译规范不存在，可能已经被删掉了")
 	}
+	topic = strings.TrimSpace(topic)
 	f, err := a.updateSpec(id, func(f *specFile) error {
-		if index < 0 || index >= len(f.Spec.Rules) {
+		rules := make([]core.TransRule, 0, len(f.Spec.Rules))
+		for _, r := range f.Spec.Rules {
+			if strings.TrimSpace(r.Topic) != topic {
+				rules = append(rules, r)
+			}
+		}
+		if len(rules) == len(f.Spec.Rules) {
 			return fmt.Errorf("这条主题范围已经不在规范里了，可能刚被删过")
 		}
-		rules := make([]core.TransRule, 0, len(f.Spec.Rules)-1)
-		rules = append(rules, f.Spec.Rules[:index]...)
-		rules = append(rules, f.Spec.Rules[index+1:]...)
 		f.Spec.Rules = rules
 		return nil
 	})
@@ -847,7 +1045,107 @@ func (a *App) DeleteSpecRule(id string, index int) (SpecMeta, error) {
 		return SpecMeta{}, err
 	}
 	a.applySpecsAll()
-	return metaOf(f, a.store.List()), nil
+	return metaOf(f, a.store.List(), a.specCache), nil
+}
+
+// SetSpecTopicInfo 给一份规范里的一个主题范围起中文名（topic 翻译）、写说明。规范里还没有这个范围时补一条只有名字的规则。
+// 名字和说明只给人看，不进接入管道的翻译规则，所以打开着的连接不用重新翻译历史（界面自己重新取主题的名字）。
+func (a *App) SetSpecTopicInfo(id, topic, name, desc string) (SpecMeta, error) {
+	if !isSpecID(id) {
+		return SpecMeta{}, fmt.Errorf("这份翻译规范不存在，可能已经被删掉了")
+	}
+	topic, name, desc = strings.TrimSpace(topic), strings.TrimSpace(name), strings.TrimSpace(desc)
+	if strings.ContainsAny(topic, "*?") {
+		return SpecMeta{}, fmt.Errorf("主题范围里有 * 或 ?。按 MQTT 的写法：+ 匹配一级，# 在末尾匹配剩下的所有级")
+	}
+	f, err := a.updateSpec(id, func(f *specFile) error {
+		found := false
+		for i := range f.Spec.Rules {
+			if strings.TrimSpace(f.Spec.Rules[i].Topic) != topic {
+				continue
+			}
+			found = true
+			f.Spec.Rules[i].Name, f.Spec.Rules[i].Desc = name, desc
+		}
+		if !found && (name != "" || desc != "") {
+			f.Spec.Rules = append(f.Spec.Rules, core.TransRule{Topic: topic, Name: name, Desc: desc})
+		}
+		return nil
+	})
+	if err != nil {
+		return SpecMeta{}, err
+	}
+	return metaOf(f, a.store.List(), a.specCache), nil
+}
+
+// TopicNames 返回一批主题的中文名（topic 翻译），没起名字的主题不在结果里。
+// 这条连接用得上的规范里，匹配这个主题、起了名字的规则中，范围最具体的那条为准；一样具体时排在后面的规范（规则）为准。
+// 主题树按看得见的那几十个主题一批来取，取过的主题界面自己记着，规范改动过再重取。
+//
+// 末尾带 # 的兜底规则（例如 thing/product/+/#，名字叫“全部消息（兜底）”）说的是“这棵子树下的所有消息”，
+// 不是一个具体节点的名字：它盖到每个设备节点上时，整棵树每行都写着同一句话（2026-12-15 用户截图）。
+// 所以这种规则只在主题正好等于它去掉 # 的那一段时才算数，往下匹配到的节点不给名字。
+func (a *App) TopicNames(id string, topics []string) (map[string]string, error) {
+	conn, ok := a.store.Get(id)
+	if !ok {
+		return nil, errNoConnection
+	}
+	out := make(map[string]string, len(topics))
+	if len(topics) == 0 {
+		return out, nil
+	}
+	type pick struct {
+		score int
+		name  string
+	}
+	best := make(map[string]pick, len(topics))
+	for _, f := range specsFor(a.specs(), &conn) {
+		for _, r := range f.Spec.Rules {
+			if r.Name == "" {
+				continue
+			}
+			// 兜底规则的名字只给它自己那一段用，不往下盖（见函数说明）
+			tail := ""
+			if strings.HasSuffix(r.Topic, "/#") {
+				tail = strings.TrimSuffix(r.Topic, "/#")
+			} else if r.Topic == "#" {
+				tail = ""
+			}
+			// 范围写得多具体：不含通配符的层数
+			score := 0
+			for _, level := range strings.Split(r.Topic, "/") {
+				if level != "+" && level != "#" {
+					score++
+				}
+			}
+			for _, t := range topics {
+				how := score
+				if r.Topic == t {
+					// 正好等于这个主题的（一层不差）最优先
+					how = score + 1<<20
+				} else {
+					if tail != "" && t != tail {
+						continue
+					}
+					if r.Topic != "" && !core.TopicMatch(r.Topic, t) {
+						continue
+					}
+					// 空范围（所有主题）最宽，排在带通配符的后面
+					if r.Topic == "" {
+						how = -1
+					}
+				}
+				// 一样具体时排在后面的规范（规则）为准
+				if old, has := best[t]; !has || how >= old.score {
+					best[t] = pick{how, r.Name}
+				}
+			}
+		}
+	}
+	for t, p := range best {
+		out[t] = p.name
+	}
+	return out, nil
 }
 
 // SaveSpecRules 用逐条编辑的结果替换一份规范里带取值对照表的规则，立即对所有用它的连接生效。
@@ -868,5 +1166,5 @@ func (a *App) SaveSpecRules(id string, rules []core.FieldMapping) (SpecMeta, err
 		return SpecMeta{}, err
 	}
 	a.applySpecsAll()
-	return metaOf(f, a.store.List()), nil
+	return metaOf(f, a.store.List(), a.specCache), nil
 }

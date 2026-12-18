@@ -18,14 +18,16 @@ const SpecVersion = 1
 
 // TransSpec 是一份翻译规范：一组按主题范围分开的翻译规则。
 type TransSpec struct {
-	Version int         `json:"version"` // 规范的版本，现在是 1
-	Name    string      `json:"name"`    // 这份规范的名字，例如协议的名称；可以不填
-	Rules   []TransRule `json:"rules"`   // 翻译规则，一条管一个主题范围
+	Version  int         `json:"version"`            // 规范的版本，现在是 1
+	Name     string      `json:"name"`               // 这份规范的名字，例如协议的名称；可以不填
+	Protocol string      `json:"protocol,omitempty"` // 这份规范针对的协议（mqtt、ws、kafka…）；为空表示不限协议，所有连接都按主题匹配（2026-12-13 用户：规范是针对协议的）
+	Rules    []TransRule `json:"rules"`              // 翻译规则，一条管一个主题范围
 }
 
 // TransRule 是一个主题范围的翻译规则：这个范围里的消息按 Fields 翻译。
 type TransRule struct {
 	Topic  string                `json:"topic"`          // 主题过滤器，写法同 MQTT 的主题过滤器（+、#），为空表示所有主题
+	Name   string                `json:"name,omitempty"` // 这个主题范围的中文名（topic 翻译），例如“设备属性上报”。界面上主题树、会话工具栏上跟着主题显示（2026-12-14 用户）
 	Desc   string                `json:"desc,omitempty"` // 这类消息的说明，例如“设备状态上报”；只给人看
 	Fields map[string]TransField `json:"fields"`         // 字段路径 → 这个字段的翻译。路径的写法同 FieldMapping.Field
 }
@@ -124,13 +126,13 @@ func (s TransSpec) ToMappings() []FieldMapping {
 // 顺手改正的地方在返回值里说明。主题过滤器写错的直接报在 problems 里（导入后这类规则不生效，要提醒用户）。
 func tidySpec(spec TransSpec) (TransSpec, []SpecProblem) {
 	var problems []SpecProblem
-	out := TransSpec{Version: SpecVersion, Name: strings.TrimSpace(spec.Name)}
+	out := TransSpec{Version: SpecVersion, Name: strings.TrimSpace(spec.Name), Protocol: strings.TrimSpace(spec.Protocol)}
 	if spec.Version > SpecVersion {
 		problems = append(problems, SpecProblem{Where: "version", Text: fmt.Sprintf("这份规范是给更新版本的 MsgClient 写的（版本 %d），现在按版本 %d 读，新增的内容可能不生效", spec.Version, SpecVersion)})
 	}
 	for i, r := range spec.Rules {
 		where := fmt.Sprintf("第 %d 条规则", i+1)
-		rule := TransRule{Topic: strings.TrimSpace(r.Topic), Desc: strings.TrimSpace(r.Desc), Fields: make(map[string]TransField)}
+		rule := TransRule{Topic: strings.TrimSpace(r.Topic), Name: strings.TrimSpace(r.Name), Desc: strings.TrimSpace(r.Desc), Fields: make(map[string]TransField)}
 		if r.Topic != "" && strings.ContainsAny(r.Topic, "*?") {
 			// AI 和用户都可能按别的习惯写通配符，提醒一下
 			problems = append(problems, SpecProblem{Where: where, Text: fmt.Sprintf("主题范围 %q 里有 * 或 ?，这里按 MQTT 的写法：+ 匹配一级，# 在末尾匹配剩下的所有级。这条规则不会生效", r.Topic)})
@@ -160,9 +162,13 @@ func tidySpec(spec TransSpec) (TransSpec, []SpecProblem) {
 		for _, p := range paths {
 			add(p, r.Fields[p])
 		}
-		if len(rule.Fields) == 0 {
-			problems = append(problems, SpecProblem{Where: where, Text: "这条规则里没有有用的字段（没有名字、没有取值对照、也没有单位），已经忽略"})
+		// 只给主题起了中文名、没有字段的规则也留着：主题树上要显示这个名字
+		if len(rule.Fields) == 0 && rule.Name == "" {
+			problems = append(problems, SpecProblem{Where: where, Text: "这条规则里没有有用的字段（没有名字、没有取值对照、也没有单位），也没有给主题起名字，已经忽略"})
 			continue
+		}
+		if len(rule.Fields) == 0 {
+			rule.Fields = nil
 		}
 		out.Rules = append(out.Rules, rule)
 	}
@@ -181,6 +187,7 @@ const SpecGuideTemplate = `{
   "rules": [
     {
       "topic": "主题过滤器，例如 farm/+/status；+ 匹配一级，# 只能放在末尾匹配剩下的所有级；留空字符串表示所有主题",
+      "name": "这类消息的中文名（topic 翻译），例如 设备属性上报",
       "desc": "这类消息的说明（可以省略）",
       "fields": {
         "字段的路径": {
@@ -207,6 +214,7 @@ var SpecGuideRules = []SpecGuideRule{
 	{"unit", "数值的单位：协议文档里写了单位的数值字段都要写（电压 V、温度 ℃、速度 m/s、时间 ms 等），界面上会在数值后面带上单位。单位写符号或者常用的中文都可以，不要带空格。"},
 	{"desc", "字段的备注：协议文档里对这个字段的补充说明（取值范围、精度、什么时候更新、和别的字段的关系）写在这里，一句话，不要重复 name。"},
 	{"原值的写法", "写成消息里出现的样子：数字直接写数字（1，不是 \"1\" 或者 \"01\"），字符串不带引号。位域（例如 bit0~bit3 各表示一种状态）请拆成多个字段，用路径分别指出每一位所在的字段，并在 name 里写明是哪一位；含义要写清楚，用中文，不要只写代码。"},
+	{"name", "主题范围的中文名（topic 翻译）：协议里每一种消息的名字写在这里，例如“设备属性上报”“机场告警事件”，界面上主题树里跟着主题显示。每条规则都要写。"},
 	{"一种消息一条规则", "协议里有的每一种消息都要有一条规则；同一种消息的字段放在同一条规则里，不要拆成多条。"},
 	{"字段很多时", "同一个主题范围里字段很多时，优先保证字段名（name）齐全，values 只给需要翻译的字段写。"},
 	{"输出前自查", "JSON 能被解析、没有注释、没有多余的逗号、每个字段都有路径。"},
@@ -233,13 +241,17 @@ type TopicSpec struct {
 	Topic  string                `json:"topic"`  // 查的是哪个主题
 	Rules  int                   `json:"rules"`  // 有几条规则匹配这个主题
 	Fields map[string]TransField `json:"fields"` // 字段路径 → 这个字段的翻译
-	// Specs 是用到的规范各叫什么（按先后）。同一个字段在几份规范里都有时，排在后面的那份为准
+	// Specs 是用到的规范各叫什么（按先后）。同一个字段在几份规范里都有时并成一份，同一个原值以排在后面的为准
 	Specs []string `json:"specs,omitempty"`
+	// TopicName 是这个主题的中文名（topic 翻译）：匹配的规则里起了名字的，排在后面的为准；都没有起名字时为空
+	TopicName string `json:"topicName,omitempty"`
 }
 
 // Absorb 把一份规范里匹配 topic 的规则并进来。name 是这份规范的名字，有用到的规则时记进 Specs。
-// 几条规则都匹配时，字段路径相同的，写在后面的规则为准（所以范围更具体的规则要写在后面）；
-// 几份规范都匹配时也是这样，排在后面的规范为准。
+// 几条规则都匹配时，字段路径相同的并成一份：名字、单位、备注和对照表逐项合并，同一个原值以排在后面的为准
+// （所以范围更具体的规则要写在后面）；几份规范都匹配时也是这样，排在后面的规范为准。
+// 对照表不能整张替换：几份规范管着同一个主题范围时，后导入的那份常常只写了一部分取值，
+// 整张盖掉会让前面那份能翻译的取值变成 ?原值（2026-12-15 用户：翻译成了 ?CMD_VideoTransferOn）。
 func (ts *TopicSpec) Absorb(name string, spec TransSpec, topic string) {
 	used := false
 	for _, r := range spec.Rules {
@@ -248,13 +260,43 @@ func (ts *TopicSpec) Absorb(name string, spec TransSpec, topic string) {
 		}
 		ts.Rules++
 		used = true
+		if r.Name != "" {
+			ts.TopicName = r.Name
+		}
 		for path, f := range r.Fields {
-			ts.Fields[path] = f
+			ts.Fields[path] = MergeTransField(ts.Fields[path], f)
 		}
 	}
 	if used && name != "" {
 		ts.Specs = append(ts.Specs, name)
 	}
+}
+
+// MergeTransField 把后到的同名字段并进前面那份：名字、单位、备注用后到的（写了才换），对照表逐项合并，
+// 同一个原值以后到的为准，前面有、后面没写的取值留着。
+// 这样几份规范管着同一个主题范围时，各自的对照表都能用上，重叠的取值以排在后面的规范为准。
+func MergeTransField(prev, next TransField) TransField {
+	out := prev
+	if next.Name != "" {
+		out.Name = next.Name
+	}
+	if next.Unit != "" {
+		out.Unit = next.Unit
+	}
+	if next.Desc != "" {
+		out.Desc = next.Desc
+	}
+	if len(next.Values) > 0 {
+		values := make(map[string]string, len(prev.Values)+len(next.Values))
+		for k, v := range prev.Values {
+			values[k] = v
+		}
+		for k, v := range next.Values {
+			values[k] = v
+		}
+		out.Values = values
+	}
+	return out
 }
 
 // SpecFor 挑出匹配 topic 的规则并合并。topic 是一条完整主题（不是过滤器）。
@@ -265,10 +307,14 @@ func (s TransSpec) SpecFor(topic string) TopicSpec {
 	return out
 }
 
-// MergeMappings 用一组逐条编辑出来的规则（一个字段一条，只含带取值对照表的）替换规范里的那部分：
-// 同一个主题范围、同一个字段的规则换成新的名字和对照表；连接里已经没有的字段去掉；新加的主题范围整条补进去。
-// 规范里只配了字段名、没有对照表的字段是逐条编辑改不到的，连同说明文字（字段的 desc、规则的 desc、规范的名字）原样留着。
-// 一条规则里的字段一个都不剩了，这条规则就不留。rules 为空时返回的规范里一条规则都没有。
+// MergeMappings 用一组逐条编辑出来的规则（一个字段一条）替换规范里的那部分。
+// **界面上来的 rules 现在带着主题范围下的所有字段**（editorMappings，带不带对照表都给——2026-12-16 用户：
+// 逐条编辑只显示有枚举的字段、删不掉别的字段）：所以某个主题范围、某个字段**不在 rules 里就是用户删掉了**，
+// 不再保留（以前“只配了字段名、没有对照表的字段”被当成改不到的原样留着，删不掉）。
+// 新加的主题范围整条补进去；一条规则里的字段一个都不剩了、也没有中文名，这个主题范围就不留。
+// rules 为空时返回的规范里一条规则都没有。
+// 主题范围的中文名（topic 翻译）以规则里带的 TopicName 为准：逐条编辑第一列改了名字，保存后不能丢
+// （2026-12-15 用户：主题翻译还是没有——原来这里只认规范里旧的名字，新建的主题范围名字被冲成空）。
 func MergeMappings(spec TransSpec, rules []FieldMapping) TransSpec {
 	byTopic := make(map[string]map[string]FieldMapping)
 	var newTopics []string
@@ -280,19 +326,37 @@ func MergeMappings(spec TransSpec, rules []FieldMapping) TransSpec {
 		}
 		byTopic[topic][strings.TrimSpace(m.Field)] = m
 	}
-	merged := TransSpec{Version: SpecVersion, Name: spec.Name}
-	keep := func(topic string, desc string, fields map[string]TransField) {
-		if len(fields) == 0 {
+	merged := TransSpec{Version: SpecVersion, Name: spec.Name, Protocol: spec.Protocol}
+	// 只起了中文名、一个字段都没有的主题范围也留着（主题树上要显示这个名字）
+	keep := func(topic, name, desc string, fields map[string]TransField) {
+		// 界面的 rules 里完全没有这个主题范围 = 用户在逐条编辑里把它删掉了（或者改了名字、搬到新范围去了），
+		// 不能因为规范里还留着它的中文名就把它留下来——否则改一次名字，旧范围会剩一条只有名字的空规则
+		// （2026-12-16 用户：主题也要能修改）
+		if _, ok := byTopic[topic]; !ok {
 			return
 		}
-		rule := TransRule{Topic: topic, Desc: desc, Fields: make(map[string]TransField, len(fields))}
+		// 规则里带了这个主题范围的中文名就用它（同一范围下每条规则都带着同一个名字）
+		for _, m := range byTopic[topic] {
+			if n := strings.TrimSpace(m.TopicName); n != "" {
+				name = n
+				break
+			}
+		}
+		if len(fields) == 0 && name == "" {
+			return
+		}
+		rule := TransRule{Topic: topic, Name: name, Desc: desc, Fields: make(map[string]TransField, len(fields))}
 		for path, f := range fields {
-			// 规范里这个字段逐条编辑改不了（只有字段名、没有对照表）时原样留着；能改的换成规则里的新名字和新对照表
-			if m, ok := byTopic[topic][path]; ok {
-				f.Name, f.Values = strings.TrimSpace(m.Name), m.Values
-				f.Unit, f.Desc = strings.TrimSpace(m.Unit), strings.TrimSpace(m.Desc)
-			} else if len(f.Values) > 0 || f.Unit != "" {
-				// 带对照表或者带单位的字段都能在逐条编辑里改：编辑后的规则里没有它，就是删掉了
+			// 界面的 rules 带着所有字段（editorMappings）：没有它就是用户在逐条编辑里删掉了，不再保留。
+			// 有它就换成规则里的新名字、新对照表、新单位、新说明（对照表可能是刚加的，原来的留不留都由 rules 说了算）
+			m, ok := byTopic[topic][path]
+			if !ok {
+				continue
+			}
+			f.Name, f.Values = strings.TrimSpace(m.Name), m.Values
+			f.Unit, f.Desc = strings.TrimSpace(m.Unit), strings.TrimSpace(m.Desc)
+			if f.Name == "" && len(f.Values) == 0 && f.Unit == "" && f.Desc == "" {
+				// 名字、对照表、单位、说明都被清空了：等于没配，不写进规范
 				continue
 			}
 			rule.Fields[path] = f
@@ -301,16 +365,21 @@ func MergeMappings(spec TransSpec, rules []FieldMapping) TransSpec {
 			if _, ok := rule.Fields[path]; ok {
 				continue
 			}
+			// 规范里没有、rules 里新加的字段（含只起了名字没填对照表的：后面填上再保存）
+			if path == "" {
+				continue
+			}
 			rule.Fields[path] = TransField{Name: strings.TrimSpace(m.Name), Values: m.Values, Unit: strings.TrimSpace(m.Unit), Desc: strings.TrimSpace(m.Desc)}
 		}
-		if len(rule.Fields) > 0 {
+		// 只有中文名、没有字段的主题范围也留着：主题树靠它显示名字（见函数说明）
+		if len(rule.Fields) > 0 || rule.Name != "" {
 			merged.Rules = append(merged.Rules, rule)
 		}
 	}
 	// 同一个主题范围在规范里写了两条时并成一条：排在后面的规则里的字段覆盖前面的
 	type combo struct {
-		desc   string
-		fields map[string]TransField
+		name, desc string
+		fields     map[string]TransField
 	}
 	combos := make(map[string]*combo)
 	var order []string
@@ -318,20 +387,24 @@ func MergeMappings(spec TransSpec, rules []FieldMapping) TransSpec {
 		topic := strings.TrimSpace(r.Topic)
 		c := combos[topic]
 		if c == nil {
-			c = &combo{desc: r.Desc, fields: make(map[string]TransField)}
+			c = &combo{name: r.Name, desc: r.Desc, fields: make(map[string]TransField)}
 			combos[topic] = c
 			order = append(order, topic)
+		}
+		// 同一个主题范围写了几条时，中文名以排在后面、起了名字的那条为准
+		if r.Name != "" {
+			c.name = r.Name
 		}
 		for path, f := range r.Fields {
 			c.fields[path] = f
 		}
 	}
 	for _, topic := range order {
-		keep(topic, combos[topic].desc, combos[topic].fields)
+		keep(topic, combos[topic].name, combos[topic].desc, combos[topic].fields)
 	}
 	for _, topic := range newTopics {
 		if combos[topic] == nil {
-			keep(topic, "", nil)
+			keep(topic, "", "", nil)
 		}
 	}
 	return merged

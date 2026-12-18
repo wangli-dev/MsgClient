@@ -1,23 +1,13 @@
 // 窗口右上角的最小化、最大化、关闭按钮。
 // 窗口没有系统标题栏，这三个按钮由界面自己画；拖动顶栏就能移动窗口。
-import { useEffect, useState } from 'react'
 import { Window } from '@wailsio/runtime'
-import { onEvent } from '../api'
+import { useMaximised } from '../useMaximised'
 import { Icon } from './Icon'
 
 /** CaptionButtons 是窗口右上角的三个窗口按钮。 */
 export function CaptionButtons() {
-  const [maximised, setMaximised] = useState(false)
-
-  // 窗口是不是最大化着：打开时问一次，之后跟着窗口事件走
-  useEffect(() => {
-    void Window.IsMaximised().then(setMaximised)
-    const offs = [
-      onEvent('common:WindowMaximise', () => setMaximised(true)),
-      onEvent('common:WindowUnMaximise', () => setMaximised(false)),
-    ]
-    return () => offs.forEach((off) => off())
-  }, [])
+  // 最大化着没有（按钮画成“向下还原”）；什么时候从哪里跟着变，见 useMaximised
+  const maximised = useMaximised()
 
   return (
     <div className="caption">

@@ -67,10 +67,22 @@ export function Field({ label, hint, children, wide = false }: { label: string; 
     <label className={`field${wide ? ' field-wide' : ''}`}>
       <span className="field-label">
         {label}
-        {hint && <span className="field-hint">{hint}</span>}
+        {hint && <FieldHint text={hint} />}
       </span>
       {children}
     </label>
+  )
+}
+
+/** FieldHint 是字段标签后面那句说明。说明长的时候（例如“MQTT 版本”那一大段）内联会把标签挤成好几行、
+   控件被压矮；这里默认收成一个问号小标，悬停才显示全文（2026-12-16 用户：这个页面优化下）。
+   inline 是旧的样子：说明直接跟在标签后面，短的说明用它。 */
+export function FieldHint({ text, inline = false }: { text: string; inline?: boolean }) {
+  if (inline) return <span className="field-hint">{text}</span>
+  return (
+    <span className="field-hint is-tip" title={text} role="note" aria-label={text}>
+      ?
+    </span>
   )
 }
 

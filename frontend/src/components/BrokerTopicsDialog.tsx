@@ -172,7 +172,7 @@ export function BrokerTopicsDialog({ connId, onClose }: Props) {
         ) : (
           <>
             <div className="topics-intro-item">服务器上此刻能订阅的主题，勾选的订阅上，随连接保存。</div>
-            <div className="topics-intro-item">“管理接口”填的是 EMQX 的管理账号；没填时这里列出的是这条连接自己收到过消息的主题，要服务器上全部的主题就填上账号再刷新。</div>
+            <div className="topics-intro-item">要服务器上全部的主题，在“管理接口”里填 EMQX 的管理账号再刷新；没填时列的是这条连接自己收到过的。</div>
           </>
         )}
         {source === 'local' && <div className="topics-intro-item warn-text">{note}</div>}
