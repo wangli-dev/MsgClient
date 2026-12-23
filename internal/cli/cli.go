@@ -20,6 +20,9 @@ import (
 // cliHost 是命令行模式的桌面能力实现：没有界面，对话框、剪贴板这些一律不可用。
 type cliHost struct{}
 
+// Headless 说明这是不带界面的运行方式（见 app.HeadlessHost）。
+func (cliHost) Headless() bool { return true }
+
 func (cliHost) Emit(string, any) {}
 func (cliHost) SaveDialog(string, string, string) (string, error) {
 	return "", fmt.Errorf("命令行模式没有文件对话框")
@@ -30,6 +33,10 @@ func (cliHost) OpenDialog(string) ([]string, error) {
 func (cliHost) ClipboardSetText(string)       {}
 func (cliHost) ClipboardText() (string, bool) { return "", false }
 func (cliHost) ShowInFolder(string) error     { return nil }
+func (cliHost) OpenURL(string) error {
+	return fmt.Errorf("命令行模式不能打开浏览器")
+}
+func (cliHost) Quit() {}
 
 // Run 处理 record 子命令，返回进程退出码。args 是子命令名后面的参数；
 // dirs 是数据文件放的几个目录，和图形界面共用时录完的连接和录制结果在界面上也看得到。

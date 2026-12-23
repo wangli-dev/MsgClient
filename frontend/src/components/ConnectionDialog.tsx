@@ -3,7 +3,7 @@ import { useEffect, useState, type ReactNode } from 'react'
 import { errMsg, svc } from '../api'
 import { useStore } from '../store'
 import {
-  COLORS, ICON_NAMES, ICONS, SPEC_ALL, canSubscribe, defaultName, emptyModbus, isMqttProtocol, kvToText, linesToText, splitProtocols, textToKv, textToLines, tidyWsHeaders, withSerialDefaults,
+  COLORS, ICON_NAMES, ICONS, SPEC_ALL, SPEC_NONE, canSubscribe, defaultName, emptyModbus, isMqttProtocol, kvToText, linesToText, specTextOf, specsAreAll, splitProtocols, textToKv, textToLines, tidyWsHeaders, withSerialDefaults,
   type Connection, type KafkaTopic, type KV, type ProbeReport, type Subscription,
 } from '../types'
 import { Icon } from './Icon'
@@ -39,6 +39,58 @@ function testHint(protocol: string): string {
     default:
       return '只做连接和握手（Kafka、RocketMQ 再取一次主题清单），不发布、不消费，也不保存上面填的内容。'
   }
+}
+
+/** Broker 地址拆成协议、主机、端口、路径四段（2026-12-21 用户：Broker 地址拆分成协议、IP、端口，并支持填完整路径）。 */
+type BrokerParts = { scheme: 'tcp' | 'ssl' | 'ws' | 'wss'; host: string; port: string; path: string }
+
+/** 各协议的默认端口，和桌面端 mqtt.ParseBroker 一致；端口留空时按这个提示。 */
+const BROKER_DEFAULT_PORTS: Record<BrokerParts['scheme'], string> = { tcp: '1883', ssl: '8883', ws: '80', wss: '443' }
+
+/** 把 Broker 地址拆成四段。没有协议头按 tcp 算；ssl/tls/mqtts/tcps 都归到 ssl；IPv6 地址要带方括号。 */
+function parseBrokerParts(raw: string): BrokerParts {
+  let rest = raw.trim()
+  let scheme: BrokerParts['scheme'] = 'tcp'
+  const m = /^([a-z][a-z0-9+.-]*):\/\//i.exec(rest)
+  if (m) {
+    const sc = m[1].toLowerCase()
+    if (sc === 'ssl' || sc === 'tls' || sc === 'mqtts' || sc === 'tcps') scheme = 'ssl'
+    else if (sc === 'ws') scheme = 'ws'
+    else if (sc === 'wss') scheme = 'wss'
+    rest = rest.slice(m[0].length)
+  }
+  let path = ''
+  const slash = rest.indexOf('/')
+  if (slash >= 0) {
+    path = rest.slice(slash)
+    rest = rest.slice(0, slash)
+  }
+  let host = rest
+  let port = ''
+  if (rest.startsWith('[')) {
+    const end = rest.indexOf(']')
+    if (end >= 0) {
+      host = rest.slice(0, end + 1)
+      if (rest[end + 1] === ':') port = rest.slice(end + 2)
+    }
+  } else if (rest.indexOf(':') >= 0 && rest.indexOf(':') === rest.lastIndexOf(':')) {
+    const i = rest.indexOf(':')
+    host = rest.slice(0, i)
+    port = rest.slice(i + 1)
+  }
+  return { scheme, host, port, path }
+}
+
+/** 把四段拼回 Broker 地址。主机为空时返回空串；没填端口就不写端口，让桌面端按协议用默认端口。 */
+function composeBroker(p: BrokerParts): string {
+  const host = p.host.trim()
+  if (host === '') return ''
+  let h = host
+  if (h.includes(':') && !h.startsWith('[')) h = `[${h}]`
+  const port = p.port.trim()
+  let path = p.path.trim()
+  if (path !== '' && !path.startsWith('/')) path = '/' + path
+  return `${p.scheme}://${h}${port !== '' ? ':' + port : ''}${path}`
 }
 
 /** 取出阿里云接入点里的实例 ID（接入点写成“实例ID.mqtt.aliyuncs.com”），不是这个形式时返回空串。 */
@@ -85,6 +137,10 @@ export function ConnectionDialog({ conn, onClose }: { conn: Connection; onClose:
   const [passwordLoaded, setPasswordLoaded] = useState(false)
   const [groups, setGroups] = useState<string[]>([])
   const [tab, setTab] = useState<Tab>('basic')
+  // MQTT 的 Broker 地址拆成四段编辑，填回 draft.mqtt.broker；协议单独记一份，这样主机还没填时换协议不会丢
+  const [broker, setBroker] = useState<BrokerParts>(() => parseBrokerParts(conn.mqtt.broker))
+  // 翻译规范平时折叠成一行摘要，点“选择”再展开勾选（2026-12-21 用户：默认折叠不展示）
+  const [specOpen, setSpecOpen] = useState(false)
   const [subsText, setSubsText] = useState((conn.subscriptions ?? []).map((s) => `${s.filter} | ${s.qos}`).join('\n'))
   // 打开时就把 WebSocket 的额外请求头整理好（见 tidyWsHeaders）：请求头里的 Sec-WebSocket-Protocol 挪进“子协议”一栏，
   // 握手专用的其他头去掉。整理过什么记下来，在窗口里说一声，免得用户发现请求头少了几行不知道怎么回事
@@ -165,6 +221,11 @@ export function ConnectionDialog({ conn, onClose }: { conn: Connection; onClose:
         aliyun: { accessKey: '', instanceId: '', groupId: '', deviceId: '', ...(d.mqtt.aliyun ?? {}), ...patch },
       },
     }))
+  /** 改 Broker 四段里的一项，同时把拼出来的地址写回 draft.mqtt.broker。 */
+  const applyBroker = (next: BrokerParts) => {
+    setBroker(next)
+    setMqtt({ broker: composeBroker(next) })
+  }
   const setWs = (patch: Partial<Connection['ws']>) => setDraft((d) => ({ ...d, ws: { ...d.ws, ...patch } }))
   const setMqttTls = (patch: Partial<Connection['mqtt']['tls']>) =>
     setDraft((d) => ({ ...d, mqtt: { ...d.mqtt, tls: { ...d.mqtt.tls, ...patch } } }))
@@ -363,16 +424,20 @@ export function ConnectionDialog({ conn, onClose }: { conn: Connection; onClose:
     return Number.isFinite(n) && n > 0 ? n : 0
   }
 
-  // 这条连接用哪几份翻译规范。没有另外挑过（列表是空的，或者写着“全部”）就是全部规范都生效
+  // 这条连接用哪几份翻译规范。没有另外挑过（列表是空的，或者写着“全部”）就是全部规范都生效；
+  // 写着“不用”（SPEC_NONE）就是一份都不用。
   const specList = useStore((s) => s.specList)
   const pickedSpecs = draft.specs ?? []
-  const specAll = pickedSpecs.length === 0 || pickedSpecs.includes(SPEC_ALL)
+  const specAll = specsAreAll(pickedSpecs)
+  const specNone = !specAll && pickedSpecs.includes(SPEC_NONE)
+  const specSummary = specTextOf({ specs: draft.specs }, specList)
+  const pickedCount = specAll ? specList.length : specNone ? 0 : specList.filter((s) => pickedSpecs.includes(s.id)).length
   /** 勾上或者取消一份规范。处于“全部”时所有规范都算勾着的：取消其中一份，就从全部里去掉它、变成只用勾着的这几份。 */
   const toggleSpec = (id: string, on: boolean) => {
-    const cur = specAll ? specList.map((s) => s.id) : pickedSpecs.filter((x) => x !== SPEC_ALL)
+    const cur = specAll ? specList.map((s) => s.id) : specNone ? [] : pickedSpecs.filter((x) => x !== SPEC_ALL && x !== SPEC_NONE)
     const next = on ? [...cur, id] : cur.filter((x) => x !== id)
     if (next.length === 0) {
-      toast('至少留一份翻译规范。要让所有连接都不用它，到“翻译规范”里把那份规范停用', 'error')
+      set({ specs: [SPEC_NONE] })
       return
     }
     // 全都勾上就回到“全部”，以后新导入的规范也自动用上
@@ -380,7 +445,7 @@ export function ConnectionDialog({ conn, onClose }: { conn: Connection; onClose:
   }
 
   return (
-    <Modal title={conn.id ? `编辑连接：${conn.name}` : '新建连接'} onClose={onClose} sizeKey="connection" width={draft.protocol === 'modbus' ? 860 : 720}>
+    <Modal title={conn.id ? `编辑连接：${conn.name}` : '新建连接'} onClose={onClose} sizeKey="connection" width={draft.protocol === 'modbus' ? 860 : 720} height={620}>
       <div className="dialog-tabs">
         <SegTabs<Tab>
           value={tab}
@@ -637,14 +702,52 @@ export function ConnectionDialog({ conn, onClose }: { conn: Connection; onClose:
               </>
             ) : (
               <>
-                <Field label="Broker 地址" hint="可以带协议头：tcp、ssl、ws、wss">
-                  <input
-                    className="input"
-                    value={draft.mqtt.broker}
-                    placeholder={draft.mqtt.version === '5' ? 'ssl://example.com:8883 或 wss://example.com/mqtt' : '192.168.1.10:1883'}
-                    onChange={(e) => setMqtt({ broker: e.target.value })}
-                  />
-                </Field>
+                <div className="broker-row">
+                  <Field label="协议">
+                    <Select className="input" value={broker.scheme} onChange={(v) => applyBroker({ ...broker, scheme: v as BrokerParts['scheme'] })}>
+                      <option value="tcp">TCP（明文）</option>
+                      <option value="ssl">SSL/TLS</option>
+                      <option value="ws">WebSocket（ws）</option>
+                      <option value="wss">WebSocket TLS（wss）</option>
+                    </Select>
+                  </Field>
+                  <Field label="IP / 主机" hint="可以直接粘贴完整地址，例如 tcp://192.168.1.10:1883 或 wss://example.com/mqtt，会自动拆到下面几项">
+                    <input
+                      className="input mono"
+                      value={broker.host}
+                      placeholder="192.168.1.10"
+                      spellCheck={false}
+                      onChange={(e) => {
+                        const v = e.target.value
+                        // 粘贴进来的是完整地址（带协议头、路径或者主机:端口）时就解析开，填到四段里
+                        const t = v.trim()
+                        if (/^[a-z][a-z0-9+.-]*:\/\//i.test(t) || t.includes('/') || /^[^\s:/]+:\d+$/.test(t) || t.startsWith('[')) {
+                          applyBroker(parseBrokerParts(v))
+                        } else {
+                          applyBroker({ ...broker, host: v })
+                        }
+                      }}
+                    />
+                  </Field>
+                  <Field label="端口">
+                    <input
+                      className="input mono"
+                      inputMode="numeric"
+                      value={broker.port}
+                      placeholder={BROKER_DEFAULT_PORTS[broker.scheme]}
+                      onChange={(e) => applyBroker({ ...broker, port: e.target.value.replace(/[^0-9]/g, '') })}
+                    />
+                  </Field>
+                  <Field label="路径" hint="地址后面的路径，例如 WebSocket 的 /mqtt；没有就留空">
+                    <input
+                      className="input mono"
+                      value={broker.path}
+                      placeholder="/mqtt"
+                      spellCheck={false}
+                      onChange={(e) => applyBroker({ ...broker, path: e.target.value })}
+                    />
+                  </Field>
+                </div>
                 <div className="grid-3">
                   <Field label="MQTT 版本" hint="不知道就选 3.1.1：它是用得最多的版本，几乎每台服务器都支持；5.0 是新版，多了一些功能（会话过期、原因码等），只有确定服务器支持才选它">
                     <Select className="input" value={draft.mqtt.version} onChange={(v) => setMqtt({ version: v })}>
@@ -677,23 +780,47 @@ export function ConnectionDialog({ conn, onClose }: { conn: Connection; onClose:
               </>
             )}
 
-            {/* 翻译规范是全局的，按主题匹配：默认全部规范都生效；也可以只给这条连接挑其中几份（2026-12-10 用户：一个连接可以同时用多种规范） */}
-            <Field label="翻译规范" hint="全局的规范库，按主题匹配：消息的主题落在哪份规范的范围里，就用哪份翻译。默认全部生效，也可以只给这条连接挑几份">
-              <div className="field-picks spec-picks">
-                <label className="field-pick" title="这条连接用规范库里的全部规范。取消其中一份，就变成只用勾着的这几份">
-                  <input type="checkbox" checked={specAll} onChange={(e) => e.target.checked && set({ specs: [SPEC_ALL] })} />
-                  全部规范{specList.length > 0 ? `（${specList.length} 份）` : ''}
-                </label>
-                {specList.map((s) => (
-                  <label
-                    key={s.id}
-                    className={'field-pick' + (s.on ? '' : ' is-off')}
-                    title={s.on ? `${s.rules} 条规则 · ${s.fields} 个字段${s.imported ? ` · ${s.imported} 导入` : ''}` : '这份规范已经停用，哪条连接都不用它。要用它，先到“翻译规范”里把它启用'}
-                  >
-                    <input type="checkbox" checked={specAll || pickedSpecs.includes(s.id)} disabled={!s.on} onChange={(e) => toggleSpec(s.id, e.target.checked)} />
-                    <span className="ellipsis">{s.name}</span>
-                  </label>
-                ))}
+            {/* 翻译规范是全局的，按主题匹配：默认全部规范都生效；也可以只给这条连接挑其中几份，或者一份都不用。
+                平时折叠成一行摘要，点开再勾选（2026-12-21 用户：翻译规范支持全选、清空，默认折叠不展示） */}
+            <Field label="翻译规范" hint="全局的规范库，按主题匹配：消息的主题落在哪份规范的范围里，就用哪份翻译。默认全部生效，也可以只给这条连接挑几份，或者清空不用">
+              <div className="spec-fold">
+                <div className="spec-fold-head">
+                  <span className="spec-fold-summary ellipsis" title={specSummary}>
+                    {specSummary}
+                  </span>
+                  <Button icon={specOpen ? 'chevronUp' : 'chevronDown'} onClick={() => setSpecOpen((v) => !v)} aria-expanded={specOpen}>
+                    {specOpen ? '收起' : '选择'}
+                  </Button>
+                </div>
+                {specOpen && (
+                  <div className="spec-fold-body">
+                    <div className="spec-fold-actions">
+                      <Button icon="check" disabled={specList.length === 0 || specAll} onClick={() => set({ specs: [SPEC_ALL] })}>
+                        全选
+                      </Button>
+                      <Button icon="close" disabled={specNone} onClick={() => set({ specs: [SPEC_NONE] })}>
+                        清空
+                      </Button>
+                      <span className="muted small">
+                        {specList.length === 0 ? '规范库是空的' : `已选 ${pickedCount} / ${specList.length} 份`}
+                      </span>
+                    </div>
+                    {specList.length > 0 && (
+                      <div className="field-picks spec-picks">
+                        {specList.map((s) => (
+                          <label
+                            key={s.id}
+                            className={'field-pick' + (s.on ? '' : ' is-off')}
+                            title={s.on ? `${s.rules} 条规则 · ${s.fields} 个字段${s.imported ? ` · ${s.imported} 导入` : ''}` : '这份规范已经停用，哪条连接都不用它。要用它，先到“翻译规范”里把它启用'}
+                          >
+                            <input type="checkbox" checked={specAll || pickedSpecs.includes(s.id)} disabled={!s.on} onChange={(e) => toggleSpec(s.id, e.target.checked)} />
+                            <span className="ellipsis">{s.name}</span>
+                          </label>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )}
               </div>
               {specList.length === 0 && <div className="muted small">还没有导入翻译规范。顶栏的“翻译规范”按钮可以导入：把协议文档交给 AI 生成规范，所有连接都生效。</div>}
             </Field>
@@ -860,13 +987,15 @@ export function ConnectionDialog({ conn, onClose }: { conn: Connection; onClose:
             </div>
           </div>
         )}
-        <Button icon="bolt" disabled={busy} onClick={() => void doTest()}>
-          测试连接
-        </Button>
-        {/* 说明原来是一整段跟在按钮后面（截图里挤成四行、把按钮顶到左边）。收成一个问号，悬停看全文（2026-12-16 用户） */}
-        <span className="field-hint is-tip" title={testHint(draft.protocol)} role="note" aria-label="测试连接做了什么">
-          ?
-        </span>
+        <div className="dialog-foot-lead">
+          <Button icon="bolt" disabled={busy} onClick={() => void doTest()}>
+            测试连接
+          </Button>
+          {/* 说明原来是一整段跟在按钮后面（截图里挤成四行、把按钮顶到左边）。收成一个问号，悬停看全文（2026-12-16 用户） */}
+          <span className="field-hint is-tip" title={testHint(draft.protocol)} role="note" aria-label="测试连接做了什么">
+            ?
+          </span>
+        </div>
         <Button onClick={onClose}>取消</Button>
         {/* 名称留空也能保存：桌面端按协议给一个默认名称（2026-12-16 用户：没填名称不让保存，下次还得填一遍） */}
         <Button kind="primary" disabled={busy} onClick={() => void doSave()}>

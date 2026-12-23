@@ -27,6 +27,9 @@ MsgClient 自身以 [Apache License 2.0](LICENSE) 发布。下面列出它直接
 | go.bug.st/serial（串口） | v1.8.0 | BSD-3-Clause |
 | goburrow/modbus（Modbus 客户端） | v0.1.0 | BSD-3-Clause |
 | goburrow/serial（goburrow/modbus 的串口依赖，间接依赖） | v0.1.0 | MIT |
+| modelcontextprotocol/go-sdk（MCP 客户端和服务端，AI 助手用） | v1.9.1 | Apache-2.0 与 MIT 混合：新代码和已同意再许可的贡献是 Apache-2.0，其余贡献仍是 MIT |
+| golang.org/x/sys（AI 助手启动本地 agent 时用作业对象管住进程树） | v0.50.0 | BSD-3-Clause |
+| go-sdk 带进的间接依赖：github.com/google/jsonschema-go、github.com/segmentio/asm、github.com/segmentio/encoding、github.com/yosida95/uritemplate/v3、golang.org/x/oauth2、golang.org/x/sync、golang.org/x/time | v0.4.3、v1.1.3、v0.5.4、v3.0.2、v0.35.0、v0.23.0、v0.15.0 | MIT、MIT、MIT、BSD-3-Clause、BSD-3-Clause、BSD-3-Clause、BSD-3-Clause |
 
 Paho 的两个库是双协议，本项目按 EDL-1.0（BSD 类）的条款使用。Redis 的 RESP 客户端和读 MQTTX 数据库用的 SQLite 读取器都是本项目自己写的，没有引入第三方库。
 

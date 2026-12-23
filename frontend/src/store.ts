@@ -3,7 +3,7 @@ import { create } from 'zustand'
 import { dropDraft, dropPayloads, errMsg, onEvent, svc } from './api'
 import { applySyntaxColors } from './palette'
 import { dropTree } from './tree'
-import type { Connection, Layout, ProbeReport, SessionInfo, SessionStats, Settings, SpecMeta } from './types'
+import type { Connection, Layout, ProbeReport, SessionInfo, SessionStats, Settings, SpecMeta, UpdateInfo } from './types'
 
 export type ToastKind = 'error' | 'info'
 
@@ -97,6 +97,12 @@ export interface StoreState {
   /** 正在新建或编辑的连接，为空表示没有打开编辑窗口。 */
   editing: Connection | null
   settingsOpen: boolean
+  /** AI 助手的面板开着没有（顶栏右边的按钮开关它）。 */
+  aiOpen: boolean
+  /** AI 助手的设置存过几次：面板看着它重新取供应商、本地 agent 和默认模型。 */
+  aiConfigStamp: number
+  /** “打开设置并停在 AI 助手那一页”按过几次：设置窗口每次打开时看它一眼。 */
+  aiSettingsNonce: number
   /** 界面实际使用的主题，system 会按系统设置换算成 dark 或 light。 */
   theme: 'dark' | 'light'
   /** 布局密度，设置里的 density 换算好的：compact 紧凑，cozy 宽松。在设置窗口里预览时也会跟着变 */
@@ -104,6 +110,8 @@ export interface StoreState {
   /** 配色主题（设置里的 palette，没填按 blue）。在设置窗口里预览时也会跟着变 */
   palette: string
   toasts: Toast[]
+  /** 新版本检测的状态（见 internal/app/update.go）：顶栏的“新版本”提示和设置里的“关于与更新”都用它。 */
+  update: UpdateInfo | null
 
   init: () => Promise<void>
   refreshConnections: () => Promise<void>
@@ -128,6 +136,11 @@ export interface StoreState {
   setActiveTab: (id: string) => void
   setEditing: (conn: Connection | null) => void
   setSettingsOpen: (open: boolean) => void
+  setAiOpen: (open: boolean) => void
+  /** 打开设置窗口，停在“AI 助手”那一页。 */
+  openAiSettings: () => void
+  /** AI 助手的设置存过了：让面板重新取一遍。 */
+  bumpAiConfig: () => void
   toast: (text: string, kind?: ToastKind) => void
   /** 开始或取消一条连接的测试。 */
   toggleTest: (id: string) => Promise<void>
@@ -287,10 +300,14 @@ export const useStore = create<StoreState>((set, get) => ({
   revealConn: null,
   editing: null,
   settingsOpen: false,
+  aiOpen: false,
+  aiConfigStamp: 0,
+  aiSettingsNonce: 0,
   theme: 'dark',
   density: 'cozy',
   palette: 'blue',
   toasts: [],
+  update: null,
 
   init: async () => {
     // 这里原来每分钟调一次 gc()：实测它只清垃圾，V8 已经占着的内存和进程占用都不降（2026-12-14），
@@ -521,7 +538,11 @@ export const useStore = create<StoreState>((set, get) => ({
 
   setEditing: (conn) => set({ editing: conn }),
 
-  setSettingsOpen: (open) => set({ settingsOpen: open }),
+  // 从别处打开设置窗口落在第一页：把“直接落到 AI 助手那一页”的记号清掉
+  setSettingsOpen: (open) => set((s) => (open ? { settingsOpen: true, aiSettingsNonce: 0 } : { settingsOpen: false })),
+  setAiOpen: (open) => set({ aiOpen: open }),
+  openAiSettings: () => set((s) => ({ settingsOpen: true, aiSettingsNonce: s.aiSettingsNonce + 1 })),
+  bumpAiConfig: () => set((s) => ({ aiConfigStamp: s.aiConfigStamp + 1 })),
 
   toast: (text, kind = 'info') => {
     const id = ++toastSeq

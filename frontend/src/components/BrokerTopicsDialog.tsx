@@ -165,6 +165,7 @@ export function BrokerTopicsDialog({ connId, onClose }: Props) {
 
   return (
     <Modal title="服务器上的主题" onClose={onClose} width={760} sizeKey="broker-topics">
+      <div className="dialog-page topics-page">
       {/* 说明分条列出，每条带缩进的小圆点：一大段灰字挤在一起看不清（用户 2026-12-09 的截图） */}
       <div className="muted small dialog-intro topics-intro">
         {protocol === 'kafka' ? (
@@ -212,7 +213,7 @@ export function BrokerTopicsDialog({ connId, onClose }: Props) {
               <div className="topics-api-row">
                 <input
                   className="input grow"
-                  placeholder="账号：EMQX 5 填 API 密钥，EMQX 4 填控制台的用户名"
+                  placeholder="账号：控制台用户名（EMQX 5/6 也可以填 API Key）"
                   autoComplete="off"
                   spellCheck={false}
                   value={api.key}
@@ -224,7 +225,7 @@ export function BrokerTopicsDialog({ connId, onClose }: Props) {
                 <input
                   className="input grow"
                   type={showSecret ? 'text' : 'password'}
-                  placeholder={hasSecret ? '密码已保存，留空不改' : '密码（EMQX 5 是 API 密钥的密码）'}
+                  placeholder={hasSecret ? '密码已保存，留空不改' : '密码：控制台密码或 API Secret'}
                   autoComplete="new-password"
                   spellCheck={false}
                   value={secret}
@@ -290,6 +291,7 @@ export function BrokerTopicsDialog({ connId, onClose }: Props) {
         })}
         {matched.length > MAX_ROWS && <div className="muted small topics-more">只列出了前 {MAX_ROWS} 个，一共 {fmtNum(matched.length)} 个。在上面的框里输入关键字缩小范围。</div>}
         {truncated && <div className="muted small topics-more">主题太多，没有列全。</div>}
+      </div>
       </div>
       <div className="dialog-foot">
         <span className="muted small">

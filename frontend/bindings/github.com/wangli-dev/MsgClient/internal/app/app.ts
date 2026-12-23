@@ -22,6 +22,246 @@ import * as core$0 from "../core/models.js";
 import * as $models from "./models.js";
 
 /**
+ * AIAgentCheck 检查一个本地 agent（不保存）：用于设置页的“检测这个 agent”和面板上提醒没装好。
+ */
+export function AIAgentCheck(ag: $models.AIAgent): $CancellablePromise<$models.AIAgentInfo> {
+    return $Call.ByID(548477765, ag);
+}
+
+/**
+ * AIAgentDelete 删掉一个本地 agent。
+ */
+export function AIAgentDelete(id: string): $CancellablePromise<void> {
+    return $Call.ByID(2166807648, id);
+}
+
+/**
+ * AIAgentSave 存一个本地 agent：有编号就改，没有就加。
+ * @return 存下来以后这个 agent 的编号（新加的也在这里分配）
+ */
+export function AIAgentSave(ag: $models.AIAgent): $CancellablePromise<string> {
+    return $Call.ByID(524715998, ag);
+}
+
+/**
+ * AIAgentsDetect 看本机装了哪几个本地 agent（只运行一次 --version，不调模型）。
+ * 配置里同类型的 agent 填了程序路径或配置目录的，按它的来查。
+ */
+export function AIAgentsDetect(): $CancellablePromise<$models.AIAgentInfo[] | null> {
+    return $Call.ByID(1881684159);
+}
+
+/**
+ * AIApproval 回答用户点没点同意（事件 approval 里的编号）。
+ */
+export function AIApproval(id: string, allow: boolean): $CancellablePromise<void> {
+    return $Call.ByID(3539746221, id, allow);
+}
+
+/**
+ * AIChatDelete 删掉一段对话（正在回答的先停下来）。
+ */
+export function AIChatDelete(id: string): $CancellablePromise<void> {
+    return $Call.ByID(2999237299, id);
+}
+
+/**
+ * AIChatGet 取一段对话。
+ */
+export function AIChatGet(id: string): $CancellablePromise<$models.AIChat> {
+    return $Call.ByID(1921207572, id);
+}
+
+/**
+ * AIChatNew 新开一段对话。没有说过话之前不落盘，也不进清单。
+ */
+export function AIChatNew(): $CancellablePromise<$models.AIChatSummary> {
+    return $Call.ByID(2409923814);
+}
+
+/**
+ * AIChats 列出对话清单，最近用过的在最上面。
+ */
+export function AIChats(): $CancellablePromise<$models.AIChatSummary[] | null> {
+    return $Call.ByID(2297961697);
+}
+
+/**
+ * AICompact 手动把一段对话较早的上下文压缩成摘要（/compact 或输入区点压缩）。
+ * @param chatID 对话编号
+ * @return 一句说明
+ */
+export function AICompact(chatID: string): $CancellablePromise<string> {
+    return $Call.ByID(3976845419, chatID);
+}
+
+/**
+ * AIConfigGet 返回现在的配置。工具服务的令牌不在这里给，要用它调 AIMCPSetup。
+ */
+export function AIConfigGet(): $CancellablePromise<$models.AIConfig> {
+    return $Call.ByID(1381436844);
+}
+
+/**
+ * AIDiscover 列出本机已经配好的模型接口（程序的环境变量、Claude Code 的设置），设置页拿它提示“点一下就能添上”。
+ * 密钥不往外给；已经添成供应商的带着那个供应商的编号。
+ */
+export function AIDiscover(): $CancellablePromise<$models.AIFound[] | null> {
+    return $Call.ByID(2161547401);
+}
+
+/**
+ * AIMCPSetup 给出把这里的工具登记到别的程序里要用的信息。没开工具服务时地址和令牌是空的。
+ */
+export function AIMCPSetup(): $CancellablePromise<$models.AIMCPSetup> {
+    return $Call.ByID(2136405615);
+}
+
+/**
+ * AIMcpDelete 删掉一个外部 MCP 服务。
+ */
+export function AIMcpDelete(id: string): $CancellablePromise<void> {
+    return $Call.ByID(38424189, id);
+}
+
+/**
+ * AIMcpSave 存一个外部 MCP 服务：有编号就改，没有就加。
+ * @return 存下来以后这个服务的编号（新加的也在这里分配）
+ */
+export function AIMcpSave(s: $models.AIMcpServer): $CancellablePromise<string> {
+    return $Call.ByID(1366775375, s);
+}
+
+/**
+ * AIMcpTest 连一下这个 MCP 服务，回来它的工具清单。
+ */
+export function AIMcpTest(id: string): $CancellablePromise<string[] | null> {
+    return $Call.ByID(2948035490, id);
+}
+
+/**
+ * AIModels 拉供应商那边的模型清单，存进配置里以后给人挑。
+ */
+export function AIModels(id: string): $CancellablePromise<string[] | null> {
+    return $Call.ByID(334337776, id);
+}
+
+/**
+ * AIProviderAdopt 把 AIDiscover 找到的一处接口添成供应商：名字用 f.Name（空了按地址起），密钥直接放进系统钥匙串、
+ * 不经过界面；顺手拉一次模型清单，那边默认的模型在清单里就选上它，本机还没有默认模型时它就是新对话的默认。
+ * 已经有一模一样的（类型和地址都相同）就接着用它，不重复添。
+ * @return 添上的供应商（带着拉到的模型清单）和没做成的事（例如模型清单没拉到）
+ */
+export function AIProviderAdopt(f: $models.AIFound): $CancellablePromise<$models.AIAdopted> {
+    return $Call.ByID(3912672287, f);
+}
+
+/**
+ * AIProviderDelete 删掉一个供应商，连同钥匙串里的密钥。
+ */
+export function AIProviderDelete(id: string): $CancellablePromise<void> {
+    return $Call.ByID(1581818800, id);
+}
+
+/**
+ * AIProviderSave 存一个供应商：有编号就改，没有就加。apiKey 不为空时换掉钥匙串里的密钥，clearKey 为真时删掉。
+ * @return 存下来以后这个供应商的编号（新加的也在这里分配）
+ */
+export function AIProviderSave(p: $models.AIProvider, apiKey: string, clearKey: boolean): $CancellablePromise<string> {
+    return $Call.ByID(3463640782, p, apiKey, clearKey);
+}
+
+/**
+ * AIRegisterMCP 把这里的工具登记到一个本地 agent 里（用它自己的 mcp add），target 是 claude 或者 codex。
+ * 回来它自己打印的那句话。
+ */
+export function AIRegisterMCP(target: string): $CancellablePromise<string> {
+    return $Call.ByID(1257816013, target);
+}
+
+/**
+ * AIRememberAgent 记住某个本地 agent 上次用的模型名和思考水平（空串表示用 agent 自己的默认），
+ * 之后新对话用这个 agent 时自动套用。
+ */
+export function AIRememberAgent(agentID: string, model: string, reasoning: string): $CancellablePromise<void> {
+    return $Call.ByID(1346670562, agentID, model, reasoning);
+}
+
+/**
+ * AISend 在一段对话里问一句，回答在后台出，过程用 ai:event 事件报给界面。
+ * connID、topic 是用户问的时候正看着的连接和主题（首页上是空的），工具里的“这条连接”“这个主题”指的就是它。
+ * attach 是带上的附件：文本文件拼在问题后面当资料，图片作为原图发给模型。
+ */
+export function AISend(chatID: string, text: string, connID: string, topic: string, attach: $models.AIAttach[] | null): $CancellablePromise<void> {
+    return $Call.ByID(4203517228, chatID, text, connID, topic, attach);
+}
+
+/**
+ * AISetAutoScope 给一段对话设自动批准的范围：low（只读自动，改动先确认）、medium（小改动也自动）、high（大多自动）。
+ */
+export function AISetAutoScope(chatID: string, scope: string): $CancellablePromise<void> {
+    return $Call.ByID(2416539903, chatID, scope);
+}
+
+/**
+ * AISetModel 给一段对话选用哪个模型（provider:<编号>[:<编码后的模型名>] 或 agent:<编号>[:<编码后的模型名>]），空是跟着设置里的默认。下一条起用它。
+ * asDefault 为真时也把它记成新对话的默认（在面板上选模型就是这样）。
+ */
+export function AISetModel(chatID: string, model: string, asDefault: boolean): $CancellablePromise<void> {
+    return $Call.ByID(441461051, chatID, model, asDefault);
+}
+
+/**
+ * AISetReasoning 给一段对话设思考水平（default/none/minimal/low/medium/high/xhigh/max，空是默认）。下一条起用它。
+ */
+export function AISetReasoning(chatID: string, effort: string): $CancellablePromise<void> {
+    return $Call.ByID(2183097622, chatID, effort);
+}
+
+/**
+ * AISettingsSave 存通用设置，并按它开关工具服务。
+ */
+export function AISettingsSave(s: $models.AISettings): $CancellablePromise<void> {
+    return $Call.ByID(1774412158, s);
+}
+
+/**
+ * AISkills 列出用户技能（不带正文）。
+ */
+export function AISkills(): $CancellablePromise<$models.AISkill[] | null> {
+    return $Call.ByID(3856351700);
+}
+
+/**
+ * AISkillsOpen 在系统的文件管理器里打开用户技能目录（没有这一层就自动建出来）。
+ */
+export function AISkillsOpen(): $CancellablePromise<void> {
+    return $Call.ByID(1331687828);
+}
+
+/**
+ * AISkillsReload 重新扫描用户技能目录再列一遍。
+ */
+export function AISkillsReload(): $CancellablePromise<$models.AISkill[] | null> {
+    return $Call.ByID(299884441);
+}
+
+/**
+ * AIStop 停下一段对话正在给的回答：已经出来的部分留着。
+ */
+export function AIStop(chatID: string): $CancellablePromise<void> {
+    return $Call.ByID(3119085470, chatID);
+}
+
+/**
+ * AITestProvider 试一下供应商能不能用：拉一次模型清单；选了模型的，再真问一句，确认能答上来
+ * （有的网关拉清单不校验密钥，只看清单会以为连上了）。
+ */
+export function AITestProvider(id: string): $CancellablePromise<string> {
+    return $Call.ByID(3844450619, id);
+}
+
+/**
  * AllSessionHistory 汇总所有连接的本地历史占用。只算有文件的连接，没存过的连接不算在里面。
  */
 export function AllSessionHistory(): $CancellablePromise<$models.HistoryTotals> {
@@ -42,6 +282,13 @@ export function BrokerOverview(id: string): $CancellablePromise<$models.BrokerOv
  */
 export function BrokerTopics(id: string): $CancellablePromise<$models.BrokerTopicList> {
     return $Call.ByID(553126217, id);
+}
+
+/**
+ * CheckUpdate 现在就查一次新版本，界面上的手动检查走这里，失败时把原因带回。
+ */
+export function CheckUpdate(): $CancellablePromise<$models.UpdateInfo> {
+    return $Call.ByID(3882440801);
 }
 
 /**
@@ -135,9 +382,9 @@ export function ConnectionPassword(id: string): $CancellablePromise<string> {
 }
 
 /**
- * CopyConnections 把选中的连接配置复制到剪贴板。ids 为空表示全部。
- * withPasswords 为 true 时连密码一起复制，剪贴板里会有明文密码。
- * 复制出来的内容和导出的文件是同一种格式，在另一台机器上用“从剪贴板导入”就能粘贴进去。返回复制的个数。
+ * CopyConnections 把选中的连接信息复制到剪贴板。ids 为空表示全部。
+ * 只复制链接、账号、密码（withPasswords 为 true 时才有）和订阅；普通 MQTT 不写协议，别的协议带上 protocol 方便导入时还原。
+ * 返回复制的个数。
  */
 export function CopyConnections(ids: string[] | null, withPasswords: boolean): $CancellablePromise<number> {
     return $Call.ByID(3043885166, ids, withPasswords);
@@ -223,10 +470,11 @@ export function DuplicateConnection(id: string): $CancellablePromise<$models.Con
 
 /**
  * ExportConnections 把选中的连接导出成一个文件。ids 为空表示全部。
- * 默认不导出密码，withPasswords 为 true 时才带上。返回导出的个数，用户取消时返回 0。
+ * 默认不导出密码，withPasswords 为 true 时才带上。withAI 为 true 时连 AI 助手的配置一起导出，密钥跟着 withPasswords。
+ * 返回导出的连接个数，用户取消时返回 0。
  */
-export function ExportConnections(ids: string[] | null, withPasswords: boolean): $CancellablePromise<number> {
-    return $Call.ByID(2540876395, ids, withPasswords);
+export function ExportConnections(ids: string[] | null, withPasswords: boolean, withAI: boolean): $CancellablePromise<number> {
+    return $Call.ByID(2540876395, ids, withPasswords, withAI);
 }
 
 /**
@@ -309,9 +557,10 @@ export function HistoryCount(id: string): $CancellablePromise<number> {
 }
 
 /**
- * ImportConnections 从一个文件导入连接，返回导入的连接。名称重复的会加序号，编号一律重新生成。用户取消时返回空。
+ * ImportConnections 从一个文件导入配置：文件里有的连接和 AI 助手的配置都导进来。连接的名称重复了会加序号，编号一律重新生成。
+ * 用户取消时返回空的结果。
  */
-export function ImportConnections(): $CancellablePromise<$models.Connection[] | null> {
+export function ImportConnections(): $CancellablePromise<$models.ConfigImportResult> {
     return $Call.ByID(1325640030);
 }
 
@@ -326,9 +575,9 @@ export function ImportExplorerConnections(path: string, sourceIds: string[] | nu
 }
 
 /**
- * ImportFromClipboard 从剪贴板导入连接，返回导入的连接。剪贴板里应当是导出文件或“复制配置”得到的内容。
+ * ImportFromClipboard 从剪贴板导入配置，剪贴板里应当是导出文件或“复制配置”得到的内容。
  */
-export function ImportFromClipboard(): $CancellablePromise<$models.Connection[] | null> {
+export function ImportFromClipboard(): $CancellablePromise<$models.ConfigImportResult> {
     return $Call.ByID(1786563841);
 }
 
@@ -477,6 +726,15 @@ export function NodeSpec(id: string, node: number): $CancellablePromise<core$0.T
  */
 export function OpenDataDir(which: string): $CancellablePromise<void> {
     return $Call.ByID(539314943, which);
+}
+
+/**
+ * OpenLink 用系统默认的浏览器打开回答里的一个链接。只认 http 和 https 的网址：回答是从模型来的，
+ * 别的协议（本地文件、自定义的协议一类的）不开。
+ * @param link 回答里的链接
+ */
+export function OpenLink(link: string): $CancellablePromise<void> {
+    return $Call.ByID(3489143632, link);
 }
 
 /**
@@ -719,6 +977,13 @@ export function SetTreeRates(id: string, on: boolean): $CancellablePromise<void>
  */
 export function SetUiCadence(cadence: string): $CancellablePromise<void> {
     return $Call.ByID(2360509069, cadence);
+}
+
+/**
+ * SetUpdateNotice 记下一条要告诉用户的更新结果（上一次自动更新成功或者没换成），界面提示一次。
+ */
+export function SetUpdateNotice(msg: string): $CancellablePromise<void> {
+    return $Call.ByID(392692309, msg);
 }
 
 /**
@@ -968,6 +1233,34 @@ export function UiMemoryMB(): $CancellablePromise<[number, boolean]> {
  */
 export function Unsubscribe(id: string, filter: string): $CancellablePromise<void> {
     return $Call.ByID(2377285173, id, filter);
+}
+
+/**
+ * UpdateDownload 下载新版本的安装包，进度用事件 update:state 报给界面。
+ */
+export function UpdateDownload(): $CancellablePromise<void> {
+    return $Call.ByID(103212517);
+}
+
+/**
+ * UpdateInstall 把下好的安装包里的程序取出来，交给更新助手去替换（见 update_apply.go），然后退出让新版本启动。
+ */
+export function UpdateInstall(): $CancellablePromise<void> {
+    return $Call.ByID(3798921500);
+}
+
+/**
+ * UpdateOpenPage 用系统默认的浏览器打开发布页面。
+ */
+export function UpdateOpenPage(): $CancellablePromise<void> {
+    return $Call.ByID(3790598230);
+}
+
+/**
+ * UpdateState 给出更新功能此刻的状态。界面一打开先取一次，之后靠事件 update:state 跟着变。
+ */
+export function UpdateState(): $CancellablePromise<$models.UpdateInfo> {
+    return $Call.ByID(741202138);
 }
 
 /**

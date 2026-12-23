@@ -8,6 +8,10 @@ import { ConnPopover } from './components/ConnPopover'
 import { HomeView } from './components/HomeView'
 const SettingsDialog = lazy(() => import('./components/SettingsDialog').then((m) => ({ default: m.SettingsDialog })))
 import { SessionView } from './components/SessionView'
+import { UpdateButton } from './components/UpdateButton'
+// AI 助手的面板只在打开时才加载
+const AiPanel = lazy(() => import('./components/AiPanel').then((m) => ({ default: m.AiPanel })))
+import { AiEntry } from './components/AiEntry'
 const SpecDialog = lazy(() => import('./components/SpecDialog').then((m) => ({ default: m.SpecDialog })))
 import { ConnHoverCard } from './components/ConnectionList'
 import { Icon } from './components/Icon'
@@ -27,6 +31,7 @@ export default function App() {
   const activeTab = useStore((s) => s.activeTab)
   const editing = useStore((s) => s.editing)
   const settingsOpen = useStore((s) => s.settingsOpen)
+  const aiOpen = useStore((s) => s.aiOpen)
   const theme = useStore((s) => s.theme)
   const toasts = useStore((s) => s.toasts)
   const specDialog = useStore((s) => s.specDialog)
@@ -51,6 +56,21 @@ export default function App() {
         e.preventDefault()
         e.stopPropagation()
       }
+    }
+    window.addEventListener('keydown', onKey, true)
+    return () => window.removeEventListener('keydown', onKey, true)
+  }, [])
+
+  // Ctrl+W 关闭当前页签（2026-12-21 用户：支持 Ctrl+W 关闭页签）。在 window 的捕获阶段拦下来，
+  // 不然 WebView2 会把它当成关闭窗口；没开页签时也拦着，只当没按，不把整个窗口关掉
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (!(e.ctrlKey || e.metaKey) || e.shiftKey || e.altKey || e.key.toLowerCase() !== 'w') return
+      e.preventDefault()
+      e.stopPropagation()
+      if (e.repeat) return
+      const st = useStore.getState()
+      if (st.activeTab) void st.closeTab(st.activeTab)
     }
     window.addEventListener('keydown', onKey, true)
     return () => window.removeEventListener('keydown', onKey, true)
@@ -132,6 +152,10 @@ export default function App() {
         {tabs.length === 0 && <span className="spacer" />}
         {/* 新建连接的加号在会话页面最左边的图标栏上（连接图标下面）；一个页签都没打开时，连接列表自己的工具栏上有“新建连接” */}
         {/* 翻译规范是全局的（按主题匹配），入口放在顶栏：导入协议规范、管理规范库 */}
+        {/* 有新版本时才出现的提示：点开可以下载、安装（2026-12-20 用户：自动检测新版本并在右上角提示） */}
+        <UpdateButton />
+        {/* AI 助手：右上角的按钮，开关贴着右边的一块面板（2026-12-20 用户） */}
+        <AiEntry />
         <IconButton icon="translate" title="翻译规范：导入协议规范、管理规范库（按主题匹配，所有连接都生效）" onClick={() => setSpecDialog({ tab: 'library', nonce: Date.now() })} />
         <IconButton
           icon={theme === 'dark' ? 'sun' : 'moon'}
@@ -142,7 +166,8 @@ export default function App() {
         {ownCaption && <CaptionButtons />}
       </header>
 
-      <div className="main">
+      {/* AI 助手的面板停在右边时主区域让出同样宽的一截：不然它会盖住右边一列的后半截 */}
+      <div className={'main' + (aiOpen ? ' has-ai' : '')}>
         {active ? (
           <SessionView key={active.id} connId={active.id} />
         ) : (
@@ -154,6 +179,7 @@ export default function App() {
       <StatusBar />
       {editing && <PanelBoundary key="conn" name="编辑连接"><Suspense fallback={null}><ConnectionDialog key={editing.id || 'new'} conn={editing} onClose={() => setEditing(null)} /></Suspense></PanelBoundary>}
       {settingsOpen && <PanelBoundary key="settings" name="设置"><Suspense fallback={null}><SettingsDialog onClose={() => setSettingsOpen(false)} /></Suspense></PanelBoundary>}
+      {aiOpen && <PanelBoundary key="ai" name="AI 助手"><Suspense fallback={null}><AiPanel /></Suspense></PanelBoundary>}
       {specDialog && <PanelBoundary key="spec" name="翻译规范"><Suspense fallback={null}><SpecDialog key={specDialog.nonce} initial={specDialog} onClose={() => setSpecDialog(null)} /></Suspense></PanelBoundary>}
       {/* 各处的确认框都由它来弹 */}
       <ConfirmHost />

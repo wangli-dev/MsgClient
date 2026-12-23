@@ -1,7 +1,8 @@
 // 翻译规范的应用层：规范库的读写（导入、导出、改名、停用、删除、逐条编辑），详情按主题取翻译，
 // 以及给一条连接算出生效的翻译规则、装到它的接入管道上。
 //
-// 规范是全局的：数据目录 specs 下一个文件一份，按主题匹配。哪条连接用哪几份记在连接配置的 Specs 里，不写就是全部；
+// 规范是全局的：数据目录 specs 下一个文件一份，按主题匹配。哪条连接用哪几份记在连接配置的 Specs 里，不写就是全部，
+// 写 SpecNone 表示一份都不用（2026-12-21 用户：翻译规范支持清空）；
 // 消息行尾的说明、录制和导出用的翻译规则，是把这些规范里带取值对照表的字段拆开、按连接装进管道的。
 package app
 
@@ -31,6 +32,10 @@ type specFile struct {
 
 // SpecAll 是 Connection.Specs 里的一个记号，表示这条连接用规范库里的全部规范。
 const SpecAll = "*"
+
+// SpecNone 是 Connection.Specs 里的一个记号，表示这条连接一份翻译规范都不用（2026-12-21 用户：翻译规范支持清空）。
+// 规范编号都是随机十六进制串，不会和这个记号撞上。
+const SpecNone = "none"
 
 // isSpecID 判断一个字符串能不能当规范的编号（也就是文件名）：只认字母、数字、下划线和短横线。
 // 编号都是自己生成的随机十六进制串，这里挡的是从界面传回来的值。
@@ -259,10 +264,14 @@ func editorMappings(spec core.TransSpec) []core.FieldMapping {
 // ---------- 连接用哪几份规范 ----------
 
 // usesAllSpecs 判断一条连接是不是用规范库里的全部规范（没有另外挑过）。
+// 写着 SpecNone 的明确表示一份都不用，不是“全部”。
 func (c *Connection) usesAllSpecs() bool {
 	for _, s := range c.Specs {
 		if s == SpecAll {
 			return true
+		}
+		if s == SpecNone {
+			return false
 		}
 	}
 	return len(c.Specs) == 0
@@ -382,13 +391,18 @@ func (a *App) applySpecsAll() {
 }
 
 // tidySpecs 整理一条连接保存的“用哪几份规范”：编号重复的、规范库里已经没有的都去掉；写着“全部”的就只留那一个记号。
-// 一个都不剩也表示用全部（界面不许把最后一份也取消，这里只是兜底）。
+// “一份都不用”（SpecNone）也保留成单独一个记号。一个都不剩时仍然按全部算（旧配置里没有这一项就是全部）。
 func (a *App) tidySpecs(ids []string) []string {
 	all := a.specs()
 	var out []string
+	none := false
 	for _, id := range ids {
 		if id == SpecAll {
 			return []string{SpecAll}
+		}
+		if id == SpecNone {
+			none = true
+			continue
 		}
 		known, dup := false, false
 		for _, f := range all {
@@ -405,6 +419,9 @@ func (a *App) tidySpecs(ids []string) []string {
 		if known && !dup {
 			out = append(out, id)
 		}
+	}
+	if none {
+		return []string{SpecNone}
 	}
 	return out
 }

@@ -108,6 +108,10 @@ type App struct {
 
 	memStop chan struct{} // 内存看护的停止信号（见 mem.go）
 	memOnce sync.Once
+
+	upd *updater // 新版本的检查、下载和安装（见 update.go）
+
+	ai *aiHub // AI 助手的配置、对话和工具服务（见 ai.go）
 }
 
 // New 创建应用层。host 提供桌面能力，dirs 是数据文件放的几个目录（见 datadir.go）。
@@ -128,10 +132,18 @@ func New(host Host, dirs DataDirs) (*App, error) {
 		sessions: make(map[string]*session), opening: make(map[string]bool), testing: make(map[string]context.CancelFunc),
 		records: make(map[string]*recordRun),
 		memStop: make(chan struct{}),
+		ai:      newAIHub(dirs.Config),
 	}
+	a.ai.owner = a
 	// 内存的回收门槛和空闲时的归还（见 mem.go）
 	initMemoryPolicy()
 	go a.watchMemory(a.memStop)
+	if _, headless := host.(HeadlessHost); !headless {
+		// 新版本的定时检查（见 update.go）。命令行的录制进程没有界面，不查
+		a.initUpdates()
+		// 设置里开着 AI 助手的工具服务的，启动以后就开起来
+		go a.ai.startServer()
+	}
 	// 旧版本里跟着连接保存的字段翻译规则收进规范库。收不动的（文件写不进去）不算启动失败：
 	// 规则还留在连接里，下次启动再收；这条连接打开时至少还有字段取值的翻译
 	_ = a.absorbLegacyRules()
@@ -581,6 +593,8 @@ func (a *App) Shutdown() {
 	for _, s := range all {
 		s.close()
 	}
+	a.ai.shutdown()
+	a.stopDownload()
 	a.memOnce.Do(func() { close(a.memStop) })
 }
 

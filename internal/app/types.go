@@ -222,7 +222,7 @@ type Connection struct {
 	Pins        []string            `json:"pins"`        // 收藏的主题，显示在主题树的最上面
 	Mappings    []core.FieldMapping `json:"mappings"`    // 旧版本跟着连接保存的字段翻译规则。现在规则都在全局的规范库里，这一项只在把旧规则收进规范库时读（见 absorbLegacyRules），不再往里写
 	// Specs 是这条连接用哪几份翻译规范的编号。规范是全局的、按主题匹配：不含 SpecAll、也不是空的时只用列出来的这几份；
-	// 空的或者含 SpecAll（“全部”）时规范库里的每一份都生效
+	// 空的或者含 SpecAll（“全部”）时规范库里的每一份都生效；只含 SpecNone 时一份都不用
 	Specs    []string    `json:"specs,omitempty"`
 	LastTest *TestRecord `json:"lastTest,omitempty"`
 }
@@ -293,6 +293,8 @@ type Settings struct {
 	UiFont       string         `json:"uiFont"`       // 界面正文的字体：default 系统默认、yahei 微软雅黑、simhei 黑体、kai 楷体，或直接填一个字体名
 	UiFontSize   int            `json:"uiFontSize"`   // 界面正文的基准字号，13～20 磅；样式表里所有文字都按它等比缩放
 	Palette      string         `json:"palette"`      // 配色主题：只换强调色和主题树的层级色，底色、文字色不变。blue 靛蓝（默认）、teal 青碧、violet 紫罗兰、green 松绿
+	AutoUpdate   *bool          `json:"autoUpdate"`   // 启动后和之后每隔几小时自动检查新版本，有新版本时在右上角提示。没设置过是开
+	UpdateSkip   string         `json:"updateSkip"`   // 界面上点了“忽略此版本”记下的版本号，这个版本不再提示；出了更新的版本会重新提示
 }
 
 // MsgFieldRule 是消息列表里“内容里的字段”的一条过滤规则：mode 是 pick 时只显示 Paths 里的字段，hide 时把它们去掉。
@@ -371,4 +373,14 @@ type Host interface {
 	ClipboardText() (string, bool)
 	// ShowInFolder 在系统的文件管理器里打开 path 所在的文件夹。
 	ShowInFolder(path string) error
+	// OpenURL 用系统默认的浏览器打开一个网址。
+	OpenURL(url string) error
+	// Quit 退出程序。更新功能装好新版本后用它关掉自己，让新的进程接上。
+	Quit()
+}
+
+// HeadlessHost 是不带界面的运行方式（命令行的 record 子命令）在 Host 之外实现的标记：
+// 这种进程不查新版本，也不开 AI 助手的工具服务。
+type HeadlessHost interface {
+	Headless() bool
 }

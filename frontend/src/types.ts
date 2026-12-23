@@ -5,7 +5,9 @@ import type {
   Layout, BranchLevel, RecordOptions, RecordState, ClientInfo, SelfClient, ClientList, DataDirs,
   Highlight, BrokerTopic, BrokerTopicList, BrokerAPITest, BrokerOverview, BrokerNode, BrokerAlarm, LogEntry, LogPage, TraceState, MsgFieldRule,
   MQTTXConnection, MQTTXImportResult, SerialConfig, ModbusConfig, ModbusPoint, HistoryInfo, HistoryTotals,
-  SpecMeta, SpecRuleInfo, SpecResult, SpecBatch, SpecLibrary, SpecGuideParts,
+  SpecMeta, SpecRuleInfo, SpecResult, SpecBatch, SpecLibrary, SpecGuideParts, UpdateInfo, ConfigImportResult,
+  KVPair, AIProvider, AIAgent, AIMcpServer, AISettings, AIConfig, AIAgentInfo, AIMCPSetup, AIChatSummary, AIChat, AIMessage, AIBlock, AIAttach,
+  AIFound, AIAdopted, AIQuickMessage, AISkill,
 } from '../bindings/github.com/wangli-dev/MsgClient/internal/app/models'
 import type { NodeInfo, CaptureFilter, StoreConfig, TopicStats, FieldStat, FieldPoint, ValueCount, FieldInfo, FieldMapping, FieldValue, TopicSpec, TransField } from '../bindings/github.com/wangli-dev/MsgClient/internal/core/models'
 import type { ProbeReport, ProbeStep, TLSConfig } from '../bindings/github.com/wangli-dev/MsgClient/internal/adapter/models'
@@ -19,17 +21,51 @@ export type {
   Highlight, BrokerTopic, BrokerTopicList, BrokerAPITest, BrokerOverview, BrokerNode, BrokerAlarm, LogEntry, LogPage, TraceState, MsgFieldRule,
   MQTTXConnection, MQTTXImportResult, SerialConfig, ModbusConfig, ModbusPoint, HistoryInfo, HistoryTotals,
   SpecMeta, SpecRuleInfo, SpecResult, SpecBatch, SpecLibrary, SpecGuideParts,
-  FieldMapping, FieldValue, TopicSpec, TransField,
+  FieldMapping, FieldValue, TopicSpec, TransField, UpdateInfo, ConfigImportResult,
+  KVPair, AIProvider, AIAgent, AIMcpServer, AISettings, AIConfig, AIAgentInfo, AIMCPSetup, AIChatSummary, AIChat, AIMessage, AIBlock, AIAttach,
+  AIFound, AIAdopted, AIQuickMessage, AISkill,
+}
+
+/** AIEvent 是 AI 助手往界面报的一件事（事件 ai:event，桌面端的 AIEvent）。它只走事件、不走绑定的方法，
+ *  生成的代码里没有它，这里照桌面端的结构写一份。kind 是哪一种：start、text、reasoning、sync、tool、tool_end、
+ *  approval、approval_end、notice、usage、done；其余几项只在用到的那种里带着。 */
+export interface AIEvent {
+  chat: string
+  kind: string
+  /** 对话里看得见的第几条消息 */
+  msg?: number
+  /** 块在这条消息里的序号 */
+  index?: number
+  /** 新到的几个字，或者提醒、失败原因、要点同意的事 */
+  text?: string
+  block?: AIBlock | null
+  message?: AIMessage | null
+  in?: number
+  out?: number
+  /** 等用户点同意的那件事的编号 */
+  approval?: string
+  /** approval_end 里：同意了 */
+  ok?: boolean
+  /** done 里：用户按了停止 */
+  stopped?: boolean
 }
 
 /** 连接的 specs 里用到的记号：这条连接用规范库里的全部规范（和桌面端的 SpecAll 一致）。 */
 export const SPEC_ALL = '*'
+/** 连接的 specs 里的记号：这条连接一份翻译规范都不用（和桌面端的 SpecNone 一致，2026-12-21 用户：翻译规范支持清空）。 */
+export const SPEC_NONE = 'none'
+
+/** 这条连接的 specs 是不是表示“全部规范”：没挑过（空）或者写着“全部”都是；写着“不用”的不算。 */
+export function specsAreAll(specs: readonly string[] | null | undefined): boolean {
+  const picked = specs ?? []
+  return !picked.includes(SPEC_NONE) && (picked.length === 0 || picked.includes(SPEC_ALL))
+}
 
 /** 这条连接用哪几份翻译规范，写成一句话。specs 是规范库里的全部规范。 */
 export function specTextOf(c: Pick<Connection, 'specs'>, specs: readonly Pick<SpecMeta, 'id' | 'name'>[]): string {
   const picked = c.specs ?? []
-  const all = picked.length === 0 || picked.includes(SPEC_ALL)
-  if (all) return specs.length === 0 ? '全部（规范库是空的）' : `全部规范（${specs.length} 份）`
+  if (picked.includes(SPEC_NONE) && !picked.includes(SPEC_ALL)) return '不使用翻译规范'
+  if (specsAreAll(picked)) return specs.length === 0 ? '全部（规范库是空的）' : `全部规范（${specs.length} 份）`
   const names = picked.map((id) => specs.find((s) => s.id === id)?.name).filter((n): n is string => !!n)
   return names.length > 0 ? names.join('、') : '（挑的规范已经删掉了）'
 }

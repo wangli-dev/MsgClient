@@ -8,7 +8,7 @@ export function isCompact(density: string | undefined): boolean {
 /** 主题树里一行多高。列表是按位置摆的，要在画出来之前就知道每行的高度（样式表里 .tree-line 的高度再加一行之间的 2 像素）。
  *  one 是只有主题名的一行，two 是下面还带着名下最新一条消息的行，head 是“收藏的主题”那个分组标题。 */
 export function treeRowHeights(density: string | undefined): { one: number; two: number; head: number } {
-  return isCompact(density) ? { one: 25, two: 42, head: 22 } : { one: 29, two: 46, head: 26 }
+  return isCompact(density) ? { one: 24, two: 41, head: 22 } : { one: 26, two: 43, head: 26 }
 }
 
 /** 界面正文的基准字号。设置里的“界面字号”就是围绕它缩放的，行高也按它算。 */

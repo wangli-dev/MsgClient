@@ -14,6 +14,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/wangli-dev/MsgClient/internal/adapter/kafka"
@@ -37,8 +38,10 @@ type brokerAPI struct {
 	client *http.Client
 	base   string // 接口的根地址，不带结尾的斜杠，例如 http://主机:18083
 	ver    string // EMQX 的大版本：4 或 5
-	key    string // 账号
-	secret string // 密码
+	key    string // 账号：API Key，或者控制台的管理员用户名
+	secret string // 密码：API Secret，或者控制台的管理员密码
+	mu     sync.Mutex
+	token  string // EMQX 5/6 用控制台账号登录后拿到的令牌（2026-12-21 用户：控制台账号密码正常，工具却提示账号密码不对）
 }
 
 // NormalizeBrokerAPIURL 把用户填的管理接口地址整理成可以直接往后面拼接口路径的根地址。
@@ -145,11 +148,15 @@ func makeBrokerAPI(conn Connection, api BrokerAPI, secret string) (*brokerAPI, e
 	}
 	tr := http.DefaultTransport.(*http.Transport).Clone()
 	tr.TLSClientConfig = tlsCfg
+	ver := strings.TrimSpace(api.Version)
+	if ver == "auto" {
+		ver = ""
+	}
 	b := &brokerAPI{
 		client: &http.Client{Timeout: brokerAPITimeout, Transport: tr}, base: base,
-		ver: strings.TrimSpace(api.Version), key: strings.TrimSpace(api.Key), secret: secret,
+		ver: ver, key: strings.TrimSpace(api.Key), secret: secret,
 	}
-	if b.ver == "" || b.ver == "auto" {
+	if b.ver == "" {
 		ctx, cancel := context.WithTimeout(context.Background(), brokerAPITimeout)
 		defer cancel()
 		if b.ver, err = b.detect(ctx); err != nil {
@@ -167,41 +174,121 @@ func (b *brokerAPI) close() {
 	}
 }
 
-// do 发一个带账号密码的请求。path 是 /api/v5 或者 /api/v4 开头的路径，可以带查询参数；
-// body 为 nil 时不带请求体。返回应答码和应答的正文。
-// 网络出错、应答码不是 200（或者 204）时返回错误，错误里带着服务器说的原因；应答码见 emqxStatus。
-func (b *brokerAPI) do(ctx context.Context, method, path string, body []byte) (int, []byte, error) {
-	var rd io.Reader
-	if body != nil {
-		rd = bytes.NewReader(body)
-	}
-	req, err := http.NewRequestWithContext(ctx, method, b.base+path, rd)
+// emqxMessage 是 EMQX 拒绝请求时的应答。EMQX 5/6 的 code 是字符串（例如 BAD_API_KEY_OR_SECRET），
+// EMQX 4 的 code 是数字，所以这里只取 message，不碰 code 的类型。
+type emqxMessage struct {
+	Message string `json:"message"`
+}
+
+// bearer 取出当前登录令牌。没登录过时返回空串，按 API Key 走 Basic 认证。
+func (b *brokerAPI) bearer() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.token
+}
+
+// login 用控制台的用户名和密码登录 EMQX 5/6 的管理接口，拿一个令牌（POST /api/v5/login）。
+// EMQX 5/6 的 REST 接口用 API Key 走 Basic 认证，控制台账号密码走不通；但控制台账号可以通过登录接口换一个
+// Bearer 令牌（2026-12-21 用户：浏览器里 admin 能登录，工具却提示账号或密码不对）。
+func (b *brokerAPI) login(ctx context.Context) error {
+	body, err := json.Marshal(struct {
+		Username string `json:"username"`
+		Password string `json:"password"`
+	}{b.key, b.secret})
 	if err != nil {
-		return 0, nil, err
+		return err
 	}
-	req.SetBasicAuth(b.key, b.secret)
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, b.base+"/api/v5/login", bytes.NewReader(body))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/json")
-	if body != nil {
-		req.Header.Set("Content-Type", "application/json")
-	}
 	resp, err := b.client.Do(req)
 	if err != nil {
-		return 0, nil, fmt.Errorf("连不上管理接口：%w", err)
+		return fmt.Errorf("连不上管理接口：%w", err)
 	}
 	defer resp.Body.Close()
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, brokerAPIBodyMax))
 	if err != nil {
-		return resp.StatusCode, raw, err
+		return err
 	}
-	if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusNoContent {
-		// EMQX 拒绝请求时会在应答里说明原因，例如账号密码不对、接口没开
-		var e emqxPage
-		if json.Unmarshal(raw, &e) == nil && e.Message != "" {
-			return resp.StatusCode, raw, &emqxError{code: resp.StatusCode, text: e.Message}
+	if resp.StatusCode != http.StatusOK {
+		var m emqxMessage
+		text := ""
+		if json.Unmarshal(raw, &m) == nil && m.Message != "" {
+			text = m.Message
 		}
-		return resp.StatusCode, raw, &emqxError{code: resp.StatusCode, text: "服务器没有说明原因"}
+		if resp.StatusCode == http.StatusUnauthorized && text == "" {
+			text = "账号或密码不对"
+		}
+		if text == "" {
+			text = "服务器没有说明原因"
+		}
+		return &emqxError{code: resp.StatusCode, text: text}
 	}
-	return resp.StatusCode, raw, nil
+	var out struct {
+		Token string `json:"token"`
+	}
+	if err := json.Unmarshal(raw, &out); err != nil || out.Token == "" {
+		return errors.New("管理接口的登录应答认不出来，它可能不是 EMQX 5/6 的管理接口")
+	}
+	b.mu.Lock()
+	b.token = out.Token
+	b.mu.Unlock()
+	return nil
+}
+
+// do 发一个带账号密码的请求。path 是 /api/v5 或者 /api/v4 开头的路径，可以带查询参数；
+// body 为 nil 时不带请求体。返回应答码和应答的正文。
+// 网络出错、应答码不是 200（或者 204）时返回错误，错误里带着服务器说的原因；应答码见 emqxStatus。
+// EMQX 5/6 遇到 401 时改用控制台账号登录一次再重试，API Key 照旧走 Basic 认证。
+func (b *brokerAPI) do(ctx context.Context, method, path string, body []byte) (int, []byte, error) {
+	for attempt := 0; attempt < 2; attempt++ {
+		var rd io.Reader
+		if body != nil {
+			rd = bytes.NewReader(body)
+		}
+		req, err := http.NewRequestWithContext(ctx, method, b.base+path, rd)
+		if err != nil {
+			return 0, nil, err
+		}
+		if tok := b.bearer(); tok != "" {
+			req.Header.Set("Authorization", "Bearer "+tok)
+		} else {
+			req.SetBasicAuth(b.key, b.secret)
+		}
+		req.Header.Set("Accept", "application/json")
+		if body != nil {
+			req.Header.Set("Content-Type", "application/json")
+		}
+		resp, err := b.client.Do(req)
+		if err != nil {
+			return 0, nil, fmt.Errorf("连不上管理接口：%w", err)
+		}
+		raw, readErr := io.ReadAll(io.LimitReader(resp.Body, brokerAPIBodyMax))
+		resp.Body.Close()
+		if readErr != nil {
+			return resp.StatusCode, raw, readErr
+		}
+		// EMQX 5/6 不认控制台账号的 Basic 认证：登录换一个令牌，再把这次请求重发一遍
+		if resp.StatusCode == http.StatusUnauthorized && attempt == 0 && (b.ver == "" || b.ver == "5") {
+			if err := b.login(ctx); err != nil {
+				return resp.StatusCode, raw, err
+			}
+			continue
+		}
+		if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusNoContent {
+			// EMQX 拒绝请求时会在应答里说明原因，例如账号密码不对、接口没开
+			var m emqxMessage
+			if json.Unmarshal(raw, &m) == nil && m.Message != "" {
+				return resp.StatusCode, raw, &emqxError{code: resp.StatusCode, text: m.Message}
+			}
+			return resp.StatusCode, raw, &emqxError{code: resp.StatusCode, text: "服务器没有说明原因"}
+		}
+		return resp.StatusCode, raw, nil
+	}
+	return 0, nil, errors.New("管理接口没有正常应答")
 }
 
 // get 发一个读取的请求，把应答的 JSON 解析进 into。
@@ -643,13 +730,13 @@ func (a *App) TestBrokerAPI(connID string, api BrokerAPI, secret string) BrokerA
 		return fail("请填写管理接口的地址")
 	}
 	if api.Key == "" {
-		return fail("请填写管理接口的账号。EMQX 5 是 API Key，EMQX 4 是控制台的用户名")
+		return fail("请填写管理接口的账号。EMQX 5/6 可以填控制台的管理员用户名，也可以填 API Key；EMQX 4 填控制台的用户名")
 	}
 	if secret == "" {
 		secret = a.store.APISecret(connID)
 	}
 	if secret == "" {
-		return fail("请填写管理接口的密码。EMQX 5 是 API Key 的 Secret，EMQX 4 是控制台的密码")
+		return fail("请填写管理接口的密码。EMQX 5/6 填控制台用户名对应的密码或者 API Key 的 Secret；EMQX 4 填控制台的密码")
 	}
 	b, err := makeBrokerAPI(conn, api, secret)
 	if err != nil {

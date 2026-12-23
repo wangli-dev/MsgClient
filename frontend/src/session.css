@@ -2084,8 +2084,8 @@ button.topic-pop-item.is-active {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 5px;
-  padding: 6px 8px;
+  gap: 4px;
+  padding: 5px 6px;
   border-bottom: 1px solid var(--line);
 }
 
@@ -2095,7 +2095,7 @@ button.topic-pop-item.is-active {
 
 /* 这一行里的东西多，分段按钮排得紧一点，1280 宽的窗口下也放得进一行 */
 .detail-tools .seg-item {
-  padding: 3px 8px;
+  padding: 3px 7px;
 }
 
 /* 工具行右边的一组（翻译规范、上一条下一条、编码、复制、发送）和第一行右边的导出、收起：
@@ -2106,7 +2106,7 @@ button.topic-pop-item.is-active {
   flex: none;
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 4px;
 }
 
 .topic-tail {
@@ -2152,26 +2152,10 @@ button.topic-pop-item.is-active {
   justify-content: flex-start;
 }
 
-/* 断行点：详情够宽时用不上；不够宽、一行放不下时从这里分成两行，免得第二行只剩几个孤零零的图标。
-   阈值是实测的一行放得下的宽度：格式化、翻译两个视图多带一组展开层数的控件，要 850 像素；其余视图要 630 像素 */
+/* 断行点不再强行占一行（2026-12-21 用户：按钮换行有点早了）：每组控件本身就是不折开的 flex 小组，
+   下面按可用宽度自然折行，塞得下就留在一行。原先 860px 就强制断开，其实 730px 左右就能排下 */
 .tools-break {
   display: none;
-}
-
-@container detail (max-width: 860px) {
-  .detail-tools.is-pretty .tools-break {
-    display: block;
-    flex: 0 0 100%;
-    height: 0;
-  }
-}
-
-@container detail (max-width: 640px) {
-  .detail-tools .tools-break {
-    display: block;
-    flex: 0 0 100%;
-    height: 0;
-  }
 }
 
 .depth-step {
@@ -2194,16 +2178,17 @@ button.topic-pop-item.is-active {
   font-variant-numeric: tabular-nums;
 }
 
-/* “展开层数”这几个字只在详情够宽时露出来，窄的时候只留减号、层数和加号 */
+/* “展开层数”这几个字只在详情够宽时露出来，窄的时候只留减号、层数和加号：
+   740px 是留出这几个字以后整行还能放得下的宽度，正好让 1100 宽的窗口不早早折行 */
 .depth-label {
-  display: inline;
+  display: none;
   padding: 0 2px 0 4px;
   font-size: calc(12px * var(--font-scale));
   color: var(--fg-1);
   white-space: nowrap;
 }
 
-@container detail (min-width: 560px) {
+@container detail (min-width: 740px) {
   .depth-label {
     display: inline;
   }
@@ -2457,16 +2442,16 @@ button.topic-pop-item.is-active {
 .clean-list {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 6px;
 }
 
 .clean-item {
   display: flex;
   align-items: flex-start;
   gap: 10px;
-  padding: 8px 10px;
+  padding: 9px 11px;
   border: 1px solid var(--line);
-  border-radius: 10px;
+  border-radius: 9px;
   cursor: pointer;
 }
 
@@ -3070,7 +3055,7 @@ button.topic-pop-item.is-active {
 .stats-pick .seg-item,
 .stats-bar .seg-item,
 .detail-tools .seg-item {
-  padding: 1px 8px;
+  padding: 1px 7px;
   line-height: 20px;
 }
 
@@ -3734,12 +3719,12 @@ button.topic-pop-item.is-active {
   flex: 1;
   min-width: 0;
   overflow: auto;
-  padding: 22px 28px 24px;
+  padding: 20px 24px 22px;
 }
 
 .settings-page .form-row {
-  min-height: 44px;
-  padding: 6px 0;
+  min-height: 42px;
+  padding: 5px 0;
   align-items: flex-start;
 }
 
@@ -3748,7 +3733,8 @@ button.topic-pop-item.is-active {
 .settings-page .form-label {
   flex: none;
   width: 156px;
-  padding-top: 7px;
+  padding-top: 6px;
+  font-weight: 500;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -4166,10 +4152,10 @@ button.topic-pop-item.is-active {
   width: 52px;
   height: 26px;
   margin: 0 0 3px;
-  border: 1px dashed var(--fg-2);
+  border: 1px solid var(--accent);
   border-radius: 9px;
-  background: transparent;
-  color: var(--fg-1);
+  background: var(--accent-soft);
+  color: var(--accent);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -4179,8 +4165,8 @@ button.topic-pop-item.is-active {
 
 .rail-add:hover {
   border-color: var(--accent);
-  background: var(--accent-soft);
-  color: var(--accent);
+  background: var(--accent);
+  color: var(--accent-fg);
 }
 
 .rail-add svg {
@@ -5155,9 +5141,13 @@ button.topic-pop-item.is-active {
   min-height: 0;
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  padding: 2px 2px 0;
+  gap: 10px;
+  padding: 16px 20px 14px;
   overflow: hidden;
+}
+
+.fields-intro {
+  line-height: 1.6;
 }
 
 .fields-lib {
@@ -5693,12 +5683,32 @@ button.topic-pop-item.is-active {
 
 /* ---------- 服务器上的主题 ---------- */
 
+.topics-page {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  overflow: hidden;
+}
+
+.topics-page .dialog-intro {
+  margin-bottom: 0;
+}
+
+.topics-page .topics-api {
+  margin: 0;
+}
+
 .topics-bar {
   flex: none;
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 8px;
   padding: 10px 16px 8px;
+}
+
+.topics-page .topics-bar {
+  padding: 0;
 }
 
 .topics-bar .inline-filter {
@@ -5716,6 +5726,11 @@ button.topic-pop-item.is-active {
   min-height: 120px;
   overflow: auto;
   padding: 0 10px 8px;
+}
+
+.topics-page .topics-list {
+  min-height: 0;
+  padding: 0 2px 4px 0;
 }
 
 .topics-row {
@@ -7348,4 +7363,87 @@ body[data-splitting] .split-handle::before {
 /* 日志面板后面还有一条 overflow:auto 会盖掉上面的固定滚动条，这里再声明一次（2026-12-13 复查） */
 .log-body {
   overflow-y: scroll;
+}
+
+/* ---------- 第六十六轮：Broker 拆分、翻译规范折叠、弹框固定高度（2026-12-21 用户） ---------- */
+
+/* 编辑连接里的 Broker 地址：协议、主机、端口、路径排成一行 */
+.broker-row {
+  display: grid;
+  grid-template-columns: 132px minmax(0, 1.5fr) 88px minmax(0, 1fr);
+  gap: 8px;
+  align-items: start;
+}
+
+.broker-row .field {
+  min-width: 0;
+}
+
+/* 编辑连接里的翻译规范：平时折叠成一行摘要，点“选择”展开勾选 */
+.spec-fold {
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--bg-2);
+}
+
+.spec-fold-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 32px;
+  padding: 3px 6px 3px 10px;
+}
+
+.spec-fold-summary {
+  flex: 1;
+  min-width: 0;
+  color: var(--fg-1);
+  font-size: calc(12px * var(--font-scale));
+}
+
+.spec-fold-head .btn,
+.spec-fold-actions .btn {
+  flex: none;
+  height: 24px;
+  padding: 0 8px;
+  font-size: calc(11.5px * var(--font-scale));
+}
+
+.spec-fold-body {
+  padding: 6px 10px 8px;
+  border-top: 1px solid var(--line);
+}
+
+.spec-fold-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 4px;
+}
+
+.spec-fold-body .spec-picks {
+  margin: 2px 0 0;
+}
+
+/* ---------- 第六十七轮：弹框布局统一（2026-12-21 用户：所有弹出框的标签、输入框、按钮再优化） ---------- */
+
+/* 导出消息弹框：每个选项组下面跟着一句说明，和下一组之间留出呼吸 */
+.export-note {
+  margin: -5px 0 14px;
+  line-height: 1.55;
+}
+
+/* 弹框底部的说明文字和按钮垂直居中，按钮之间保持等距 */
+.dialog-foot > .muted.small {
+  line-height: 1.5;
+}
+
+/* 套在弹框正文里的小工具条（规范库、管理接口）：和通用按钮同高、同圆角 */
+.modal .tool-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
 }

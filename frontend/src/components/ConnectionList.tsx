@@ -4,7 +4,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { errMsg, svc } from '../api'
 import { fmtDateTime } from '../format'
 import { useStore } from '../store'
-import { addressOf, addressText, aliyunClientId, aliyunUser, groupOf, newConnection, specTextOf, type Connection, typeOf } from '../types'
+import { addressOf, addressText, aliyunClientId, aliyunUser, groupOf, newConnection, specTextOf, type ConfigImportResult, type Connection, typeOf } from '../types'
 import { ImportDialog, type ImportSource } from './ImportDialog'
 import { Icon } from './Icon'
 import { askConfirm, Button, ConnectionIcon, ContextMenu, HoverCard, IconButton, Menu, StateBadge, useHoverAnchor, type MenuItem } from './ui'
@@ -39,6 +39,7 @@ export function ConnectionList({ onOpened, onBeforeOpen }: ListProps) {
   const refresh = useStore((s) => s.refreshConnections)
   const setEditing = useStore((s) => s.setEditing)
   const toast = useStore((s) => s.toast)
+  const bumpAiConfig = useStore((s) => s.bumpAiConfig)
   const toggleTest = useStore((s) => s.toggleTest)
   const reorderConnections = useStore((s) => s.reorderConnections)
   const [selected, setSelected] = useState<string | null>(null)
@@ -250,14 +251,18 @@ export function ConnectionList({ onOpened, onBeforeOpen }: ListProps) {
     if (withPasswords && !(await askConfirm({ title: '复制带密码的配置', body: '剪贴板里会有明文密码，用完之后记得复制点别的内容把它冲掉。', ok: '复制' }))) return
     void run(async () => {
       const n = await svc.CopyConnections([c.id], withPasswords)
-      toast(`已复制 ${n} 个连接的配置${withPasswords ? '（含密码）' : ''}，可以用“导入 → 从剪贴板导入”粘贴到别处`)
+      toast(`已复制 ${n} 个连接的链接、账号${withPasswords ? '、密码' : ''}和订阅，可以用“导入 → 从剪贴板导入”粘贴到别处`)
     })
   }
 
-  /** 导入完成后刷新列表并提示。list 是导入的连接，from 说明来自哪里。 */
-  const importDone = async (list: unknown[] | null, from: string) => {
+  /** 导入完成后刷新列表并提示。got 是导入带回来的东西，from 说明来自哪里。文件里带着 AI 助手的配置时它也导进来了：
+   *  开着的 AI 助手面板要重新取配置（默认模型、模型的清单）。 */
+  const importDone = async (got: ConfigImportResult | null, from: string) => {
     await refresh()
-    if (list && list.length > 0) toast(`已${from}导入 ${list.length} 个连接`)
+    const n = got?.connections?.length ?? 0
+    const ai = [got?.providers ? `${got.providers} 个供应商` : '', got?.agents ? `${got.agents} 个本地 agent` : '', got?.mcp ? `${got.mcp} 个外部 MCP 服务` : ''].filter(Boolean)
+    if (ai.length > 0) bumpAiConfig()
+    if (n > 0 || ai.length > 0) toast(`已${from}导入 ${[n > 0 ? `${n} 个连接` : '', ai.length > 0 ? `AI 助手的配置（${ai.join('、')}）` : ''].filter(Boolean).join('和')}`)
   }
 
   /** 打开一条连接，打开之后告诉外面一声。 */
@@ -269,10 +274,11 @@ export function ConnectionList({ onOpened, onBeforeOpen }: ListProps) {
     onOpened?.()
   }
 
-  /** 把全部连接导出成一个文件。withPasswords 为 true 时带上密码。 */
-  const exportAll = async (withPasswords: boolean) => {
-    const n = await svc.ExportConnections([], withPasswords)
-    if (n > 0) toast(`已导出 ${n} 个连接`)
+  /** 把全部连接导出成一个文件。withPasswords 为 true 时带上密码；withAI 为 true 时连 AI 助手的配置一起
+   *  （供应商的密钥跟着 withPasswords）。 */
+  const exportAll = async (withPasswords: boolean, withAI = false) => {
+    const n = await svc.ExportConnections([], withPasswords, withAI)
+    if (n > 0 || withAI) toast(`已导出 ${[n > 0 ? `${n} 个连接` : '', withAI ? 'AI 助手的配置' : ''].filter(Boolean).join('和')}${withPasswords ? '（含密码和密钥）' : ''}`)
   }
 
   /** 一条连接在右键菜单里的操作。 */
@@ -343,7 +349,7 @@ export function ConnectionList({ onOpened, onBeforeOpen }: ListProps) {
             新建分组…
           </button>
         </Menu>
-        <Menu icon="import" title="导入连接">
+        <Menu icon="import" title="导入配置">
           <button type="button" onClick={() => void run(async () => await importDone(await svc.ImportConnections(), '从文件'))}>
             从导出的文件导入
           </button>
@@ -357,7 +363,7 @@ export function ConnectionList({ onOpened, onBeforeOpen }: ListProps) {
             从本机的 MQTT Explorer 导入…
           </button>
         </Menu>
-        <Menu icon="download" title="导出连接">
+        <Menu icon="download" title="导出配置">
           <button type="button" onClick={() => void run(() => exportAll(false))}>
             导出全部连接（不含密码）
           </button>
@@ -370,6 +376,21 @@ export function ConnectionList({ onOpened, onBeforeOpen }: ListProps) {
             }}
           >
             导出全部连接（含密码）
+          </button>
+          <div className="menu-sep" />
+          {/* AI 助手的配置是全局的（供应商、本地 agent、外部 MCP 服务），不只属于哪一条连接，所以只有“全部”这一种导法 */}
+          <button type="button" onClick={() => void run(() => exportAll(false, true))}>
+            导出连接和 AI 助手的配置（不含密码和密钥）
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              void askConfirm({ title: '导出带密码和密钥的配置', body: '导出的文件里会有明文的密码和 AI 供应商的密钥，请妥善保管。', ok: '导出' }).then((ok) => {
+                if (ok) void run(() => exportAll(true, true))
+              })
+            }}
+          >
+            导出连接和 AI 助手的配置（含密码和密钥）
           </button>
         </Menu>
       </div>

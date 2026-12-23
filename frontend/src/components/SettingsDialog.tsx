@@ -1,16 +1,20 @@
-// 全局设置的窗口。左边一列是分类，右边是选中的那一类：外观、主题树、消息列表、消息详情、新连接的默认存储、数据目录。
+// 全局设置的窗口。左边一列是分类，右边是选中的那一类：外观、主题树、消息列表、消息详情、新连接的默认存储、数据目录、AI 助手、关于与更新。
 // 改了先不生效，点了“保存”才存盘；消息列表和消息详情里也有同样几个开关，在那里改是立刻生效的。
 // 配色主题和布局密度是例外：选上就先换给用户看，不保存关掉时恢复成原来的样子。
+// AI 助手那一页也是例外：它管的是另一份配置（ai.json），每一块各自点“保存”就写盘。
 import { useEffect, useRef, useState } from 'react'
 import { System } from '@wailsio/runtime'
 import { errMsg, svc } from '../api'
+import { fmtDateTime } from '../format'
 import { PALETTES } from '../palette'
 import { useStore } from '../store'
 import { MSG_FIELDS, HIGHLIGHT_NAMES, type DataDirs, type Settings } from '../types'
+import { AiSettingsPage } from './AiSettings'
 import { HighlightRules } from './HighlightRules'
-import { Select, Button, FormRow, SideModal, Switch } from './ui'
+import { updateWanted, UpdateActions } from './UpdateButton'
+import { Select, Button, FormRow, FormSection, SideModal, Switch } from './ui'
 
-type Page = 'look' | 'tree' | 'messages' | 'detail' | 'store' | 'data'
+type Page = 'look' | 'tree' | 'messages' | 'detail' | 'store' | 'data' | 'ai' | 'about'
 
 /** 界面字体的几个预设。“自定义…”不在保存的值里，它只是让输入框出现。 */
 const FONT_PRESETS = [
@@ -38,7 +42,9 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
   const settings = useStore((s) => s.settings)
   const theme = useStore((s) => s.theme)
   const toast = useStore((s) => s.toast)
-  const [page, setPage] = useState<Page>('look')
+  const update = useStore((s) => s.update)
+  // 从 AI 助手里点“设置”打开时直接落在 AI 助手那一页
+  const [page, setPage] = useState<Page>(() => (useStore.getState().aiSettingsNonce > 0 ? 'ai' : 'look'))
   // 自定义字体名：保存着的字体不是几种预设之一时填在这里
   const [customFont, setCustomFont] = useState(() => (['default', 'yahei', 'simhei', 'kai'].includes(settings?.uiFont ?? 'default') ? '' : (settings?.uiFont ?? '')))
   const [draft, setDraft] = useState<Settings>(() => structuredClone(settings ?? ({} as Settings)))
@@ -89,6 +95,18 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
     }
   }
 
+  /** 现在查一次新版本。自动检查失败不出声，这里是用户自己点的，要告诉他结果。 */
+  const checkUpdate = async () => {
+    try {
+      const st = await svc.CheckUpdate()
+      if (st) useStore.setState({ update: st })
+      if (updateWanted(st, useStore.getState().settings?.updateSkip)) toast(`发现新版本 ${st?.latest ?? ''}，可以下载了`)
+      else toast('已经是最新版本')
+    } catch (e) {
+      toast(`检查更新失败：${errMsg(e)}`, 'error')
+    }
+  }
+
   const openDir = async (which: 'root' | 'config' | 'recordings' | 'logs') => {
     try {
       await svc.OpenDataDir(which)
@@ -112,6 +130,8 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
         { value: 'detail', label: '消息详情', icon: 'panelRight' },
         { value: 'store', label: '默认存储', icon: 'database' },
         { value: 'data', label: '数据目录', icon: 'folderOpen' },
+        { value: 'ai', label: 'AI 助手', icon: 'sparkles' },
+        { value: 'about', label: '关于与更新', icon: 'help' },
       ]}
       value={page}
       onChange={setPage}
@@ -119,17 +139,27 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
       width={920}
       sizeKey="settings"
       foot={
-        <>
-          <span className="muted small">“保存”记下设置并保持窗口开着；“保存并关闭”记下后关掉窗口。</span>
-          <span className="spacer" />
-          <Button onClick={close}>取消</Button>
-          <Button kind="primary" onClick={() => void doSave(true)}>
-            保存
-          </Button>
-          <Button kind="primary" onClick={() => void doSave(false)}>
-            保存并关闭
-          </Button>
-        </>
+        page === 'ai' ? (
+          <>
+            <span className="muted small">AI 助手的配置存在本机 ai.json，每个页签改完点它自己的“保存”就生效。</span>
+            <span className="spacer" />
+            <Button kind="primary" onClick={close}>
+              关闭
+            </Button>
+          </>
+        ) : (
+          <>
+            <span className="muted small">“保存”记下设置并保持窗口开着；“保存并关闭”记下后关掉窗口。</span>
+            <span className="spacer" />
+            <Button onClick={close}>取消</Button>
+            <Button kind="primary" onClick={() => void doSave(true)}>
+              保存
+            </Button>
+            <Button kind="primary" onClick={() => void doSave(false)}>
+              保存并关闭
+            </Button>
+          </>
+        )
       }
     >
       {page === 'look' && (
@@ -443,6 +473,40 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
             </>
           )}
           <div className="muted small">想让程序到别的地方找数据：设置环境变量 MSGCLIENT_DATA，值为一个文件夹的路径。</div>
+        </div>
+      )}
+
+      {page === 'ai' && <AiSettingsPage />}
+
+      {page === 'about' && (
+        <div className="settings-page">
+          <div className="settings-intro">现在装的版本，以及有没有新版本。启动以后一会儿自动查一次，之后每隔几小时再查；有新版本时右上角会出现提示，点开就能下载和安装。</div>
+          <FormSection title="版本">
+            <FormRow label="当前版本" hint="开源软件，Apache-2.0 许可证">
+              <span className="mono">{update?.current ?? ''}</span>
+            </FormRow>
+            <FormRow label="新版本" hint={update?.checkedAt ? `上次检查 ${fmtDateTime(update.checkedAt)}` : ''}>
+              <span className={update?.hasUpdate ? '' : 'muted'}>
+                {update?.hasUpdate ? `有新版本 ${update.latest}` : update?.checkedAt ? (update.latest ? `已经是最新（最新发布 ${update.latest}）` : '还没有查到') : '还没有检查过'}
+              </span>
+              <Button icon="refresh" disabled={!update || update.checking} onClick={() => void checkUpdate()}>
+                {update?.checking ? '正在检查…' : '检查更新'}
+              </Button>
+              {update?.error && <div className="update-error">{update.error}</div>}
+              {update?.notes && <div className="update-notes">{update.notes}</div>}
+            </FormRow>
+            {update?.hasUpdate && !!update.latest && (
+              <FormRow label="下载与安装" hint={updateWanted(update, useStore.getState().settings?.updateSkip) ? '' : '这个版本已经被忽略，出了更新的版本会重新提示'}>
+                <UpdateActions info={update} skipped />
+              </FormRow>
+            )}
+            <Switch checked={draft.autoUpdate ?? true} onChange={(on) => set({ autoUpdate: on })} label="自动检查新版本" hint="关掉以后只在你点了“检查更新”时才查" />
+            <FormRow label="发布页面" hint="更新记录、各个系统的安装包">
+              <Button icon="link" onClick={() => void svc.UpdateOpenPage().catch((e) => toast(`打不开浏览器：${errMsg(e)}`, 'error'))}>
+                打开发布页面
+              </Button>
+            </FormRow>
+          </FormSection>
         </div>
       )}
     </SideModal>

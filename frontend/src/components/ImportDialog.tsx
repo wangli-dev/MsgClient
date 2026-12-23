@@ -157,6 +157,7 @@ export function ImportDialog({ source, onClose }: Props) {
 
   return (
     <Modal title={t.title} onClose={onClose} width={800} sizeKey="import">
+      <div className="dialog-page">
       <div className="muted small">{t.intro}</div>
       {error && <div className="err-text">{error}</div>}
       {items && items.length > 0 && (
@@ -195,6 +196,7 @@ export function ImportDialog({ source, onClose }: Props) {
       )}
       <div className="muted small import-path ellipsis" title={path}>
         读取的文件：{path || '-'}
+      </div>
       </div>
       <div className="dialog-foot import-foot">
         <Button onClick={() => void pick()} disabled={busy}>

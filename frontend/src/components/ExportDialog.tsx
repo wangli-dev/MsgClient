@@ -58,6 +58,7 @@ export function ExportDialog({ connId, scope, node, onClose }: Props) {
 
   return (
     <Modal title="导出消息" onClose={onClose} width={520} sizeKey="export">
+      <div className="dialog-page export-page">
       <Field label="范围">
         <SegTabs<Scope>
           value={which}
@@ -65,7 +66,7 @@ export function ExportDialog({ connId, scope, node, onClose }: Props) {
           items={[{ value: 'topic', label: node && node.children > 0 ? '当前分支' : '当前主题', disabled: !canTopic }, { value: 'recent', label: '最近消息' }]}
         />
       </Field>
-      <div className="muted small">{scopeNote}</div>
+      <div className="muted small export-note">{scopeNote}</div>
 
       <Field label="文件格式">
         <SegTabs<Format>
@@ -74,7 +75,7 @@ export function ExportDialog({ connId, scope, node, onClose }: Props) {
           items={[{ value: 'jsonl', label: 'JSON Lines' }, { value: 'csv', label: 'CSV' }, { value: 'txt', label: '文本' }]}
         />
       </Field>
-      <div className="muted small">{FORMAT_NOTES[format]}</div>
+      <div className="muted small export-note">{FORMAT_NOTES[format]}</div>
 
       <Field label="消息内容">
         <SegTabs<Payload>
@@ -83,7 +84,8 @@ export function ExportDialog({ connId, scope, node, onClose }: Props) {
           items={[{ value: 'text', label: '文本' }, { value: 'base64', label: 'Base64' }]}
         />
       </Field>
-      <div className="muted small">{PAYLOAD_NOTES[payload]}</div>
+      <div className="muted small export-note">{PAYLOAD_NOTES[payload]}</div>
+      </div>
 
       <div className="dialog-foot">
         <Button onClick={onClose}>取消</Button>

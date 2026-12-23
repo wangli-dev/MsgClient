@@ -26,6 +26,10 @@ type host struct {
 
 // Emit 向界面发一个事件。
 func (h *host) Emit(name string, data any) {
+	if h.app == nil {
+		// 桌面应用还没建出来（启动最前面那一段），这时没有界面在听；硬发是空指针、程序起不来
+		return
+	}
 	h.app.Event.Emit(name, data)
 }
 
@@ -89,6 +93,16 @@ func (h *host) ShowInFolder(path string) error {
 	return reveal(path)
 }
 
+// OpenURL 用系统默认的浏览器打开一个网址。
+func (h *host) OpenURL(url string) error {
+	return h.app.Browser.OpenURL(url)
+}
+
+// Quit 退出程序。更新功能装好新版本以后用它关掉自己，让新的进程接上。
+func (h *host) Quit() {
+	h.app.Quit()
+}
+
 // main 是程序入口：命令行 record 子命令走命令行录制模式，其余情况开图形界面。
 // memoryArgs 给内置浏览器的启动参数。hwAccel 为假时不用显卡画界面。
 //
@@ -115,6 +129,16 @@ func memoryArgs(hwAccel bool) []string {
 func main() {
 	if len(os.Args) > 1 && os.Args[1] == "record" {
 		os.Exit(runRecordCLI(os.Args[2:]))
+	}
+	// 换程序文件的更新助手（见 internal/app/update_apply.go）：在碰数据目录以前就处理完
+	if len(os.Args) > 1 && os.Args[1] == "apply-update" {
+		os.Exit(app.RunApplyUpdate(os.Args[2:]))
+	}
+	// AI 助手的工具服务桥（见 internal/app/ai_mcp.go）：本地 agent 用这个把这里的连接和消息交给它自己的模型用。
+	// 只读地找配置目录，不碰数据目录的搬迁。
+	if len(os.Args) > 1 && os.Args[1] == "mcp-stdio" {
+		exe, _ := os.Executable()
+		os.Exit(app.RunMCPStdio(exe, e2eSuffix()))
 	}
 	// 数据文件放在哪里：默认在程序旁边的 data 目录里，分 config、recordings、logs、cache 几个子目录；
 	// 程序装在只读的位置时退回到系统给每个用户准备的目录。见 internal/app/datadir.go
@@ -155,6 +179,8 @@ func main() {
 		// 唯一有效的是不用显卡画界面（少 33～42MB），做成了设置，见 memoryArgs。
 	})
 	h.app = wapp // 桌面应用创建好了，把引用交给桌面能力的实现
+	// 更新助手留下的结果要在这之后才交出去：交出去会向界面发事件，发事件靠的是 h.app，早一步就是空指针、程序起不来
+	svc.SetUpdateNotice(app.CleanUpdateFiles(exe))
 
 	// 主窗口等桌面框架启动之后再建。摆窗口位置要先知道有哪些屏幕，而桌面框架到启动时才去数屏幕，
 	// 在那之前取到的屏幕列表是空的。启动事件发出来的时候屏幕列表已经有了，这时建窗口、摆位置都还赶在第一帧画出来之前。

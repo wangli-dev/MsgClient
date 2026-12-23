@@ -86,11 +86,11 @@ export function FieldHint({ text, inline = false }: { text: string; inline?: boo
   )
 }
 
-/** FormSection 是设置窗口里的一组设置项，title 是组名。 */
-export function FormSection({ title, note, children }: { title: string; note?: ReactNode; children: ReactNode }) {
+/** FormSection 是设置窗口里的一组设置项，title 是组名（页签里已经写了组名就不传）。 */
+export function FormSection({ title, note, children }: { title?: string; note?: ReactNode; children: ReactNode }) {
   return (
     <div className="form-section">
-      <div className="form-section-title">{title}</div>
+      {title ? <div className="form-section-title">{title}</div> : null}
       {note && <div className="muted small form-section-note">{note}</div>}
       {children}
     </div>
@@ -539,8 +539,9 @@ export function Select({
             e.preventDefault()
             pick(shown[active])
           }
-          if (e.key === 'Escape') {
-            // 只收起列表：不让这一下 Esc 传到弹框上去把整个弹框关掉
+          if (e.key === 'Escape' && open) {
+            // 只收起列表：不让这一下 Esc 传到弹框上去把整个弹框关掉。
+            // 清单没开着就不拦（选完一项以后焦点还在这颗按钮上，再按 Esc 应该关弹框）
             e.stopPropagation()
             setOpen(false)
           }

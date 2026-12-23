@@ -7,6 +7,22 @@ export {
 };
 
 export type {
+    AIAdopted,
+    AIAgent,
+    AIAgentInfo,
+    AIAttach,
+    AIBlock,
+    AIChat,
+    AIChatSummary,
+    AIConfig,
+    AIFound,
+    AIMCPSetup,
+    AIMcpServer,
+    AIMessage,
+    AIProvider,
+    AIQuickMessage,
+    AISettings,
+    AISkill,
     AliyunAuth,
     BranchLevel,
     BrokerAPI,
@@ -18,6 +34,7 @@ export type {
     BrokerTopicList,
     ClientInfo,
     ClientList,
+    ConfigImportResult,
     Connection,
     DataDirs,
     ExplorerConnection,
@@ -27,6 +44,7 @@ export type {
     HistoryInfo,
     HistoryTotals,
     KV,
+    KVPair,
     KafkaConfig,
     KafkaTopic,
     Layout,
@@ -67,5 +85,7 @@ export type {
     TestRecord,
     TraceState,
     TreeSummary,
+    UpdateAsset,
+    UpdateInfo,
     WSConfig
 } from "./models.js";

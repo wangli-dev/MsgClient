@@ -235,7 +235,7 @@ export function ClientsPanel({ connId }: Props) {
               替你订阅 Broker 的 $SYS 上下线主题。只要这条连接收到了这种消息（主题树里照样看得到），有客户端连上或断开就记到下面，
               适合盯着看，但看不到订阅了什么；
               <b>管理接口</b>
-              一次取回全部客户端和它们的订阅，目前支持 EMQX，需要在它的控制台里建一对 API 密钥。
+              一次取回全部客户端和它们的订阅，目前支持 EMQX。账号可以直接填控制台的管理员账号和密码，也可以填控制台里建的 API 密钥。
             </div>
             {error && <div className="err-text small">{error}</div>}
             <div className="clients-bar">
@@ -278,9 +278,10 @@ export function ClientsPanel({ connId }: Props) {
 
       {settingsOpen && (
         <Modal title="Broker 的管理接口" onClose={() => setSettingsOpen(false)} width={600} sizeKey="broker-api">
+          <div className="dialog-page">
           <div className="muted small dialog-intro">
-            用来列出 Broker 上全部的客户端和它们的订阅、服务器上全部的主题，以及在服务器上追踪日志。目前支持 EMQX 4 和 5：
-            在 EMQX 的控制台里新建一对 API 密钥，把密钥和密码填在这里（EMQX 4 填控制台的用户名和密码）。密码存在系统钥匙串里，不进配置文件。
+            用来列出 Broker 上全部的客户端和它们的订阅、服务器上全部的主题，以及在服务器上追踪日志。目前支持 EMQX 4、5、6：
+            EMQX 5/6 可以填控制台的管理员账号和密码（和浏览器登录控制台用的一样），也可以填在控制台里建的 API 密钥；EMQX 4 填控制台的用户名和密码。密码存在系统钥匙串里，不进配置文件。
           </div>
           <Field label="接口地址" hint="留空时按连接的地址推算，同一台主机的 18083 端口">
             <input
@@ -310,7 +311,7 @@ export function ClientsPanel({ connId }: Props) {
                 <option value="4">4.x</option>
               </Select>
             </Field>
-            <Field label="账号" hint="API 密钥">
+            <Field label="账号" hint="控制台的管理员用户名，或者 API Key">
               <input
                 className="input mono"
                 autoComplete="off"
@@ -322,7 +323,7 @@ export function ClientsPanel({ connId }: Props) {
               />
             </Field>
           </div>
-          <Field label="密码" hint={list?.hasSecret ? (secret === '' ? '已保存，留空则不修改' : '已保存，可以直接改') : 'API 密钥的密码'}>
+          <Field label="密码" hint={list?.hasSecret ? (secret === '' ? '已保存，留空则不修改' : '已保存，可以直接改') : '控制台账号的密码，或者 API Secret'}>
             <div className="row">
               <input
                 className="input grow"
@@ -361,6 +362,7 @@ export function ClientsPanel({ connId }: Props) {
                 {test.millis > 0 && `（${test.millis} 毫秒）`}
               </span>
             )}
+          </div>
           </div>
           <div className="dialog-foot">
             {list?.api && (

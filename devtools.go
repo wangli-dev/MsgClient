@@ -4,9 +4,25 @@ package main
 
 import (
 	"os"
+	"strings"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
+	"github.com/wangli-dev/MsgClient/internal/app"
 )
+
+// 验证版的构建设置了环境变量 MSGCLIENT_UPDATE_URL 时，新版本的检查不去碰真的发布接口，改问这个地址上的假服务
+// （见 internal/app/update.go）。写两个地址（中间用竖线隔开）时第二个当退一步的那一个，只写一个就没有退路。
+func init() {
+	src := strings.SplitN(os.Getenv("MSGCLIENT_UPDATE_URL"), "|", 2)
+	if src[0] == "" {
+		return
+	}
+	fallback := ""
+	if len(src) > 1 {
+		fallback = src[1]
+	}
+	app.SetUpdateSource(src[0], fallback)
+}
 
 // devtoolsArgs 返回给内置浏览器的附加启动参数。
 // 只有带 devtools 标签的构建才有这个文件：设置了环境变量 MSGCLIENT_DEVTOOLS_PORT 时，

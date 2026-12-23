@@ -9,6 +9,447 @@ import * as adapter$0 from "../adapter/models.js";
 import * as core$0 from "../core/models.js";
 
 /**
+ * AIAdopted 是把本机接口添成供应商以后的结果。
+ */
+export interface AIAdopted {
+    "provider": AIProvider;
+
+    /**
+     * 没做成的事（例如模型清单没拉到），原因在这里
+     */
+    "note": string;
+}
+
+/**
+ * AIAgent 是一个本地 agent：claude、codex、gemini 的命令行，或者用户自己给的一条命令。
+ */
+export interface AIAgent {
+    "id": string;
+    "name": string;
+
+    /**
+     * claude | codex | gemini | custom
+     */
+    "kind": string;
+    "program": string;
+    "args": string[] | null;
+    "model": string;
+
+    /**
+     * 常用模型清单：在面板里选模型时列出来
+     */
+    "models"?: string[] | null;
+
+    /**
+     * 另外给它的环境变量，一行一个 KEY=VALUE
+     */
+    "env"?: string[] | null;
+
+    /**
+     * 配置目录：claude 是 CLAUDE_CONFIG_DIR、codex 是 CODEX_HOME 等
+     */
+    "configDir"?: string;
+
+    /**
+     * 保留兼容：现在总是只用交给它的工具服务，不用 agent 自己配置里登记的
+     */
+    "strict": boolean;
+
+    /**
+     * codex 的沙箱：read-only、workspace-write、danger-full-access
+     */
+    "sandbox": string;
+}
+
+/**
+ * AIAgentInfo 是本机装没装某个 agent，以及找到的路径和版本。
+ */
+export interface AIAgentInfo {
+    "kind": string;
+    "found": boolean;
+    "version": string;
+    "path"?: string;
+
+    /**
+     * Auth/AuthSource 保留给旧调用方：现在不检查登录，一直是空
+     */
+    "auth"?: string;
+    "authSource"?: string;
+    "available": boolean;
+}
+
+/**
+ * AIAttach 是用户发消息时带上的一个附件：文本文件（kind=text）或者图片（kind=image）。
+ */
+export interface AIAttach {
+    "name": string;
+
+    /**
+     * text | image
+     */
+    "kind": string;
+    "mime"?: string;
+    "text"?: string;
+    "data"?: string;
+}
+
+/**
+ * AIBlock 是回答里的一块：一段文字、一段思考，或者一张工具卡（模型要用一个工具和它的结果）。
+ * 字段都带着（空的也发）：界面按生成出来的类型读，缺了会是 undefined。
+ */
+export interface AIBlock {
+    /**
+     * text | reasoning | tool | file | image
+     */
+    "type": string;
+    "text": string;
+    "id": string;
+    "name": string;
+    "args": string;
+    "result": string;
+    "isError": boolean;
+
+    /**
+     * 图片附件（image）：类型和 base64 数据，界面拿它画缩略图
+     */
+    "mime": string;
+    "data": string;
+}
+
+/**
+ * AIChat 是一段对话。
+ */
+export interface AIChat {
+    "id": string;
+    "title": string;
+    "model": string;
+    "at": number;
+    "count": number;
+
+    /**
+     * ConnID、Topic 是用户问的时候正看着的连接和主题：工具里的“这条连接”“这个主题”指的就是它
+     */
+    "connId": string;
+    "topic": string;
+    "msgs": AIMessage[] | null;
+
+    /**
+     * In、Out 是上一轮用掉的词元数
+     */
+    "in": number;
+    "out": number;
+
+    /**
+     * 现在正在回答
+     */
+    "busy": boolean;
+
+    /**
+     * Reasoning 是思考水平（空是默认），AutoScope 是自动批准的范围：low、medium、high
+     */
+    "reasoning": string;
+    "autoScope": string;
+
+    /**
+     * Compacted 说这段对话以前压缩过上下文（界面可以据此提示）
+     */
+    "compacted"?: boolean;
+}
+
+/**
+ * AIChatSummary 是对话清单里的一项。
+ */
+export interface AIChatSummary {
+    "id": string;
+    "title": string;
+
+    /**
+     * 这段对话用哪个：provider:<编号> 或 agent:<编号>，空是跟着设置里的默认
+     */
+    "model": string;
+
+    /**
+     * 最后一条消息的时间，毫秒时间戳
+     */
+    "at": number;
+
+    /**
+     * 有几条消息
+     */
+    "count": number;
+}
+
+/**
+ * AIConfig 是 AI 助手的整份配置。
+ */
+export interface AIConfig {
+    "providers": AIProvider[] | null;
+    "agents": AIAgent[] | null;
+    "mcp": AIMcpServer[] | null;
+    "settings": AISettings;
+
+    /**
+     * Problem 是配置文件读不出来时的说明：这时用的是空的配置，保存一次会把坏文件盖掉
+     */
+    "problem": string;
+}
+
+/**
+ * AIFound 是本机已经配好的一处模型接口（程序的环境变量里，或者 Claude Code 的设置里）：设置页拿它提示“点一下就能添上”。
+ * 密钥不在这里给，只说有没有；添加的时候后端自己去取、直接放进系统钥匙串。
+ */
+export interface AIFound {
+    /**
+     * openai | anthropic
+     */
+    "kind": string;
+
+    /**
+     * 建议的名字：按地址起
+     */
+    "name": string;
+
+    /**
+     * 接口的地址
+     */
+    "baseUrl": string;
+
+    /**
+     * 在哪里找到的
+     */
+    "source": string;
+
+    /**
+     * 找不找得到密钥
+     */
+    "hasKey": boolean;
+
+    /**
+     * 那边设的默认模型（去掉了 [1m] 一类的后缀），没有是空
+     */
+    "model": string;
+
+    /**
+     * 已经添成供应商了：那个供应商的编号，还没添是空
+     */
+    "providerId": string;
+}
+
+/**
+ * AIMCPSetup 是把这里的工具登记到别的程序里要用的信息。
+ */
+export interface AIMCPSetup {
+    "enabled": boolean;
+
+    /**
+     * 工具服务的地址，没开时是空
+     */
+    "url": string;
+
+    /**
+     * 访问令牌
+     */
+    "token": string;
+
+    /**
+     * 桥的启动命令：<程序> mcp-stdio
+     */
+    "command": string;
+    "args": string[] | null;
+
+    /**
+     * 要带给桥的环境变量：MSGCLIENT_DATA=<数据目录>
+     */
+    "env": string;
+
+    /**
+     * 给通用客户端的登记配置（stdio）
+     */
+    "json": string;
+}
+
+/**
+ * AIMcpServer 是一个外部程序提供的 MCP 服务，它的工具交给模型用。地址和命令填一个：填了地址走 Streamable HTTP。
+ */
+export interface AIMcpServer {
+    "id": string;
+    "name": string;
+    "url": string;
+    "command": string;
+    "args": string[] | null;
+
+    /**
+     * 名字=值，值里可以写 ${环境变量名}
+     */
+    "env": string[] | null;
+    "headers": KVPair[] | null;
+    "disabled": boolean;
+}
+
+/**
+ * AIMessage 是对话里的一条：用户的或者回答的。
+ */
+export interface AIMessage {
+    /**
+     * user | assistant
+     */
+    "role": string;
+    "blocks": AIBlock[] | null;
+
+    /**
+     * Stop 是回答为什么停下来：length（到了长度上限）、refusal（不肯回答）；说完的是空串
+     */
+    "stop": string;
+}
+
+/**
+ * AIProvider 是一个模型的供应商：OpenAI 兼容、Anthropic、Gemini 三种接口之一。密钥不在这里，在系统钥匙串里。
+ */
+export interface AIProvider {
+    "id": string;
+    "name": string;
+
+    /**
+     * openai | anthropic | gemini
+     */
+    "kind": string;
+
+    /**
+     * 接口的地址，不带最后的斜杠
+     */
+    "baseUrl": string;
+
+    /**
+     * 另外的请求头
+     */
+    "headers": KVPair[] | null;
+    "hasApiKey": boolean;
+    "model": string;
+
+    /**
+     * 拉回来的模型清单，只给人挑
+     */
+    "models": string[] | null;
+
+    /**
+     * 上次拉模型清单的时间（毫秒）
+     */
+    "modelsAt"?: number;
+
+    /**
+     * 回答的长度上限，0 不发（用服务商的默认）
+     */
+    "maxTokens": number;
+
+    /**
+     * 采样温度，空不发
+     */
+    "temperature": number | null;
+
+    /**
+     * 另外的请求字段，一个 JSON 对象
+     */
+    "extra": string;
+
+    /**
+     * OpenAI 兼容里用哪种接口：空/chat 是 Chat Completions，responses 是 Responses
+     */
+    "openaiApi"?: string;
+
+    /**
+     * 跳过 TLS 证书校验（自签名网关）
+     */
+    "skipTlsVerify"?: boolean;
+
+    /**
+     * 上下文窗口（词元），0 按模型名推断；用于显示占用和自动压缩
+     */
+    "contextWindow"?: number;
+
+    /**
+     * 供应商默认的思考水平，对话里没另选时用它
+     */
+    "reasoning"?: string;
+}
+
+/**
+ * AIQuickMessage 是一条快捷消息：在对话输入框输入 /命令 或从 / 菜单里选，就把内容填进输入框。
+ */
+export interface AIQuickMessage {
+    "id": string;
+    "slug": string;
+    "name": string;
+    "desc"?: string;
+    "content": string;
+}
+
+/**
+ * AISettings 是 AI 助手的通用设置。
+ */
+export interface AISettings {
+    /**
+     * 接在默认系统提示后面的话
+     */
+    "system": string;
+
+    /**
+     * 新对话默认用哪个：provider:<编号>[:<编码后的模型名>] 或 agent:<编号>[:<编码后的模型名>]
+     */
+    "model": string;
+
+    /**
+     * 自动生成会话标题用哪个模型，空＝跟当前对话的模型
+     */
+    "titleModel"?: string;
+
+    /**
+     * 关掉自动生成会话标题（不写＝开着）
+     */
+    "autoTitleOff"?: boolean;
+
+    /**
+     * 按本地 agent 记住上次选的模型名和思考水平：新对话用 agent:<编号> 时套用
+     */
+    "agentModels"?: { [_ in string]?: string } | null;
+    "agentReasoning"?: { [_ in string]?: string } | null;
+    "quickMessages"?: AIQuickMessage[] | null;
+
+    /**
+     * AI 隐私：发给模型前把已知的敏感文本换成占位符，工具调用前再还原
+     */
+    "redact"?: boolean;
+    "redactPrivateIps"?: boolean;
+    "redactPatterns"?: string[] | null;
+
+    /**
+     * 让别的程序（本地 agent）用这里的工具
+     */
+    "mcpServer": boolean;
+
+    /**
+     * 别的程序能用到哪一步：read（只读）、write（能发布、订阅）
+     */
+    "mcpAccess": string;
+    "mcpPort": number;
+    "mcpToken": string;
+}
+
+/**
+ * AISkill 是数据目录 ai-skills 下的一个用户技能（一个目录里放 SKILL.md）。
+ */
+export interface AISkill {
+    "slug": string;
+    "name": string;
+    "desc"?: string;
+    "path": string;
+
+    /**
+     * 只在按名字展开时给它，清单里不带
+     */
+    "body"?: string;
+}
+
+/**
  * AliyunAuth 是阿里云 MQTT 的签名参数。AK/SK 一起填才生效；SK 不在配置里（钥匙串）。
  */
 export interface AliyunAuth {
@@ -300,6 +741,16 @@ export interface ClientList {
 }
 
 /**
+ * ConfigImportResult 是一次导入带回来的东西：导入的连接，和文件里 AI 助手配置导入的个数（文件里没有这一块时都是 0）。
+ */
+export interface ConfigImportResult {
+    "connections": Connection[] | null;
+    "providers": number;
+    "agents": number;
+    "mcp": number;
+}
+
+/**
  * Connection 是一条连接的配置。
  */
 export interface Connection {
@@ -372,7 +823,7 @@ export interface Connection {
 
     /**
      * Specs 是这条连接用哪几份翻译规范的编号。规范是全局的、按主题匹配：不含 SpecAll、也不是空的时只用列出来的这几份；
-     * 空的或者含 SpecAll（“全部”）时规范库里的每一份都生效
+     * 空的或者含 SpecAll（“全部”）时规范库里的每一份都生效；只含 SpecNone 时一份都不用
      */
     "specs"?: string[] | null;
     "lastTest"?: TestRecord | null;
@@ -559,6 +1010,14 @@ export interface HistoryTotals {
  * KV 是一对键值，用于请求头这类需要保持顺序、可以增删的列表。
  */
 export interface KV {
+    "key": string;
+    "value": string;
+}
+
+/**
+ * KVPair 是一个请求头。值里可以写 ${环境变量名}，发请求时换成环境里的值。
+ */
+export interface KVPair {
     "key": string;
     "value": string;
 }
@@ -1768,6 +2227,16 @@ export interface Settings {
      * 配色主题：只换强调色和主题树的层级色，底色、文字色不变。blue 靛蓝（默认）、teal 青碧、violet 紫罗兰、green 松绿
      */
     "palette": string;
+
+    /**
+     * 启动后和之后每隔几小时自动检查新版本，有新版本时在右上角提示。没设置过是开
+     */
+    "autoUpdate": boolean | null;
+
+    /**
+     * 界面上点了“忽略此版本”记下的版本号，这个版本不再提示；出了更新的版本会重新提示
+     */
+    "updateSkip": string;
 }
 
 /**
@@ -2031,6 +2500,82 @@ export interface TreeSummary {
      * 收到的消息总数
      */
     "total": number;
+}
+
+/**
+ * UpdateAsset 是发布里对应这台机器的安装包。
+ */
+export interface UpdateAsset {
+    "name": string;
+    "size": number;
+    "url": string;
+
+    /**
+     * 发布页上给的校验值，没有就是空
+     */
+    "sha256": string;
+}
+
+/**
+ * UpdateInfo 是更新功能此刻的状态，界面靠它画右上角的提示。
+ */
+export interface UpdateInfo {
+    "current": string;
+    "latest": string;
+    "hasUpdate": boolean;
+    "notes": string;
+    "pageUrl": string;
+    "asset": UpdateAsset | null;
+
+    /**
+     * 这个系统能不能在这里直接装
+     */
+    "canInstall": boolean;
+
+    /**
+     * 安装包已经下好
+     */
+    "ready": boolean;
+
+    /**
+     * 正在检查
+     */
+    "checking": boolean;
+
+    /**
+     * 正在下载
+     */
+    "downloading": boolean;
+
+    /**
+     * 已经下载的字节数
+     */
+    "received": number;
+
+    /**
+     * 安装包一共多少字节
+     */
+    "total": number;
+
+    /**
+     * 正在安装，马上要退出
+     */
+    "busy": boolean;
+
+    /**
+     * 最近一次检查或下载失败的原因
+     */
+    "error": string;
+
+    /**
+     * 上一次自动更新的结果，界面提示一次
+     */
+    "notice": string;
+
+    /**
+     * 最近一次检查的时间，毫秒
+     */
+    "checkedAt": number;
 }
 
 /**

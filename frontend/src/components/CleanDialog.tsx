@@ -98,6 +98,7 @@ export function CleanDialog({ connId, topic, received, local, onClose, onClean }
 
   return (
     <Modal title="清理" onClose={onClose} width={620} sizeKey="clean">
+      <div className="dialog-page">
       <div className="muted small clean-intro">勾选要清理的内容。清理之后收不回来。</div>
       <div className="clean-list">
         {items.map((it) => {
@@ -114,6 +115,7 @@ export function CleanDialog({ connId, topic, received, local, onClose, onClean }
             </label>
           )
         })}
+      </div>
       </div>
       <div className="dialog-foot">
         <span className="muted small">{picked.size === 0 ? '还没有勾选' : `已勾 ${picked.size} 项`}</span>
