@@ -3,7 +3,7 @@
 // 供应商模型写成 provider:<供应商编号>:<encodeURIComponent(模型名)>，本地 agent 写成 agent:<编号>[:<encodeURIComponent(模型名)>]；
 // 旧配置里的 provider:<编号>、agent:<编号> 用供应商或本地 agent 自己的默认模型。
 
-import type { AIAgent, AIConfig, AIProvider, AIMessage } from './types'
+import type { AIAgent, AIConfig, AIProvider, AIMessage, AIModelMeta } from './types'
 
 export interface ModelChoice {
   kind: string
@@ -73,8 +73,53 @@ export function agentModelValue(id: string, model?: string | null): string {
   return m ? `agent:${id}:${encodeURIComponent(m)}` : `agent:${id}`
 }
 
+/** AgentModelPreset 是本地 agent 自带的常用模型项：name 和 desc 给人看，levels/defaultLevel 是思考档位。 */
+export interface AgentModelPreset {
+  id: string
+  name: string
+  desc?: string
+  levels?: string[]
+  defaultLevel?: string
+}
+
+/** AGENT_MODEL_PRESETS 是各本地 agent 的内置常用模型，照 Netcatty 1.1.83 的模型清单精简。 */
+export const AGENT_MODEL_PRESETS: Record<string, AgentModelPreset[]> = {
+  claude: [
+    { id: 'sonnet', name: 'Sonnet', desc: '日常任务（CLI 别名，跟随当前 Sonnet）', levels: ['low', 'medium', 'high', 'xhigh', 'max'], defaultLevel: 'medium' },
+    { id: 'opus', name: 'Opus', desc: '旗舰（CLI 别名，跟随当前 Opus）', levels: ['low', 'medium', 'high', 'xhigh', 'max'], defaultLevel: 'medium' },
+    { id: 'haiku', name: 'Haiku', desc: '最快（CLI 别名，跟随当前 Haiku）', levels: ['low', 'medium', 'high', 'xhigh', 'max'], defaultLevel: 'low' },
+    { id: 'fable', name: 'Fable', desc: '最新 Fable（CLI 别名）', levels: ['low', 'medium', 'high', 'xhigh', 'max'] },
+    { id: 'claude-opus-5-5', name: 'Opus 5.5', desc: '旗舰', levels: ['low', 'medium', 'high', 'xhigh', 'max'], defaultLevel: 'medium' },
+    { id: 'claude-sonnet-5-5', name: 'Sonnet 5.5', desc: '日常任务', levels: ['low', 'medium', 'high', 'xhigh', 'max'], defaultLevel: 'medium' },
+    { id: 'claude-haiku-5-5', name: 'Haiku 5.5', desc: '最快', levels: ['low', 'medium', 'high', 'xhigh', 'max'], defaultLevel: 'low' },
+    { id: 'claude-fable-5-1', name: 'Fable 5.1', desc: '最新 Fable', levels: ['low', 'medium', 'high', 'xhigh', 'max'] },
+  ],
+  codex: [
+    { id: 'gpt-5.6-sol', name: 'GPT-5.6 Sol', desc: '最新', levels: ['minimal', 'low', 'medium', 'high', 'xhigh'], defaultLevel: 'low' },
+    { id: 'gpt-5.6-terra', name: 'GPT-5.6 Terra', desc: '均衡', levels: ['minimal', 'low', 'medium', 'high', 'xhigh'], defaultLevel: 'medium' },
+    { id: 'gpt-5.6-luna', name: 'GPT-5.6 Luna', desc: '快速', levels: ['minimal', 'low', 'medium', 'high', 'xhigh'], defaultLevel: 'medium' },
+    { id: 'gpt-5.5', name: 'GPT-5.5', levels: ['minimal', 'low', 'medium', 'high', 'xhigh'], defaultLevel: 'medium' },
+    { id: 'gpt-5.4', name: 'GPT-5.4', levels: ['minimal', 'low', 'medium', 'high', 'xhigh'], defaultLevel: 'medium' },
+    { id: 'gpt-5.4-mini', name: 'GPT-5.4 Mini', desc: '小而快', levels: ['minimal', 'low', 'medium', 'high', 'xhigh'], defaultLevel: 'medium' },
+    { id: 'gpt-5.2', name: 'GPT-5.2', levels: ['minimal', 'low', 'medium', 'high', 'xhigh'], defaultLevel: 'medium' },
+  ],
+  gemini: [
+    { id: 'gemini-2.5-pro', name: 'Gemini 2.5 Pro', desc: '推理与日常任务' },
+    { id: 'gemini-2.5-flash', name: 'Gemini 2.5 Flash', desc: '快速' },
+    { id: 'gemini-3-pro', name: 'Gemini 3 Pro', desc: '新一代 Pro' },
+    { id: 'gemini-3-flash', name: 'Gemini 3 Flash', desc: '新一代快速' },
+  ],
+}
+
+/** agentModelPreset 查一个本地 agent 模型的内置说明（没有就是 undefined）。 */
+export function agentModelPreset(kind: string, model: string): AgentModelPreset | undefined {
+  const id = (model || '').trim()
+  if (!id) return undefined
+  return (AGENT_MODEL_PRESETS[kind] ?? []).find((p) => p.id === id)
+}
+
 /** agentModelList 给出一个本地 agent 可以快速选的模型：设置里的默认模型、常用模型清单，
- *  Claude 再补命令行认的常用别名；别的模型名靠菜单底部手填。 */
+ *  再加上该类型的内置常用模型（Claude 含 sonnet/opus/haiku/fable 四个别名）；别的模型名靠菜单底部手填。 */
 export function agentModelList(a: AIAgent): string[] {
   const out: string[] = []
   const add = (m?: string | null) => {
@@ -83,7 +128,7 @@ export function agentModelList(a: AIAgent): string[] {
   }
   add(a.model)
   for (const m of a.models ?? []) add(m)
-  if (a.kind === 'claude') for (const m of ['sonnet', 'opus', 'haiku', 'fable']) add(m)
+  for (const p of AGENT_MODEL_PRESETS[a.kind] ?? []) add(p.id)
   return out
 }
 
@@ -120,25 +165,16 @@ export function modelNameOf(cfg: AIConfig | null, value: string): string {
   return ''
 }
 
-/** modelOptions 是设置页“默认模型”下拉里的全部选项：每个供应商的每个模型一条，本地 agent 一条（含常用模型）。 */
-export function modelOptions(cfg: AIConfig | null): { value: string; label: string }[] {
-  const out: { value: string; label: string }[] = []
-  for (const p of cfg?.providers ?? []) {
-    const models = providerModelList(p)
-    if (models.length === 0) {
-      out.push({ value: providerModelValue(p.id), label: p.name + ' ·（还没选模型）' })
-      continue
-    }
-    for (const m of models) out.push({ value: providerModelValue(p.id, m), label: p.name + ' · ' + m })
+/** claudeVersion 从 Claude 模型名里认出版本：既认 claude-3-7-sonnet 这种数字在前的，也认 claude-sonnet-4-5 这种 family 在前的。 */
+function claudeVersion(base: string): { family: string; major: number; minor: number } | null {
+  if (!base.startsWith('claude-')) return null
+  const fam = base.match(/^claude-(opus|sonnet|haiku|fable|mythos)(?:-preview)?(?:[-.](\d+)(?:[-.](\d+))?)?/)
+  if (fam) {
+    return { family: fam[1], major: fam[2] ? Number(fam[2]) : 5, minor: fam[3] ? Number(fam[3]) : 0 }
   }
-  for (const a of cfg?.agents ?? []) {
-    out.push({ value: 'agent:' + a.id, label: a.name + '（本地）' + (a.model ? ' · ' + a.model : '') })
-    for (const m of agentModelList(a)) {
-      if (m === a.model) continue
-      out.push({ value: agentModelValue(a.id, m), label: a.name + '（本地） · ' + m })
-    }
-  }
-  return out
+  const v = base.match(/^claude-(\d+)(?:[-.](\d+))?/)
+  if (v) return { family: 'claude', major: Number(v[1]), minor: v[2] ? Number(v[2]) : 0 }
+  return null
 }
 
 /** 思考水平的中文名。 */
@@ -153,14 +189,33 @@ export const REASONING_LABELS: Record<string, string> = {
   max: '最大',
 }
 
-/** reasoningLevels 按模型名推断它支持哪些思考水平（照着 Motty 的规则）：认不出来就是没有档位可调。 */
+/** reasoningLevels 按模型名推断它支持哪些思考水平（参考 Netcatty 的模型族规则）：
+ *  Claude 新旧两种命名、GPT-5 系、o 系、DeepSeek、Gemini 2.5/3+、GLM、grok-4、gpt-oss、qwq/qvq；
+ *  认不出来就是没有档位可调。 */
 export function reasoningLevels(rawName: string): string[] {
   const raw = (rawName || '').toLowerCase()
   const base = (raw.split('/').pop() || '').trim()
   if (!base) return []
   if (/(?:-non-reasoning|-no-think|-nothinking)\b/.test(raw)) return []
+  const claude = claudeVersion(base)
+  if (claude) {
+    if (claude.major > 5 || claude.major === 5 || claude.major === 4 || (claude.major === 3 && claude.minor >= 7)) {
+      return ['none', 'low', 'medium', 'high', 'xhigh', 'max']
+    }
+    return []
+  }
   if (/(?:^|[-_/])o[1-9](?:-mini|-preview)?(?:$|[-_/])/.test(base)) return ['low', 'medium', 'high']
-  if (/(?:-(?:r\d+|reasoner)\b|^deepseek-(?:v[4-9]|flash))/.test(base)) return ['none', 'default', 'high']
+  if (/^gpt-5/.test(base)) {
+    if (/^gpt-5(?:\.\d+)?-chat/.test(base)) return []
+    const ver = base.match(/^gpt-5(?:\.(\d+))?/)
+    const minor = ver?.[1] ? Number(ver[1]) : 0
+    if (/^gpt-5(?:\.\d+)?-codex-max/.test(base) || minor >= 5) return ['none', 'low', 'medium', 'high', 'xhigh']
+    if (minor >= 1) return ['none', 'low', 'medium', 'high']
+    return ['minimal', 'low', 'medium', 'high']
+  }
+  if (/^(?:gpt-oss|grok-4)(?:$|[-_/])/.test(base)) return ['low', 'medium', 'high']
+  if (/^gpt-6(?:\.|$)/.test(base)) return ['none', 'low', 'medium', 'high', 'xhigh']
+  if (/^(?:deepseek-(?:r\d+|reasoner)|deepseek-(?:v[4-9]|flash))/.test(base)) return ['none', 'default', 'high']
   const glm = base.match(/^glm-(\d+)(?:\.(\d+))?/)
   if (glm) {
     const major = Number(glm[1])
@@ -170,21 +225,24 @@ export function reasoningLevels(rawName: string): string[] {
     return []
   }
   if (/^gemini-(?:[3-9]|\d{2,})/.test(base)) return ['none', 'minimal', 'low', 'medium', 'high']
-  if (/^claude-(?:3[.-][7-9]|[4-9][.-])/.test(base)) return ['none', 'low', 'medium', 'high', 'xhigh', 'max']
+  if (/^gemini-(?:2\.5|2\.0-flash-thinking|2\.0.*thinking)/.test(base)) return ['low', 'medium', 'high']
   if (/^(?:qwq|qvq)\b/.test(base)) return ['none', 'default', 'high']
   if (/\b(?:reasoning|reasoner|thinking|thought|cot)\b|-(?:thinking|think)$/.test(base)) return ['none', 'low', 'medium', 'high']
   return []
 }
 
 /** levelsForModel 给出一个模型（供应商的具体模型或本地 agent）可选的思考水平：
- *  供应商按模型名推断；Claude Code 用 CLI 支持的档位，Codex 用它的配置档位，其它本地 agent 暂不转发。 */
+ *  供应商按模型名推断；本地 agent 先用内置模型预设的档位，没写就按 Claude/Codex 的默认档位。 */
 export function levelsForModel(cfg: AIConfig | null, value: string): string[] {
   const pick = parseModelChoice(value)
   if (pick.kind === 'provider') return reasoningLevels(modelNameOf(cfg, value))
   if (pick.kind === 'agent') {
     const a = cfg?.agents?.find((x) => x.id === pick.id)
-    if (a?.kind === 'claude') return ['low', 'medium', 'high', 'xhigh', 'max']
-    if (a?.kind === 'codex') return ['minimal', 'low', 'medium', 'high', 'xhigh']
+    if (!a) return []
+    const preset = agentModelPreset(a.kind, pick.model || a.model || '')
+    if (preset?.levels?.length) return preset.levels
+    if (a.kind === 'claude') return ['low', 'medium', 'high', 'xhigh', 'max']
+    if (a.kind === 'codex') return ['minimal', 'low', 'medium', 'high', 'xhigh']
   }
   return []
 }
@@ -198,8 +256,16 @@ function nameVisionKind(name: string): 'yes' | 'no' | 'unknown' {
   return 'unknown'
 }
 
+/** providerModelMeta 取供应商模型目录里记录的元数据（上下文窗口、是否支持图片、显示名）；没有就是 undefined。 */
+export function providerModelMeta(cfg: AIConfig | null, providerId: string, model: string): AIModelMeta | undefined {
+  const m = (model || '').trim()
+  if (!m) return undefined
+  const p = cfg?.providers?.find((x) => x.id === providerId)
+  return p?.modelMeta?.[m]
+}
+
 /** modelSupportsVision 说当前选的模型支不支持发图片：确定不支持才返回 false（认不出来不误报）。
- *  本地 agent：Claude/Gemini/自定义按支持，Codex 看模型名。 */
+ *  目录里标了支持图片就当支持；本地 agent：Claude/Gemini/自定义按支持，Codex 看模型名。 */
 export function modelSupportsVision(cfg: AIConfig | null, value: string): boolean {
   const pick = parseModelChoice(value)
   if (pick.kind === 'agent') {
@@ -208,7 +274,10 @@ export function modelSupportsVision(cfg: AIConfig | null, value: string): boolea
     if (a.kind === 'claude' || a.kind === 'gemini' || a.kind === 'custom') return true
     return nameVisionKind(modelNameOf(cfg, value)) !== 'no'
   }
-  if (pick.kind === 'provider') return nameVisionKind(modelNameOf(cfg, value)) !== 'no'
+  if (pick.kind === 'provider') {
+    if (pick.model && providerModelMeta(cfg, pick.id, pick.model)?.vision) return true
+    return nameVisionKind(modelNameOf(cfg, value)) !== 'no'
+  }
   return true
 }
 
@@ -222,16 +291,21 @@ export function modelVisionBadge(cfg: AIConfig | null, value: string): boolean {
     if (a.kind === 'custom') return false
     return nameVisionKind(modelNameOf(cfg, value)) === 'yes'
   }
-  if (pick.kind === 'provider') return nameVisionKind(modelNameOf(cfg, value)) === 'yes'
+  if (pick.kind === 'provider') {
+    if (pick.model && providerModelMeta(cfg, pick.id, pick.model)?.vision) return true
+    return nameVisionKind(modelNameOf(cfg, value)) === 'yes'
+  }
   return false
 }
 
-/** contextWindowOf 给出上下文窗口（词元）：供应商手动设的优先，其次按模型名推断；不知道时是 0。 */
+/** contextWindowOf 给出上下文窗口（词元）：供应商手动设的优先，其次模型目录里的值，再按模型名推断；不知道时是 0。 */
 export function contextWindowOf(cfg: AIConfig | null, value: string): number {
   const pick = parseModelChoice(value)
   if (pick.kind === 'provider') {
     const p = cfg?.providers?.find((x) => x.id === pick.id)
     if (p?.contextWindow && p.contextWindow > 0) return p.contextWindow
+    const meta = pick.model ? p?.modelMeta?.[pick.model] : undefined
+    if (meta?.contextWindow && meta.contextWindow > 0) return meta.contextWindow
   }
   const n = modelNameOf(cfg, value).toLowerCase()
   if (!n) return 0

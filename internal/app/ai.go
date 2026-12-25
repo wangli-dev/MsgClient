@@ -114,24 +114,32 @@ type KVPair struct {
 	Value string `json:"value"`
 }
 
+// AIModelMeta 是模型目录里带回来的信息：上下文窗口、是否支持图片输入、显示名。拿不到的字段留空。
+type AIModelMeta struct {
+	ContextWindow int    `json:"contextWindow,omitempty"`
+	Vision        bool   `json:"vision,omitempty"`
+	Name          string `json:"name,omitempty"`
+}
+
 // AIProvider 是一个模型的供应商：OpenAI 兼容、Anthropic、Gemini 三种接口之一。密钥不在这里，在系统钥匙串里。
 type AIProvider struct {
-	ID            string   `json:"id"`
-	Name          string   `json:"name"`
-	Kind          string   `json:"kind"`    // openai | anthropic | gemini
-	BaseURL       string   `json:"baseUrl"` // 接口的地址，不带最后的斜杠
-	Headers       []KVPair `json:"headers"` // 另外的请求头
-	HasAPIKey     bool     `json:"hasApiKey"`
-	Model         string   `json:"model"`
-	Models        []string `json:"models"`                  // 拉回来的模型清单，只给人挑
-	ModelsAt      int64    `json:"modelsAt,omitempty"`      // 上次拉模型清单的时间（毫秒）
-	MaxTokens     int      `json:"maxTokens"`               // 回答的长度上限，0 不发（用服务商的默认）
-	Temperature   *float64 `json:"temperature"`             // 采样温度，空不发
-	Extra         string   `json:"extra"`                   // 另外的请求字段，一个 JSON 对象
-	OpenAIAPI     string   `json:"openaiApi,omitempty"`     // OpenAI 兼容里用哪种接口：空/chat 是 Chat Completions，responses 是 Responses
-	SkipTLSVerify bool     `json:"skipTlsVerify,omitempty"` // 跳过 TLS 证书校验（自签名网关）
-	ContextWindow int      `json:"contextWindow,omitempty"` // 上下文窗口（词元），0 按模型名推断；用于显示占用和自动压缩
-	Reasoning     string   `json:"reasoning,omitempty"`     // 供应商默认的思考水平，对话里没另选时用它
+	ID            string                 `json:"id"`
+	Name          string                 `json:"name"`
+	Kind          string                 `json:"kind"`    // openai | anthropic | gemini
+	BaseURL       string                 `json:"baseUrl"` // 接口的地址，不带最后的斜杠
+	Headers       []KVPair               `json:"headers"` // 另外的请求头
+	HasAPIKey     bool                   `json:"hasApiKey"`
+	Model         string                 `json:"model"`
+	Models        []string               `json:"models"`                  // 拉回来的模型清单，只给人挑
+	ModelMeta     map[string]AIModelMeta `json:"modelMeta,omitempty"`     // 模型清单里的上下文窗口等元数据
+	ModelsAt      int64                  `json:"modelsAt,omitempty"`      // 上次拉模型清单的时间（毫秒）
+	MaxTokens     int                    `json:"maxTokens"`               // 回答的长度上限，0 不发（用服务商的默认）
+	Temperature   *float64               `json:"temperature"`             // 采样温度，空不发
+	Extra         string                 `json:"extra"`                   // 另外的请求字段，一个 JSON 对象
+	OpenAIAPI     string                 `json:"openaiApi,omitempty"`     // OpenAI 兼容里用哪种接口：空/chat 是 Chat Completions，responses 是 Responses
+	SkipTLSVerify bool                   `json:"skipTlsVerify,omitempty"` // 跳过 TLS 证书校验（自签名网关）
+	ContextWindow int                    `json:"contextWindow,omitempty"` // 上下文窗口（词元），0 按模型名推断；用于显示占用和自动压缩
+	Reasoning     string                 `json:"reasoning,omitempty"`     // 供应商默认的思考水平，对话里没另选时用它
 }
 
 // AIAgent 是一个本地 agent：claude、codex、gemini 的命令行，或者用户自己给的一条命令。
@@ -147,6 +155,7 @@ type AIAgent struct {
 	ConfigDir string   `json:"configDir,omitempty"` // 配置目录：claude 是 CLAUDE_CONFIG_DIR、codex 是 CODEX_HOME 等
 	Strict    bool     `json:"strict"`              // 保留兼容：现在总是只用交给它的工具服务，不用 agent 自己配置里登记的
 	Sandbox   string   `json:"sandbox"`             // codex 的沙箱：read-only、workspace-write、danger-full-access
+	Disabled  bool     `json:"disabled,omitempty"`  // 停用：不出现在模型菜单里，选到它的对话会提示去设置里启用
 }
 
 // AIQuickMessage 是一条快捷消息：在对话输入框输入 /命令 或从 / 菜单里选，就把内容填进输入框。
@@ -468,7 +477,10 @@ func (a *App) AIProviderSave(p AIProvider, apiKey string, clearKey bool) (string
 		old := h.cfg.Providers[at]
 		// 地址或类型换了，以前的模型清单是另一家的，不能留着当这一家的选项
 		if old.Kind != p.Kind || !strings.EqualFold(strings.TrimRight(old.BaseURL, "/"), strings.TrimRight(p.BaseURL, "/")) {
-			p.Models, p.ModelsAt = nil, 0
+			p.Models, p.ModelMeta, p.ModelsAt = nil, nil, 0
+		} else if p.ModelMeta == nil && len(old.ModelMeta) > 0 {
+			// 只改了别的字段、没带模型元数据的旧调用方：保留原来的元数据
+			p.ModelMeta = old.ModelMeta
 		}
 		h.cfg.Providers[at] = p
 	} else {
@@ -496,17 +508,25 @@ func (a *App) AIProviderDelete(id string) error {
 	return h.saveLocked()
 }
 
-// AIModels 拉供应商那边的模型清单，存进配置里以后给人挑。
+// AIModels 拉供应商那边的模型清单（连同上下文窗口等元数据），存进配置里以后给人挑。
 func (a *App) AIModels(id string) ([]string, error) {
-	ids, err := a.ai.listModels(context.Background(), id)
+	ids, mm, err := a.ai.listModels(context.Background(), id)
 	if err != nil {
 		return nil, err
+	}
+	var meta map[string]AIModelMeta
+	if len(mm) > 0 {
+		meta = make(map[string]AIModelMeta, len(mm))
+		for k, m := range mm {
+			meta[k] = AIModelMeta{ContextWindow: m.ContextWindow, Vision: m.Vision, Name: m.Name}
+		}
 	}
 	h := a.ai
 	h.mu.Lock()
 	for i := range h.cfg.Providers {
 		if h.cfg.Providers[i].ID == id {
 			h.cfg.Providers[i].Models = ids
+			h.cfg.Providers[i].ModelMeta = meta
 			h.cfg.Providers[i].ModelsAt = time.Now().UnixMilli()
 		}
 	}
@@ -518,7 +538,7 @@ func (a *App) AIModels(id string) ([]string, error) {
 // AITestProvider 试一下供应商能不能用：拉一次模型清单；选了模型的，再真问一句，确认能答上来
 // （有的网关拉清单不校验密钥，只看清单会以为连上了）。
 func (a *App) AITestProvider(id string) (string, error) {
-	ids, err := a.ai.listModels(context.Background(), id)
+	ids, _, err := a.ai.listModels(context.Background(), id)
 	if err != nil {
 		return "", err
 	}
@@ -881,8 +901,8 @@ func aiHasString(list []string, s string) bool {
 	return false
 }
 
-// listModels 按供应商的类型拉模型清单。
-func (h *aiHub) listModels(ctx context.Context, id string) ([]string, error) {
+// listModels 按供应商的类型拉模型清单和能认出来的元数据。
+func (h *aiHub) listModels(ctx context.Context, id string) ([]string, map[string]ai.ModelMeta, error) {
 	h.mu.Lock()
 	var p AIProvider
 	for _, x := range h.cfg.Providers {
@@ -892,28 +912,29 @@ func (h *aiHub) listModels(ctx context.Context, id string) ([]string, error) {
 	}
 	h.mu.Unlock()
 	if p.ID == "" {
-		return nil, errors.New("这个供应商已经删了")
+		return nil, nil, errors.New("这个供应商已经删了")
 	}
 	client := newProviderHTTPClient(p.SkipTLSVerify)
 	key := h.owner.store.aiKey(id)
 	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
 	var (
-		ids []string
-		err error
+		ids  []string
+		meta map[string]ai.ModelMeta
+		err  error
 	)
 	switch p.Kind {
 	case ai.KindAnthropic:
-		ids, err = ai.AnthropicModels(ctx, client, p.BaseURL, key, aiKV(p.Headers))
+		ids, meta, err = ai.AnthropicModels(ctx, client, p.BaseURL, key, aiKV(p.Headers))
 	case ai.KindGemini:
-		ids, err = ai.GeminiModels(ctx, client, p.BaseURL, key, aiKV(p.Headers))
+		ids, meta, err = ai.GeminiModels(ctx, client, p.BaseURL, key, aiKV(p.Headers))
 	default:
-		ids, err = ai.OpenAIModels(ctx, client, p.BaseURL, key, aiKV(p.Headers))
+		ids, meta, err = ai.OpenAIModels(ctx, client, p.BaseURL, key, aiKV(p.Headers))
 	}
 	if err != nil {
-		return nil, fmt.Errorf("连不上「%s」：%s", p.Name, ai.ShortErr(err))
+		return nil, nil, fmt.Errorf("连不上「%s」：%s", p.Name, ai.ShortErr(err))
 	}
-	return ids, nil
+	return ids, meta, nil
 }
 
 // AIAgentSave 存一个本地 agent：有编号就改，没有就加。
@@ -965,7 +986,22 @@ func (a *App) AIAgentSave(ag AIAgent) (string, error) {
 	if at < 0 {
 		h.cfg.Agents = append(h.cfg.Agents, ag)
 	} else {
+		old := h.cfg.Agents[at]
+		if old.Kind != ag.Kind && ag.Kind != "custom" && strings.TrimSpace(ag.Program) == old.Kind {
+			// 换了类型、程序名还是旧类型的默认值：跟着换，不然会拿旧程序跑新类型的参数
+			ag.Program = ag.Kind
+		}
 		h.cfg.Agents[at] = ag
+		if old.Kind != ag.Kind {
+			// 类型换了，旧类型留下的会话编号不能接着给新类型用
+			for _, c := range h.chats {
+				c.mu.Lock()
+				if pick := aiParseModel(c.Model); pick.Kind == "agent" && pick.ID == ag.ID {
+					c.Resume = ""
+				}
+				c.mu.Unlock()
+			}
+		}
 	}
 	return ag.ID, h.saveLocked()
 }
@@ -1070,14 +1106,16 @@ func (a *App) AIAgentDelete(id string) error {
 }
 
 // AIAgentsDetect 看本机装了哪几个本地 agent（只运行一次 --version，不调模型）。
-// 配置里同类型的 agent 填了程序路径或配置目录的，按它的来查。
+// 配置里同类型的 agent 填了程序路径或配置目录的，按它的来查；三个并行查，别让一个慢的拖住其它两个。
 func (a *App) AIAgentsDetect() []AIAgentInfo {
 	h := a.ai
 	h.mu.Lock()
 	agents := append([]AIAgent(nil), h.cfg.Agents...)
 	h.mu.Unlock()
-	out := make([]AIAgentInfo, 0, 3)
-	for _, kind := range []string{"claude", "codex", "gemini"} {
+	kinds := []string{"claude", "codex", "gemini"}
+	out := make([]AIAgentInfo, len(kinds))
+	var wg sync.WaitGroup
+	for i, kind := range kinds {
 		ag := AIAgent{Kind: kind, Program: kind}
 		for _, x := range agents {
 			if x.Kind == kind {
@@ -1085,10 +1123,15 @@ func (a *App) AIAgentsDetect() []AIAgentInfo {
 				break
 			}
 		}
-		info := aiProbeAgent(ag)
-		info.Kind = kind
-		out = append(out, info)
+		wg.Add(1)
+		go func(i int, kind string, ag AIAgent) {
+			defer wg.Done()
+			info := aiProbeAgent(ag)
+			info.Kind = kind
+			out[i] = info
+		}(i, kind, ag)
 	}
+	wg.Wait()
 	return out
 }
 

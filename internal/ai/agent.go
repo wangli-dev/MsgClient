@@ -552,7 +552,7 @@ func Run(bin string, args []string, timeout time.Duration) (string, error) {
 	return RunEnv(bin, args, nil, timeout)
 }
 
-// RunEnv 和 Run 一样，另外带上给子进程的环境变量（名字=值），检测登录状态、带配置目录时要用。
+// RunEnv 和 Run 一样，另外带上给子进程的环境变量（名字=值），检测版本、带配置目录时要用。
 // @param bin 程序名或完整路径
 // @param args 命令参数
 // @param extra 另外给的环境变量

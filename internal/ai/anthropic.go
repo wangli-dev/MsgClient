@@ -325,11 +325,12 @@ func merged(body any, extra map[string]any) json.RawMessage {
 	return mustJSON(m)
 }
 
-// AnthropicModels 拉 Anthropic 接口的模型清单（GET /v1/models）。
-func AnthropicModels(ctx context.Context, client *http.Client, base, key string, headers []KV) ([]string, error) {
+// AnthropicModels 拉 Anthropic 接口的模型清单（GET /v1/models），顺带带回显示名。
+func AnthropicModels(ctx context.Context, client *http.Client, base, key string, headers []KV) ([]string, map[string]ModelMeta, error) {
 	var out struct {
 		Data []struct {
-			ID string `json:"id"`
+			ID          string `json:"id"`
+			DisplayName string `json:"display_name"`
 		} `json:"data"`
 	}
 	hs := []KV{{Key: "anthropic-version", Value: "2023-06-01"}}
@@ -337,13 +338,21 @@ func AnthropicModels(ctx context.Context, client *http.Client, base, key string,
 		hs = append(hs, KV{Key: "x-api-key", Value: key})
 	}
 	if err := getJSON(ctx, client, strings.TrimRight(base, "/")+"/v1/models?limit=1000", append(hs, headers...), &out); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	ids := make([]string, 0, len(out.Data))
+	meta := make(map[string]ModelMeta)
 	for _, m := range out.Data {
-		if m.ID != "" {
-			ids = append(ids, m.ID)
+		if m.ID == "" {
+			continue
+		}
+		ids = append(ids, m.ID)
+		if m.DisplayName != "" && m.DisplayName != m.ID {
+			meta[m.ID] = ModelMeta{Name: m.DisplayName}
 		}
 	}
-	return ids, nil
+	if len(meta) == 0 {
+		meta = nil
+	}
+	return ids, meta, nil
 }

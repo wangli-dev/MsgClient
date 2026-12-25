@@ -2972,6 +2972,17 @@ body[data-splitting] .ai-resize::before {
   color: var(--fg);
 }
 
+.ai-chip:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.ai-chip:disabled:hover {
+  border-color: var(--line);
+  background: color-mix(in srgb, var(--bg) 65%, var(--bg-1));
+  color: var(--fg-1);
+}
+
 .ai-chip > svg {
   flex: none;
   color: var(--accent);
@@ -3242,6 +3253,58 @@ body[data-splitting] .ai-resize::before {
 
 .ai-chip-manage:hover {
   text-decoration: underline;
+}
+
+/* 菜单底下一行：管理模型和供应商 + 重新扫描本机 Agent */
+.ai-chip-foot-row {
+  flex: none;
+  display: flex;
+  align-items: stretch;
+  border-top: 1px solid var(--line);
+  background: color-mix(in srgb, var(--bg-2) 35%, var(--card));
+}
+
+.ai-chip-foot-row .ai-chip-manage {
+  flex: 1 1 auto;
+  width: auto;
+  min-width: 0;
+  border-top: 0;
+  background: transparent;
+}
+
+.ai-chip-foot-extra {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  padding: 0;
+  border: 0;
+  border-left: 1px solid var(--line);
+  background: transparent;
+  color: var(--fg-1);
+  cursor: pointer;
+}
+
+.ai-chip-foot-extra:hover:not(:disabled) {
+  background: var(--bg-2);
+  color: var(--accent);
+}
+
+.ai-chip-foot-extra:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+/* 搜索框里输入了清单里没有的模型名：顶部出现“使用「xxx」” */
+.ai-chip-use-custom {
+  margin-bottom: 4px;
+  border: 1px dashed color-mix(in srgb, var(--accent) 40%, var(--line));
+  background: color-mix(in srgb, var(--accent) 5%, transparent);
+}
+
+.ai-chip-use-custom:hover {
+  background: color-mix(in srgb, var(--accent) 10%, var(--card));
 }
 
 /* 本地 agent 的下一级清单最下面：手填模型名 */
@@ -4498,6 +4561,30 @@ body[data-splitting] .ai-resize::before {
   margin: 0;
 }
 
+/* 默认模型 / 标题模型：下拉和手填框挨着排，窄了整组折行 */
+.ai-model-row {
+  margin: 0;
+  width: 100%;
+}
+
+.ai-model-row > .select {
+  display: flex;
+  flex: 1 1 180px;
+  min-width: 140px;
+  max-width: 260px;
+}
+
+.ai-model-row > .select > .select-btn {
+  width: 100%;
+  min-width: 0;
+}
+
+.ai-model-row > .ai-model-custom {
+  flex: 1 1 140px;
+  min-width: 110px;
+  width: auto;
+}
+
 /* 第六十九轮：AI 设置页整理成带标题的卡片，保存栏吸在页签下面，常用预设做成可点的卡片 */
 .ai-settings .settings-intro {
   margin-bottom: 12px;
@@ -4524,8 +4611,9 @@ body[data-splitting] .ai-resize::before {
 /* 保存栏：放在卡片最上面，页面滚动时吸在设置内容区顶上，改完随时点得到 */
 .ai-page .ai-set-foot {
   position: sticky;
-  top: 0;
+  top: -20px;
   z-index: 5;
+  justify-content: flex-end;
   margin: 0 0 12px;
   padding: 8px 12px;
   border: 1px solid var(--line);
@@ -4549,24 +4637,24 @@ body[data-splitting] .ai-resize::before {
 /* 常用预设：常见供应商一张小卡片，点一下填好名称/类型/地址 */
 .ai-preset-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(146px, 1fr));
-  gap: 6px;
+  grid-template-columns: repeat(auto-fill, minmax(122px, 1fr));
+  gap: 5px;
   flex: 1 1 100%;
   min-width: 0;
 }
 
 .ai-preset-btn {
   display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 2px;
+  align-items: center;
+  justify-content: center;
   min-width: 0;
-  padding: 7px 10px;
+  min-height: 28px;
+  padding: 4px 8px;
   border: 1px solid var(--line);
-  border-radius: 9px;
+  border-radius: 7px;
   background: var(--bg-2);
   color: var(--fg);
-  text-align: left;
+  text-align: center;
   cursor: pointer;
   transition: border-color 0.12s, background 0.12s;
 }

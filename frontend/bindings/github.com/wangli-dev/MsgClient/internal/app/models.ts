@@ -59,6 +59,11 @@ export interface AIAgent {
      * codex 的沙箱：read-only、workspace-write、danger-full-access
      */
     "sandbox": string;
+
+    /**
+     * 停用：不出现在模型菜单里，选到它的对话会提示去设置里启用
+     */
+    "disabled"?: boolean;
 }
 
 /**
@@ -303,6 +308,15 @@ export interface AIMessage {
 }
 
 /**
+ * AIModelMeta 是模型目录里带回来的信息：上下文窗口、是否支持图片输入、显示名。拿不到的字段留空。
+ */
+export interface AIModelMeta {
+    "contextWindow"?: number;
+    "vision"?: boolean;
+    "name"?: string;
+}
+
+/**
  * AIProvider 是一个模型的供应商：OpenAI 兼容、Anthropic、Gemini 三种接口之一。密钥不在这里，在系统钥匙串里。
  */
 export interface AIProvider {
@@ -330,6 +344,11 @@ export interface AIProvider {
      * 拉回来的模型清单，只给人挑
      */
     "models": string[] | null;
+
+    /**
+     * 模型清单里的上下文窗口等元数据
+     */
+    "modelMeta"?: { [_ in string]?: AIModelMeta } | null;
 
     /**
      * 上次拉模型清单的时间（毫秒）
@@ -859,8 +878,8 @@ export interface DataDirs {
     "cache": string;
 
     /**
-     * Portable 为真表示数据放在程序旁边的 data 目录里，没放在系统给每个用户准备的目录里：
-     * 整个文件夹拷到别处、或者换个系统用户打开，连接、历史、录制都跟着走
+     * Portable 为真表示数据放在完整布局的目录里（config、recordings、logs、cache 都在根目录下）：
+     * 用户根目录下的默认目录、用户自己改的目录、环境变量指定的目录都是这样。
      */
     "portable": boolean;
 
@@ -868,6 +887,31 @@ export interface DataDirs {
      * Migrated 为真表示这一次启动把旧位置里的数据搬了过来
      */
     "migrated": boolean;
+
+    /**
+     * MigratedFrom 是这一次启动搬过来的旧目录
+     */
+    "migratedFrom"?: string;
+
+    /**
+     * Default 是默认数据目录（用户根目录下的 MsgClient）；改目录时以它为基准记下选择
+     */
+    "default": string;
+
+    /**
+     * Custom 为真表示用户自己在设置里改过数据目录
+     */
+    "custom": boolean;
+
+    /**
+     * Env 为真表示数据目录由环境变量 MSGCLIENT_DATA 指定，界面上不能再改
+     */
+    "env": boolean;
+
+    /**
+     * MoveError 是上次改目录时转移数据失败的原因，现在仍在使用原来的目录
+     */
+    "moveError"?: string;
 }
 
 /**

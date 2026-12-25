@@ -45,7 +45,7 @@ export function AIAgentSave(ag: $models.AIAgent): $CancellablePromise<string> {
 
 /**
  * AIAgentsDetect 看本机装了哪几个本地 agent（只运行一次 --version，不调模型）。
- * 配置里同类型的 agent 填了程序路径或配置目录的，按它的来查。
+ * 配置里同类型的 agent 填了程序路径或配置目录的，按它的来查；三个并行查，别让一个慢的拖住其它两个。
  */
 export function AIAgentsDetect(): $CancellablePromise<$models.AIAgentInfo[] | null> {
     return $Call.ByID(1881684159);
@@ -140,7 +140,7 @@ export function AIMcpTest(id: string): $CancellablePromise<string[] | null> {
 }
 
 /**
- * AIModels 拉供应商那边的模型清单，存进配置里以后给人挑。
+ * AIModels 拉供应商那边的模型清单（连同上下文窗口等元数据），存进配置里以后给人挑。
  */
 export function AIModels(id: string): $CancellablePromise<string[] | null> {
     return $Call.ByID(334337776, id);
@@ -282,6 +282,15 @@ export function BrokerOverview(id: string): $CancellablePromise<$models.BrokerOv
  */
 export function BrokerTopics(id: string): $CancellablePromise<$models.BrokerTopicList> {
     return $Call.ByID(553126217, id);
+}
+
+/**
+ * ChangeDataDir 把数据目录改到 target：先记下选择并启动一个重新打开程序的助手，等当前程序退出后，
+ * 新进程启动时会把旧目录里的全部数据转移到 target，再按新目录打开。密码在系统钥匙串里，不用搬。
+ * 环境变量 MSGCLIENT_DATA 指定了数据目录时不允许在界面里改（它优先于这里的选择）。
+ */
+export function ChangeDataDir(target: string): $CancellablePromise<void> {
+    return $Call.ByID(3159207119, target);
 }
 
 /**
@@ -735,6 +744,13 @@ export function OpenDataDir(which: string): $CancellablePromise<void> {
  */
 export function OpenLink(link: string): $CancellablePromise<void> {
     return $Call.ByID(3489143632, link);
+}
+
+/**
+ * PickDataDir 弹出选择文件夹的对话框，让用户选新的数据目录；取消时返回空串。
+ */
+export function PickDataDir(): $CancellablePromise<string> {
+    return $Call.ByID(3423884944);
 }
 
 /**

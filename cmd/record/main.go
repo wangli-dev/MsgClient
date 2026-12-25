@@ -3,7 +3,7 @@
 //
 //	CGO_ENABLED=0 GOOS=linux go build -o msgclient-record ./cmd/record
 //
-// 数据目录和图形界面共用一套规则（见 internal/app/datadir.go）：默认在程序旁边的 data 目录里，可以用环境变量 MSGCLIENT_DATA 指定。
+// 数据目录和图形界面共用一套规则（见 internal/app/datadir.go）：默认在用户根目录下的 MsgClient，可以用环境变量 MSGCLIENT_DATA 指定。
 package main
 
 import (
@@ -14,7 +14,7 @@ import (
 )
 
 func main() {
-	// 数据目录和图形界面是同一套规则：环境变量 MSGCLIENT_DATA，其次程序旁边的 data 目录，再不行才是系统给每个用户准备的目录
+	// 数据目录和图形界面是同一套规则：环境变量 MSGCLIENT_DATA，其次用户根目录下的 MsgClient（旧位置的数据会自动搬过来）
 	exe, _ := os.Executable()
 	dirs, err := app.ResolveDataDirs(exe, "")
 	if err != nil {

@@ -6,7 +6,7 @@ import type {
   Highlight, BrokerTopic, BrokerTopicList, BrokerAPITest, BrokerOverview, BrokerNode, BrokerAlarm, LogEntry, LogPage, TraceState, MsgFieldRule,
   MQTTXConnection, MQTTXImportResult, SerialConfig, ModbusConfig, ModbusPoint, HistoryInfo, HistoryTotals,
   SpecMeta, SpecRuleInfo, SpecResult, SpecBatch, SpecLibrary, SpecGuideParts, UpdateInfo, ConfigImportResult,
-  KVPair, AIProvider, AIAgent, AIMcpServer, AISettings, AIConfig, AIAgentInfo, AIMCPSetup, AIChatSummary, AIChat, AIMessage, AIBlock, AIAttach,
+  KVPair, AIProvider, AIModelMeta, AIAgent, AIMcpServer, AISettings, AIConfig, AIAgentInfo, AIMCPSetup, AIChatSummary, AIChat, AIMessage, AIBlock, AIAttach,
   AIFound, AIAdopted, AIQuickMessage, AISkill,
 } from '../bindings/github.com/wangli-dev/MsgClient/internal/app/models'
 import type { NodeInfo, CaptureFilter, StoreConfig, TopicStats, FieldStat, FieldPoint, ValueCount, FieldInfo, FieldMapping, FieldValue, TopicSpec, TransField } from '../bindings/github.com/wangli-dev/MsgClient/internal/core/models'
@@ -22,7 +22,7 @@ export type {
   MQTTXConnection, MQTTXImportResult, SerialConfig, ModbusConfig, ModbusPoint, HistoryInfo, HistoryTotals,
   SpecMeta, SpecRuleInfo, SpecResult, SpecBatch, SpecLibrary, SpecGuideParts,
   FieldMapping, FieldValue, TopicSpec, TransField, UpdateInfo, ConfigImportResult,
-  KVPair, AIProvider, AIAgent, AIMcpServer, AISettings, AIConfig, AIAgentInfo, AIMCPSetup, AIChatSummary, AIChat, AIMessage, AIBlock, AIAttach,
+  KVPair, AIProvider, AIModelMeta, AIAgent, AIMcpServer, AISettings, AIConfig, AIAgentInfo, AIMCPSetup, AIChatSummary, AIChat, AIMessage, AIBlock, AIAttach,
   AIFound, AIAdopted, AIQuickMessage, AISkill,
 }
 

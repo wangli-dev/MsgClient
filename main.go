@@ -78,6 +78,17 @@ func dialogCancelled(err error) bool {
 	return err != nil && err.Error() == "cancelled by user"
 }
 
+// PickDirectory 弹出选择文件夹对话框，返回用户选的目录；用户取消时返回空串。
+func (h *host) PickDirectory(title string) (string, error) {
+	path, err := h.app.Dialog.OpenFileWithOptions(&application.OpenFileDialogOptions{
+		Title: title, CanChooseDirectories: true, CanChooseFiles: false, CanCreateDirectories: true,
+	}).PromptForSingleSelection()
+	if dialogCancelled(err) {
+		return "", nil
+	}
+	return path, err
+}
+
 // ClipboardSetText 把文字放进剪贴板。
 func (h *host) ClipboardSetText(text string) {
 	h.app.Clipboard.SetText(text)
@@ -134,14 +145,20 @@ func main() {
 	if len(os.Args) > 1 && os.Args[1] == "apply-update" {
 		os.Exit(app.RunApplyUpdate(os.Args[2:]))
 	}
+	// 改数据目录以后重新打开程序的助手（见 internal/app/datadir.go）：等旧进程退出再启动，
+	// 新进程启动时 ResolveDataDirs 会把旧目录的数据转移到新目录
+	if len(os.Args) > 1 && os.Args[1] == "relaunch" {
+		os.Exit(app.RunRelaunch(os.Args[2:]))
+	}
 	// AI 助手的工具服务桥（见 internal/app/ai_mcp.go）：本地 agent 用这个把这里的连接和消息交给它自己的模型用。
 	// 只读地找配置目录，不碰数据目录的搬迁。
 	if len(os.Args) > 1 && os.Args[1] == "mcp-stdio" {
 		exe, _ := os.Executable()
 		os.Exit(app.RunMCPStdio(exe, e2eSuffix()))
 	}
-	// 数据文件放在哪里：默认在程序旁边的 data 目录里，分 config、recordings、logs、cache 几个子目录；
-	// 程序装在只读的位置时退回到系统给每个用户准备的目录。见 internal/app/datadir.go
+	// 数据文件放在哪里：默认在用户根目录下的 MsgClient（分 config、recordings、logs、cache 几个子目录），
+	// 旧版本放在程序旁边的 data 或系统目录里的数据会搬过来；也可以由环境变量 MSGCLIENT_DATA 指定，
+	// 或者在“设置 → 数据目录”里改到别的目录。见 internal/app/datadir.go
 	exe, _ := os.Executable()
 	dirs, err := app.ResolveDataDirs(exe, e2eSuffix())
 	if err != nil {

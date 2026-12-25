@@ -9,10 +9,11 @@
 import { memo, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ClipboardEvent, type DragEvent, type KeyboardEvent, type MouseEvent as ReactMouseEvent } from 'react'
 import { errMsg, onEvent, svc } from '../api'
 import { fmtAgo, fmtDateTime, fmtNum } from '../format'
-import { useStore } from '../store'
+import { UI_SLOW_MS, useStore } from '../store'
 import {
   REASONING_LABELS,
   agentModelList,
+  agentModelPreset,
   agentModelValue,
   contextWindowOf,
   estimateMessagesTokens,
@@ -71,12 +72,24 @@ const FLUSH_MS = 40
 /** 离底部多近以内算“停在底部”，这时新内容来了跟着往下走。 */
 const STICK_PX = 72
 
+// 内存里的对话缓存：只在 AI 面板开着时留着，而且只留现在看着的那一段（外加还没落盘的空白会话）。
+// 面板关了、或者切到别的对话时就把旧的放掉：回答在桌面端照常进行，重新打开或切回来时再从桌面端取全貌
+// （和消息列表、详情不后台留着数据的做法一致，避免开过很多对话以后界面内存只涨不降）。
 const lives = new Map<string, AiLive>()
 const listeners = new Set<() => void>()
 const loaded = new Set<string>()
 /** 正在取全貌的那几段对话：同一个号只取一次，后到的旧结果不会再来改一遍现状。 */
 const loading = new Map<string, Promise<void>>()
 const seenDone = new Map<string, number>()
+/** 面板开着没有、现在看着哪一段对话：事件只写进当前这段对话的现状；面板关着/看着别的对话时只记待审批的小卡片。 */
+let panelOpen = false
+let activeChat = ''
+/** 面板开着期间每关一次加一：关之前发出去的请求回来时发现已经换了一轮就不写缓存，免得关掉以后又被填上。 */
+let panelGen = 0
+/** 节拍暂停（窗口隐藏/后台停了）期间跳过的事件：回到前台要重新取一次全貌。 */
+let eventsSkipped = false
+/** 等用户点同意的卡片（很小）：面板关着或者看着别的对话时也记着，重新打开时还能看到。 */
+const pendingApprovals = new Map<string, AiApproval[]>()
 let version = 0
 let flushTimer = 0
 let chatList: AIChatSummary[] = []
@@ -103,14 +116,54 @@ const ensure = (id: string): AiLive => {
   return l
 }
 
-/** changed 说现状变了：合一批再通知订阅的。 */
+/** changed 说现状变了：合一批再通知订阅的。面板没开着、或者节拍暂停时不起定时器、不重画。 */
 const changed = () => {
   version++
+  if (!panelOpen || listeners.size === 0) return
+  const cadence = useStore.getState().uiCadence
+  if (cadence === 'paused') return
   if (flushTimer) return
   flushTimer = window.setTimeout(() => {
     flushTimer = 0
     for (const f of listeners) f()
-  }, FLUSH_MS)
+  }, cadence === 'active' ? FLUSH_MS : UI_SLOW_MS)
+}
+
+/** clearAiCaches 面板关掉时把内存里的缓存全放掉（待审批的卡片、当前对话编号和草稿留着）。 */
+function clearAiCaches() {
+  if (flushTimer) {
+    window.clearTimeout(flushTimer)
+    flushTimer = 0
+  }
+  lives.clear()
+  loaded.clear()
+  loading.clear()
+  seenDone.clear()
+  chatList = []
+  config = null
+  agentStatus = {}
+  skillsList = []
+  detectedAgents = []
+  agentStatusAt = 0
+  agentStatusBusy = false
+  agentScanAt = 0
+  agentScanBusy = false
+  eventsSkipped = false
+}
+
+/** setApprovals 记下一段对话待用户点同意的卡片（面板关着/看着别的对话时也要能重新看到）。 */
+function setPendingApproval(chat: string, a: AiApproval) {
+  const cur = pendingApprovals.get(chat) ?? []
+  pendingApprovals.set(chat, [...cur.filter((x) => x.id !== a.id), a])
+}
+
+/** dropPendingApproval 去掉一段对话里已经处理完的待审批卡片。 */
+function dropPendingApproval(chat: string, id: string) {
+  const cur = pendingApprovals.get(chat)
+  if (!cur) return
+  const next = cur.filter((x) => x.id !== id)
+  if (next.length > 0) pendingApprovals.set(chat, next)
+  else pendingApprovals.delete(chat)
 }
 
 const subscribe = (fn: () => void) => {
@@ -128,13 +181,26 @@ function useAiLive(id: string): AiLive {
   return ensure(id)
 }
 
-/** apply 处理桌面端报来的一件事，记进那段对话的现状里。只换动过的那一块和那一条消息。 */
+/** apply 处理桌面端报来的一件事，记进那段对话的现状里。只换动过的那一块和那一条消息。
+ *  面板没开着、或者事件不是现在看着的那段对话时，不往内存里攒消息（重新打开/切回来时取全貌）；
+ *  只有等用户点同意的卡片很小，始终记着。节拍暂停时也不处理，回到前台再重取。 */
 function apply(ev: AIEvent) {
   if (!ev.chat) return
-  const st = ensure(ev.chat)
   // 事件里没带的序号按 0 算（只有用到序号的那几种才带着）
   const at = ev.msg ?? 0
   const ix = ev.index ?? 0
+  if (ev.kind === 'approval') {
+    setPendingApproval(ev.chat, { id: ev.approval ?? '', text: ev.text ?? '', msg: at, index: ix })
+  } else if (ev.kind === 'approval_end') {
+    dropPendingApproval(ev.chat, ev.approval ?? '')
+  }
+  if (panelOpen && (ev.kind === 'title' || ev.kind === 'done') && ev.chat !== activeChat) void loadChats()
+  if (!panelOpen || ev.chat !== activeChat) return
+  if (useStore.getState().uiCadence === 'paused') {
+    if (ev.kind !== 'approval' && ev.kind !== 'approval_end') eventsSkipped = true
+    return
+  }
+  const st = ensure(ev.chat)
   const msg = () => (st.msgs ? st.msgs[at] : undefined)
   const put = (m: AIMessage) => {
     ;(st.msgs ??= [])[at] = m
@@ -173,13 +239,13 @@ function apply(ev: AIEvent) {
       break
     }
     case 'approval':
-      st.approvals = [...st.approvals.filter((a) => a.id !== ev.approval), { id: ev.approval ?? '', text: ev.text ?? '', msg: at, index: ix }]
+      st.approvals = pendingApprovals.get(ev.chat) ?? []
       break
     case 'approval_end':
       st.approvals = st.approvals.filter((a) => a.id !== ev.approval)
       break
     case 'notice':
-      st.notes = [...st.notes, ev.text ?? '']
+      st.notes = [...st.notes, ev.text ?? ''].slice(-20)
       break
     case 'usage':
       st.in = ev.in ?? 0
@@ -192,8 +258,7 @@ function apply(ev: AIEvent) {
       st.stopped = !!ev.stopped
       break
     case 'title':
-      // 会话标题由 AI 起好了：刷新一遍对话清单
-      void loadChats()
+      // 会话标题由 AI 起好了：刷新一遍对话清单（上面已经按“面板开着”调过一次）
       break
   }
   changed()
@@ -213,16 +278,23 @@ function load(id: string, replace: boolean): Promise<void> {
   if (replace) return fetchChat(id, true)
   let running = loading.get(id)
   if (!running) {
-    running = fetchChat(id, false).finally(() => loading.delete(id))
+    running = fetchChat(id, false)
+    const p = running
+    running.finally(() => {
+      if (loading.get(id) === p) loading.delete(id)
+    })
     loading.set(id, running)
   }
   return running
 }
 
 async function fetchChat(id: string, replace: boolean): Promise<void> {
+  const gen = panelGen
   const st = ensure(id)
   const seen = st.done
   const got = await svc.AIChatGet(id)
+  // 取的过程中面板关掉了（或者关了又重开）：旧结果不写进已经清掉的缓存
+  if (gen !== panelGen || !panelOpen) return
   const msgs = (got.msgs ?? []).slice()
   st.msgs?.forEach((m, i) => {
     if (m && (!replace || i >= msgs.length)) msgs[i] = m
@@ -232,6 +304,7 @@ async function fetchChat(id: string, replace: boolean): Promise<void> {
   st.reasoning = got.reasoning || ''
   st.scope = got.autoScope || 'low'
   st.compacted = !!got.compacted
+  st.approvals = (pendingApprovals.get(id) ?? []).slice()
   // 取的这一路上这一轮已经结束了：以“结束了”为准
   // 取的这一路上这一段开始了新一轮（用户紧接着又问了一句）：忙着不忙着以界面手上的为准，取回来的“不忙”不把它清掉
   st.busy = st.busy || (!!got.busy && st.done === seen)
@@ -239,23 +312,37 @@ async function fetchChat(id: string, replace: boolean): Promise<void> {
   changed()
 }
 
-const loadChats = () =>
-  svc
+const loadChats = () => {
+  const gen = panelGen
+  return svc
     .AIChats()
     .then((list) => {
+      if (gen !== panelGen || !panelOpen) return
       chatList = list ?? []
       changed()
     })
     .catch(() => undefined)
+}
 
-/** checkAgentStatus 检查配置里的每个本地 agent（程序在不在、版本和路径），结果记到 agentStatus。 */
-const checkAgentStatus = (cfg: AIConfig) => {
+/** 上一次检查已配置 Agent 状态的时间和是否正在检查：要跑 --version，一分钟内不重复起进程。 */
+let agentStatusAt = 0
+let agentStatusBusy = false
+/** checkAgentStatus 检查配置里的每个本地 agent（程序在不在、版本和路径），结果记到 agentStatus。
+ *  force 为假时一分钟内只查一次；换设置或手动重新扫描时传 true。 */
+const checkAgentStatus = (cfg: AIConfig, force = false) => {
   const list = cfg.agents ?? []
   if (list.length === 0) {
     agentStatus = {}
+    agentStatusAt = Date.now()
     changed()
     return
   }
+  if (agentStatusBusy) return
+  const now = Date.now()
+  if (!force && now - agentStatusAt < 60_000) return
+  const gen = panelGen
+  agentStatusBusy = true
+  agentStatusAt = now
   void Promise.all(
     list.map((a) =>
       svc
@@ -263,41 +350,76 @@ const checkAgentStatus = (cfg: AIConfig) => {
         .then((info) => [a.id, info] as const)
         .catch(() => null),
     ),
-  ).then((rows) => {
-    const next: Record<string, AIAgentInfo> = {}
-    for (const row of rows) if (row) next[row[0]] = row[1]
-    agentStatus = next
-    changed()
-  })
+  )
+    .then((rows) => {
+      if (gen !== panelGen || !panelOpen) return
+      const next: Record<string, AIAgentInfo> = {}
+      for (const row of rows) if (row) next[row[0]] = row[1]
+      agentStatus = next
+    })
+    .catch(() => {
+      if (gen === panelGen) agentStatusAt = 0
+    })
+    .finally(() => {
+      if (gen !== panelGen) return
+      agentStatusBusy = false
+      changed()
+    })
+}
+
+/** 上一次扫描本机 Agent 的时间（毫秒）和是否正在扫描：扫描要跑几次 --version，菜单打开时一分钟内不重复跑。 */
+let agentScanAt = 0
+let agentScanBusy = false
+/** scanDetectedAgents 扫描本机装了哪些还没添加的 Agent；force 为假时一分钟内只扫一次。 */
+const scanDetectedAgents = (cfg: AIConfig, force = false) => {
+  if (agentScanBusy) return
+  const now = Date.now()
+  if (!force && now - agentScanAt < 60_000) return
+  const gen = panelGen
+  agentScanBusy = true
+  agentScanAt = now
+  changed()
+  void svc
+    .AIAgentsDetect()
+    .then((list) => {
+      if (gen !== panelGen || !panelOpen) return
+      const configured = new Set((cfg.agents ?? []).map((a) => a.kind))
+      detectedAgents = (list ?? []).filter((x) => x.found && !configured.has(x.kind))
+    })
+    .catch(() => {
+      if (gen === panelGen) agentScanAt = 0
+    })
+    .finally(() => {
+      if (gen !== panelGen) return
+      agentScanBusy = false
+      changed()
+    })
 }
 
 /** loadConfig 取配置；checkAgents 为真时顺便检查本地 agent 的状态和用户技能清单。 */
-const loadConfig = (checkAgents = false) =>
-  svc
+const loadConfig = (checkAgents = false) => {
+  const gen = panelGen
+  return svc
     .AIConfigGet()
     .then((cfg) => {
+      if (gen !== panelGen || !panelOpen) return
       config = cfg
       changed()
       if (checkAgents) {
-        checkAgentStatus(cfg)
+        checkAgentStatus(cfg, true)
         void svc
           .AISkills()
           .then((list) => {
+            if (gen !== panelGen || !panelOpen) return
             skillsList = list ?? []
             changed()
           })
           .catch(() => undefined)
-        void svc
-          .AIAgentsDetect()
-          .then((list) => {
-            const configured = new Set((cfg.agents ?? []).map((a) => a.kind))
-            detectedAgents = (list ?? []).filter((x) => x.found && !configured.has(x.kind))
-            changed()
-          })
-          .catch(() => undefined)
+        scanDetectedAgents(cfg, true)
       }
     })
     .catch(() => undefined)
+}
 
 /** emptyBlock 是一块空白的消息块（字段都带着，和桌面端的一致）。 */
 function emptyBlock(type: string): AIBlock {
@@ -316,6 +438,8 @@ const scopeName = (v: string) => SCOPE_OPTIONS.find((o) => o.value === v)?.label
 const AI_ATTACH_MAX = 6
 const AI_TEXT_MAX = 4 * 1024 * 1024
 const AI_IMAGE_MAX = 3.5 * 1024 * 1024
+/** 模型目录多久算过期：进入供应商清单时过期或从没拉过才自动拉一次（24 小时），不每次开菜单都发请求。 */
+const AI_MODEL_TTL = 24 * 60 * 60 * 1000
 /** 粘贴进来的文字超过这么多字就当成一个文本附件，不塞进输入框。 */
 const AI_PASTE_TEXT_MIN = 2000
 
@@ -526,7 +650,8 @@ function History({ current, onPick, onDelete, onNew }: HistoryProps) {
 }
 
 /** ChipOption 是输入框下面那排胶囊菜单里的一项；sub 是下一级清单（供应商进去列它的所有模型）。
- *  heading 是一项分组标题（不可选）；onPin/pinned 用于固定模型；subRefresh/subNote 是二级清单顶部刷新和说明。 */
+ *  heading 是一项分组标题（不可选）；onPin/pinned 用于固定模型；subRefresh/subNote 是二级清单顶部刷新和说明；
+ *  onSubOpen 是进入二级时调用（供应商进去时自动拉模型清单）。 */
 interface ChipOption {
   value: string
   label: string
@@ -542,6 +667,7 @@ interface ChipOption {
   subRefresh?: () => void
   subBusy?: boolean
   subNote?: string
+  onSubOpen?: () => void
 }
 
 /** CHIP_SHOW_MAX 是菜单一次画多少项：供应商的模型清单可能有几百个，其余的靠筛选框缩小。 */
@@ -558,6 +684,7 @@ function ComposerChip({
   warn,
   right,
   footer,
+  disabled,
   onPick,
   onOpen,
   openSignal,
@@ -569,7 +696,8 @@ function ComposerChip({
   options: ChipOption[]
   warn?: boolean
   right?: boolean
-  footer?: { label: string; onClick: () => void }
+  disabled?: boolean
+  footer?: { label: string; onClick: () => void; extra?: { title: string; onClick: () => void; busy?: boolean } }
   onPick: (v: string) => void
   onOpen?: () => void
   openSignal?: number
@@ -583,14 +711,19 @@ function ComposerChip({
   const ref = useRef<HTMLDivElement>(null)
   useDismiss(ref, open, () => setOpen(false))
   const seenSignal = useRef(openSignal ?? 0)
-  // 外面要求打开菜单（例如“换模型”按钮）：把菜单打开，回到第一级
+  /** parentFor 找包含这个取值的二级菜单（当前供应商/Agent），方便打开时直接进到那一层。 */
+  const parentFor = (v: string): ChipOption | undefined => options.find((o) => !!o.sub && (o.value === v || o.sub.some((x) => x.value === v)))
+  // 外面要求打开菜单（例如“换模型”按钮）：直接进当前供应商/Agent 的二级清单
   useEffect(() => {
     const n = openSignal ?? 0
     if (n > 0 && n !== seenSignal.current) {
       seenSignal.current = n
-      setSubValue('')
+      if (disabled) return
+      const parent = parentFor(value)
+      setSubValue(parent?.value ?? '')
       setQuery('')
       setOpen(true)
+      parent?.onSubOpen?.()
     }
   }, [openSignal])
   // 收起或者换了一级：清掉筛选词和手填框；收起时也回到第一级
@@ -614,17 +747,57 @@ function ComposerChip({
     setOpen(false)
     setSubValue('')
   }
-  const toggle = () => {
+  const enterSub = (o: ChipOption) => {
     setQuery('')
-    setSubValue('')
-    setOpen((o) => {
-      if (!o) onOpen?.()
-      return !o
-    })
+    setSubValue(o.value)
+    o.onSubOpen?.()
   }
+  const toggle = () => {
+    if (disabled) return
+    setQuery('')
+    const next = !open
+    // 没有固定的/最近的模型时，打开就直接进当前供应商/Agent 的二级，换模型少点一次；
+    // 有固定/最近时停在顶层，方便一键点它们
+    const hasQuick = options.some((o) => o.heading && (o.label === '固定的模型' || o.label === '最近使用'))
+    const parent = next && !hasQuick ? parentFor(value) : undefined
+    setSubValue(parent?.value ?? '')
+    if (next) {
+      onOpen?.()
+      parent?.onSubOpen?.()
+    }
+    setOpen(next)
+  }
+  /** pickQuery 处理搜索框回车：先找同名项，再在当前二级里用手填模型名（和 Netcatty 的选择器一致）。 */
+  const pickQuery = () => {
+    const q = query.trim()
+    if (!q) return
+    const low = q.toLowerCase()
+    const exact = selectable.find((o) => o.label.toLowerCase() === low || o.value.toLowerCase() === low)
+    if (exact) {
+      if (exact.sub) {
+        enterSub(exact)
+        return
+      }
+      closeAll()
+      onPick(exact.value)
+      return
+    }
+    if (sub?.custom) {
+      closeAll()
+      sub.custom.onPick(q)
+      return
+    }
+    const first = shown.find((o) => !o.heading)
+    if (first && !first.sub) {
+      closeAll()
+      onPick(first.value)
+    }
+  }
+  const qText = query.trim()
+  const customRow = !!sub?.custom && !!qText && !selectable.some((o) => o.label.toLowerCase() === qText.toLowerCase())
   return (
     <div className={'ai-chip-wrap' + (right ? ' is-right' : '')} ref={ref}>
-      <button type="button" className={'ai-chip' + (open ? ' is-open' : '') + (warn ? ' is-warn' : '')} title={title} onClick={toggle}>
+      <button type="button" className={'ai-chip' + (open ? ' is-open' : '') + (warn ? ' is-warn' : '')} title={title} disabled={disabled} onClick={toggle}>
         <Icon name={icon} size={13} />
         <span className="ai-chip-label">{label}</span>
         <Icon name="chevronDown" size={12} />
@@ -653,9 +826,15 @@ function ComposerChip({
               <input
                 autoFocus={!!sub}
                 value={query}
-                placeholder={sub ? `筛选 ${selectable.length} 个模型…（空格分隔多个词）` : '筛选…'}
+                placeholder={sub ? `筛选 ${selectable.length} 个模型…（回车用输入的名字）` : '筛选…'}
                 spellCheck={false}
                 onChange={(e) => setQuery(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
+                    e.preventDefault()
+                    pickQuery()
+                  }
+                }}
               />
               {query && (
                 <button type="button" className="ai-chip-search-x" title="清空" onClick={() => setQuery('')}>
@@ -666,7 +845,28 @@ function ComposerChip({
           )}
           {sub?.subNote && <div className="ai-chip-note muted small">{sub.subNote}</div>}
           <div className="ai-chip-list">
-            {shown.filter((o) => !o.heading).length === 0 && (
+            {customRow && sub?.custom && (
+              <button
+                type="button"
+                className="ai-chip-item ai-chip-use-custom"
+                title={`不在清单里，按自定义模型名使用：${qText}`}
+                onClick={() => {
+                  const v = qText
+                  setCustomText('')
+                  closeAll()
+                  sub.custom?.onPick(v)
+                }}
+              >
+                <span className="ai-chip-check">
+                  <Icon name="plus" size={12} />
+                </span>
+                <span className="ai-chip-item-main">
+                  <span className="ai-chip-item-label">使用「{qText}」</span>
+                  <span className="ai-chip-item-desc">不在清单里，按自定义模型名使用</span>
+                </span>
+              </button>
+            )}
+            {shown.filter((o) => !o.heading).length === 0 && !customRow && (
               <div className="ai-chip-empty muted small">
                 {selectable.length === 0 ? (sub ? '还没有模型清单：点右上角刷新，或者在下面手填模型名' : '没有可选项') : '没有匹配的模型'}
               </div>
@@ -681,15 +881,16 @@ function ComposerChip({
               }
               const on = isOn(o, !sub)
               return (
-                <div key={o.value} className={'ai-chip-row' + (on ? ' is-on' : '')}>
+                // 固定/最近里的默认取值（provider:<编号>、agent:<编号>）和顶层供应商/Agent 行取值相同，
+                // key 再加一层级和序号，避免同级 key 撞车后切二级时留下上一级的行
+                <div key={(sub ? 's' : 't') + i + ':' + o.value} className={'ai-chip-row' + (on ? ' is-on' : '')}>
                   <button
                     type="button"
                     className={'ai-chip-item' + (on ? ' is-on' : '')}
                     title={o.desc}
                     onClick={() => {
                       if (o.sub) {
-                        setQuery('')
-                        setSubValue(o.value)
+                        enterSub(o)
                         return
                       }
                       closeAll()
@@ -767,17 +968,30 @@ function ComposerChip({
             </div>
           )}
           {footer && (
-            <button
-              type="button"
-              className="ai-chip-manage"
-              onClick={() => {
-                closeAll()
-                footer.onClick()
-              }}
-            >
-              <Icon name="gear" size={13} />
-              {footer.label}
-            </button>
+            <div className="ai-chip-foot-row">
+              <button
+                type="button"
+                className="ai-chip-manage"
+                onClick={() => {
+                  closeAll()
+                  footer.onClick()
+                }}
+              >
+                <Icon name="gear" size={13} />
+                {footer.label}
+              </button>
+              {footer.extra && (
+                <button
+                  type="button"
+                  className="ai-chip-foot-extra"
+                  title={footer.extra.busy ? '正在扫描本机 Agent…' : footer.extra.title}
+                  disabled={footer.extra.busy}
+                  onClick={footer.extra.onClick}
+                >
+                  <Icon name="refresh" size={13} />
+                </button>
+              )}
+            </div>
           )}
         </div>
       )}
@@ -861,6 +1075,7 @@ export function AiPanel() {
   const stamp = useStore((s) => s.aiConfigStamp)
   const connections = useStore((s) => s.connections)
   const activeTab = useStore((s) => s.activeTab)
+  const cadence = useStore((s) => s.uiCadence)
   const toast = useStore((s) => s.toast)
   const [chatId, setChatId] = useState(current)
   const live = useAiLive(chatId || PENDING)
@@ -876,8 +1091,9 @@ export function AiPanel() {
   const stick = useRef(true)
   // 固定/最近用过的模型（本机记着）
   const [prefs, setPrefs] = useState<AiModelPrefs>(() => loadModelPrefs())
-  // 正在拉模型清单的供应商编号、拉清单报的错（按供应商编号）
-  const [modelBusy, setModelBusy] = useState('')
+  // 正在拉模型清单的供应商（按供应商编号）、拉清单报的错（按供应商编号）
+  const [modelBusy, setModelBusy] = useState<Record<string, boolean>>({})
+  const modelFetching = useRef<Record<string, boolean>>({})
   const [modelErr, setModelErr] = useState<Record<string, string>>({})
   // 外面点“换模型”时加一，模型胶囊收到就打开菜单
   const [openModelSignal, setOpenModelSignal] = useState(0)
@@ -947,11 +1163,19 @@ export function AiPanel() {
     }
   }
 
-  /** show 让面板看着一段对话，并记下来（面板关了再开、页面重载以后还是它）。换对话时清掉上一段的草稿和附件。 */
+  /** show 让面板看着一段对话，并记下来（面板关了再开、页面重载以后还是它）。换对话时清掉上一段的草稿和附件，
+   *  并把上一段对话在内存里的消息放掉（回答在桌面端照常继续，切回来再取全貌）。 */
   const show = (id: string) => {
+    const prev = chatId || PENDING
     current = id
     if (id) localStorage.setItem(CHAT_KEY, id)
     else localStorage.removeItem(CHAT_KEY)
+    if (prev !== id && prev !== '') {
+      lives.delete(prev)
+      loaded.delete(prev)
+      seenDone.delete(prev)
+    }
+    activeChat = id || PENDING
     resetComposer()
     setChatId(id)
   }
@@ -986,11 +1210,35 @@ export function AiPanel() {
       .catch((e) => toast(errMsg(e), 'error'))
   }
 
-  // 第一次打开：还没有对话就建一段空的（说过话以前不落盘）
+  // 第一次打开：还没有对话就建一段空的（说过话以前不落盘）；面板关掉时把内存里的对话缓存放掉
   useEffect(() => {
+    panelGen++
+    const gen = panelGen
+    panelOpen = true
+    activeChat = chatId || PENDING
+    eventsSkipped = false
     if (!current) void newChat()
     bind()
+    return () => {
+      if (panelGen !== gen) return
+      panelGen++
+      panelOpen = false
+      activeChat = ''
+      clearAiCaches()
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
+
+  // 节拍暂停时跳过的流式事件：回到前台（active）重新取当前对话的全貌和对话清单，再通知界面重画
+  useEffect(() => {
+    if (cadence !== 'active' || !panelOpen) return
+    if (eventsSkipped) {
+      eventsSkipped = false
+      if (chatId) void load(chatId, true).catch(() => undefined)
+      void loadChats()
+    }
+    changed()
+  }, [cadence, chatId])
 
   // 配置和清单：打开的时候取一次，设置存过了再取（顺便检查本地 agent 状态和用户技能）
   useEffect(() => {
@@ -1040,9 +1288,11 @@ export function AiPanel() {
     if (el) stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < STICK_PX
   }
 
-  /** 拉一次某个供应商的模型清单：存进配置以后重新读配置，二级清单跟着更新。 */
+  /** 拉一次某个供应商的模型清单：存进配置以后重新读配置，二级清单跟着更新。同一家正在拉时不重复发。 */
   const refreshModels = async (p: AIProvider) => {
-    setModelBusy(p.id)
+    if (modelFetching.current[p.id]) return
+    modelFetching.current[p.id] = true
+    setModelBusy((m) => ({ ...m, [p.id]: true }))
     setModelErr((m) => ({ ...m, [p.id]: '' }))
     try {
       await svc.AIModels(p.id)
@@ -1050,16 +1300,35 @@ export function AiPanel() {
     } catch (e) {
       setModelErr((m) => ({ ...m, [p.id]: errMsg(e) }))
     } finally {
-      setModelBusy('')
+      delete modelFetching.current[p.id]
+      setModelBusy((m) => {
+        const next = { ...m }
+        delete next[p.id]
+        return next
+      })
     }
   }
-  /** addDetectedAgent 把本机检测到、还没添加的 agent 一键添成一条（程序按类型去找）。 */
+  /** maybeFetchModels 在进入供应商模型清单时按上次成功时间决定要不要自动拉一次：
+   *  从没拉过（modelsAt 为 0）或者已经过期才拉，平时直接用手上的清单，不额外发请求。 */
+  const maybeFetchModels = (p: AIProvider) => {
+    if (modelFetching.current[p.id]) return
+    if ((p.modelsAt ?? 0) > 0 && Date.now() - (p.modelsAt ?? 0) < AI_MODEL_TTL) return
+    void refreshModels(p)
+  }
+  /** rescanAgents 手动重新扫描本机装了哪些还没添加的 Agent（设置页也会自动扫一次）。 */
+  const rescanAgents = () => {
+    if (!config) return
+    checkAgentStatus(config, true)
+    scanDetectedAgents(config, true)
+  }
+  /** addDetectedAgent 把本机检测到、还没添加的 agent 一键添成一条（程序按类型去找），添完直接选中它。 */
   const addDetectedAgent = async (kind: string) => {
     const name = AGENT_KIND_LABEL[kind] ?? kind
     try {
-      await svc.AIAgentSave({ id: '', name, kind, program: '', args: [], model: '', models: [], env: [], configDir: '', strict: false, sandbox: '' })
+      const id = await svc.AIAgentSave({ id: '', name, kind, program: '', args: [], model: '', models: [], env: [], configDir: '', strict: false, sandbox: '', disabled: false })
       toast(`已经添加本地 agent「${name}」`)
       await loadConfig(true)
+      if (id) await pickModel(agentModelValue(id, ''))
     } catch (e) {
       toast(errMsg(e), 'error')
     }
@@ -1090,8 +1359,8 @@ export function AiPanel() {
     pinned: prefs.pinned.includes(v),
     onPin: () => togglePin(v),
   })
-  const pinnedVals = prefs.pinned.filter((v) => valueExists(v) && parseModelChoice(v).model !== '')
-  const recentVals = prefs.recent.filter((v) => valueExists(v) && parseModelChoice(v).model !== '' && !pinnedVals.includes(v))
+  const pinnedVals = prefs.pinned.filter((v) => valueExists(v))
+  const recentVals = prefs.recent.filter((v) => valueExists(v) && !pinnedVals.includes(v))
   const top: ChipOption[] = []
   if (pinnedVals.length > 0) {
     top.push({ value: '', label: '固定的模型', heading: true })
@@ -1107,26 +1376,54 @@ export function AiPanel() {
     const currentHere = currentPick.kind === 'provider' && currentPick.id === p.id
     const currentModel = currentHere ? currentPick.model || (p.model || '').trim() : ''
     const showModels = currentHere && currentModel && !models.includes(currentModel) ? [currentModel, ...models] : models
-    const sub: ChipOption[] = showModels.map((m) => {
+    const sub: ChipOption[] = []
+    // “供应商默认”单独一行：保存值是 provider:<编号>，和具体模型 provider:<编号>:<模型> 区分开，
+    // 这样当前用的是供应商默认模型时二级里也有勾选（之前没有匹配的项）
+    if (p.model) {
+      const dv = 'provider:' + p.id
+      const dm = p.modelMeta?.[p.model]
+      sub.push({
+        value: dv,
+        label: `供应商默认（${dm?.name && dm.name !== p.model ? dm.name : p.model}）`,
+        desc: '用供应商设置里的默认模型',
+        vision: modelVisionBadge(config, dv),
+        pinned: prefs.pinned.includes(dv),
+        onPin: () => togglePin(dv),
+      })
+    }
+    for (const m of showModels) {
       const v = providerModelValue(p.id, m)
-      return {
+      const meta = p.modelMeta?.[m]
+      const label = meta?.name && meta.name !== m ? meta.name : m
+      const bits: string[] = []
+      if (label !== m) bits.push(m)
+      if (m === p.model) bits.push('供应商设置里的默认模型')
+      if (meta?.contextWindow) bits.push(`上下文 ${fmtTokens(meta.contextWindow)}`)
+      sub.push({
         value: v,
-        label: m,
-        desc: m === p.model ? '供应商默认模型' : undefined,
+        label,
+        desc: bits.length ? bits.join(' · ') : undefined,
         vision: modelVisionBadge(config, v),
         pinned: prefs.pinned.includes(v),
         onPin: () => togglePin(v),
-      }
-    })
-    const note = modelErr[p.id]
-      ? modelErr[p.id]
-      : models.length > 0
-        ? `清单共 ${models.length} 个${p.modelsAt ? ' · 更新于 ' + fmtDateTime(p.modelsAt) : ''}`
-        : '还没有模型清单，点右上角刷新，或者在下面手填模型名'
+      })
+    }
+    const busy = !!modelBusy[p.id]
+    const err = modelErr[p.id]
+    const note = busy
+      ? '正在拉取模型清单…'
+      : err
+        ? models.length > 0
+          ? `清单共 ${models.length} 个（刷新失败：${err}）`
+          : err
+        : models.length > 0
+          ? `清单共 ${models.length} 个${p.modelsAt ? ' · 上次成功 ' + fmtDateTime(p.modelsAt) : ''}`
+          : '还没有模型清单，打开时会自动拉取，也可以点右上角刷新或下面手填'
+    const curName = currentModel ? (p.modelMeta?.[currentModel]?.name || currentModel) : ''
     top.push({
       value: 'provider:' + p.id,
       label: p.name,
-      desc: currentHere ? `当前：${currentModel || '未选具体模型'}` : models.length === 0 ? '还没有模型清单' : undefined,
+      desc: currentHere ? `当前：${curName || '未选具体模型'}` : models.length === 0 ? '还没有模型清单' : undefined,
       count: models.length,
       sub,
       custom: {
@@ -1134,12 +1431,14 @@ export function AiPanel() {
         onPick: (m: string) => void pickModel(providerModelValue(p.id, m)),
       },
       subRefresh: () => void refreshModels(p),
-      subBusy: modelBusy === p.id,
+      subBusy: busy,
       subNote: note,
+      onSubOpen: () => maybeFetchModels(p),
     })
   }
-  if ((config?.agents ?? []).length > 0) top.push({ value: '', label: '本地 Agent', heading: true })
-  for (const a of config?.agents ?? []) {
+  const enabledAgents = (config?.agents ?? []).filter((a) => !a.disabled)
+  if (enabledAgents.length > 0) top.push({ value: '', label: '本地 Agent', heading: true })
+  for (const a of enabledAgents) {
     const currentHere = currentPick.kind === 'agent' && currentPick.id === a.id
     const baseLabel = a.name + '（本地）'
     const hint =
@@ -1166,6 +1465,7 @@ export function AiPanel() {
     const models = agentModelList(a)
     const remembered = (config?.settings.agentModels?.[a.id] ?? '').trim()
     const currentModel = currentHere ? currentPick.model || remembered || (a.model || '').trim() : ''
+    const curPreset = agentModelPreset(a.kind, currentModel)
     const sub: ChipOption[] = [
       {
         value: agentModelValue(a.id),
@@ -1186,10 +1486,17 @@ export function AiPanel() {
     }
     for (const m of models) {
       const v = agentModelValue(a.id, m)
+      const preset = agentModelPreset(a.kind, m)
+      const label = preset?.name ?? m
+      const bits: string[] = []
+      if (label !== m) bits.push(m)
+      if (m === a.model) bits.push('agent 设置里的默认模型')
+      if (preset?.desc) bits.push(preset.desc)
+      if (preset?.defaultLevel) bits.push(`建议思考：${REASONING_LABELS[preset.defaultLevel] ?? preset.defaultLevel}`)
       sub.push({
         value: v,
-        label: m,
-        desc: m === a.model ? 'agent 设置里的默认模型' : undefined,
+        label,
+        desc: bits.length ? bits.join(' · ') : undefined,
         vision: modelVisionBadge(config, v),
         pinned: prefs.pinned.includes(v),
         onPin: () => togglePin(v),
@@ -1203,10 +1510,11 @@ export function AiPanel() {
         : st.version
           ? `已找到 ${st.version}`
           : undefined
+    const curLabel = curPreset?.name ?? currentModel
     top.push({
       value: 'agent:' + a.id,
       label: baseLabel,
-      desc: currentHere ? `当前：${currentModel || '默认模型'}` : hint,
+      desc: currentHere ? `当前：${curLabel || '默认模型'}` : st && !st.found ? '没找到程序，到设置里检查路径' : hint,
       count: sub.length,
       sub,
       custom: {
@@ -1231,13 +1539,20 @@ export function AiPanel() {
   // 思考水平按模型或本地 agent 支持的档位列；批准范围对所有模型都生效（本地 agent 的写操作同样先确认）
   const levels = levelsForModel(config, model)
   const providerDefaultReasoning = currentPick.kind === 'provider' ? (config?.providers?.find((p) => p.id === currentPick.id)?.reasoning ?? '') : ''
+  const curAgent = currentPick.kind === 'agent' ? config?.agents?.find((a) => a.id === currentPick.id) : undefined
+  const curPreset = curAgent ? agentModelPreset(curAgent.kind, currentPick.model || curAgent.model || '') : undefined
+  const reasonDefaultHint = providerDefaultReasoning && levels.includes(providerDefaultReasoning)
+    ? `（供应商默认：${REASONING_LABELS[providerDefaultReasoning] ?? providerDefaultReasoning}）`
+    : curPreset?.defaultLevel && levels.includes(curPreset.defaultLevel)
+      ? `（建议：${REASONING_LABELS[curPreset.defaultLevel] ?? curPreset.defaultLevel}）`
+      : ''
   const reasonOpts: ChipOption[] =
     levels.length > 0
       ? [
           {
             value: 'default',
             label: '默认',
-            desc: '不指定，用模型自己的设定' + (providerDefaultReasoning && levels.includes(providerDefaultReasoning) ? `（供应商默认：${REASONING_LABELS[providerDefaultReasoning] ?? providerDefaultReasoning}）` : ''),
+            desc: '不指定，用模型自己的设定' + reasonDefaultHint,
           },
           ...levels
             .filter((v) => v !== 'default')
@@ -1247,10 +1562,16 @@ export function AiPanel() {
   const curReason = levels.length > 0 ? (live.reasoning && levels.includes(live.reasoning) ? live.reasoning : 'default') : ''
   const scope = live.scope || 'low'
 
-  // 当前选的本地 agent 的程序找没找到（没检测结果时不乱报）；本地配置不要求登录，不提示登录状态
-  const selectedAgent = currentPick.kind === 'agent' ? config?.agents?.find((a) => a.id === currentPick.id) : undefined
+  // 当前选的本地 agent：停用了或者程序没找到都提醒（没检测结果时不乱报）；本地配置不要求登录，不提示登录状态
+  const selectedAgent = curAgent
   const selectedStatus = selectedAgent ? agentStatus[selectedAgent.id] : undefined
-  const agentWarn = selectedAgent && selectedStatus && !selectedStatus.found ? `没找到 ${selectedAgent.name} 的程序：到 AI 设置里检查程序路径` : ''
+  const agentWarn = !selectedAgent
+    ? ''
+    : selectedAgent.disabled
+      ? `本地 agent「${selectedAgent.name}」已经停用：到 AI 设置里启用，或者换一个模型`
+      : selectedStatus && !selectedStatus.found
+        ? `没找到 ${selectedAgent.name} 的程序：到 AI 设置里检查程序路径`
+        : ''
   // 带了图片、当前模型却不像支持图片输入的：提醒可以换模型
   const hasImage = attach.some((a) => a.kind === 'image')
   const visionWarn = hasImage && !!model && !modelSupportsVision(config, model)
@@ -1392,24 +1713,29 @@ export function AiPanel() {
     const prevPick = parseModelChoice(st.model || model)
     const nextPick = parseModelChoice(v)
     st.model = v
-    // 记住最近用过的具体模型；固定的由星标按钮管
-    if (nextPick.model) {
+    // 记住最近用过的模型（默认模型也记）；固定的由星标按钮管
+    if (nextPick.kind && nextPick.id) {
       setPrefs((prev) => {
         const next = withRecent(prev, v)
         saveModelPrefs(next)
         return next
       })
     }
-    // 换了 agent（或者从供应商换到 agent）：思考水平跟这个 agent 上次记住的走；同一个模型下不支持的就回默认
+    // 换了 agent（或者从供应商换到 agent）：思考水平跟这个 agent 上次记住的走；
+    // 没记住（或者当前档位新模型不支持）时用内置模型预设的建议档位（和 Netcatty 一致）
     let wantReason = st.reasoning
     if (nextPick.kind === 'agent' && (prevPick.kind !== 'agent' || prevPick.id !== nextPick.id)) {
       wantReason = config?.settings.agentReasoning?.[nextPick.id] ?? ''
     }
+    const nextAgent = nextPick.kind === 'agent' ? config?.agents?.find((a) => a.id === nextPick.id) : undefined
+    const nextPreset = nextAgent && nextPick.model ? agentModelPreset(nextAgent.kind, nextPick.model) : undefined
     const nextLevels = levelsForModel(config, v)
     if (wantReason && !nextLevels.includes(wantReason)) wantReason = ''
+    if (!wantReason && nextPreset?.defaultLevel && nextLevels.includes(nextPreset.defaultLevel)) wantReason = nextPreset.defaultLevel
+    let reasonChanged = false
     if (st.reasoning !== wantReason) {
       st.reasoning = wantReason
-      if (chatId) void svc.AISetReasoning(chatId, wantReason).catch(() => undefined)
+      reasonChanged = true
       if (config && nextPick.kind === 'agent') {
         const ar = { ...(config.settings.agentReasoning ?? {}) }
         if (wantReason) ar[nextPick.id] = wantReason
@@ -1420,8 +1746,13 @@ export function AiPanel() {
     changed()
     try {
       // 面板里换模型只改这一段对话（或者空白会话的待发选择），不改设置里的默认模型
-      if (chatId) await svc.AISetModel(chatId, v, false)
-      else if (nextPick.kind === 'agent') await svc.AIRememberAgent(nextPick.id, nextPick.model, st.reasoning)
+      if (chatId) {
+        // 先设模型再设思考水平：AISetReasoning 会按会话当前模型记到 agentReasoning 上，顺序反了记不到
+        await svc.AISetModel(chatId, v, false)
+        if (reasonChanged) await svc.AISetReasoning(chatId, wantReason)
+      } else if (nextPick.kind === 'agent') {
+        await svc.AIRememberAgent(nextPick.id, nextPick.model, st.reasoning)
+      }
       // 本地记住“这个 agent 上次用的模型”（不改进设置里的默认模型）
       if (config && nextPick.kind === 'agent') {
         const am = { ...(config.settings.agentModels ?? {}) }
@@ -1560,6 +1891,7 @@ export function AiPanel() {
     lives.delete(id)
     loaded.delete(id)
     seenDone.delete(id)
+    pendingApprovals.delete(id)
     if (id === current) {
       show('')
       void newChat()
@@ -1838,9 +2170,20 @@ export function AiPanel() {
                 title="这段对话用哪个模型（每个模型都可以在这里直接换）"
                 value={model}
                 options={options}
-                footer={{ label: '管理模型和供应商…', onClick: openAiSettings }}
+                disabled={live.busy}
+                footer={{
+                  label: '管理模型和供应商…',
+                  onClick: openAiSettings,
+                  extra: { title: '重新扫描本机 Agent（看看新装的）', busy: agentScanBusy, onClick: rescanAgents },
+                }}
                 onOpen={() => {
-                  if (config) checkAgentStatus(config)
+                  if (!config) return
+                  checkAgentStatus(config)
+                  scanDetectedAgents(config)
+                  if (currentPick.kind === 'provider') {
+                    const p = config.providers?.find((x) => x.id === currentPick.id)
+                    if (p) maybeFetchModels(p)
+                  }
                 }}
                 openSignal={openModelSignal}
                 onPick={(v) => {
@@ -1850,7 +2193,15 @@ export function AiPanel() {
               />
               <ContextMeter used={usedTokens} contextWindow={ctxWindow} busy={live.busy || compacting} onCompact={() => void compact()} />
               {reasonOpts.length > 0 && (
-                <ComposerChip icon="sliders" label={`思考：${REASONING_LABELS[curReason] ?? curReason}`} title="思考水平：调节模型的思考深度与推理预算" value={curReason} options={reasonOpts} onPick={(v) => void pickReasoning(v)} />
+                <ComposerChip
+                  icon="sliders"
+                  label={`思考：${REASONING_LABELS[curReason] ?? curReason}`}
+                  title="思考水平：调节模型的思考深度与推理预算"
+                  value={curReason}
+                  options={reasonOpts}
+                  disabled={live.busy}
+                  onPick={(v) => void pickReasoning(v)}
+                />
               )}
               <ComposerChip
                 icon="shield"
@@ -1859,6 +2210,7 @@ export function AiPanel() {
                 value={scope}
                 options={SCOPE_OPTIONS}
                 warn={scope === 'high'}
+                disabled={live.busy}
                 right
                 onPick={(v) => void pickScope(v)}
               />

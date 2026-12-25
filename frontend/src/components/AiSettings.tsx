@@ -2,7 +2,7 @@ import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react'
 import { svc, errMsg } from '../api'
 import type { AIAgent, AIAgentInfo, AIConfig, AIFound, AIMCPSetup, AIMcpServer, AIProvider, AIQuickMessage, AISettings as AiSettingsData, AISkill, KVPair } from '../types'
 import { useStore } from '../store'
-import { REASONING_LABELS, agentModelList, agentModelValue, modelLabel, modelOptions, parseModelChoice, providerModelList, providerModelValue, PROVIDER_PRESETS } from '../aiModel'
+import { REASONING_LABELS, agentModelList, agentModelPreset, agentModelValue, modelLabel, parseModelChoice, providerModelList, providerModelValue, PROVIDER_PRESETS } from '../aiModel'
 import { Alert, Button, CopyButton, FormRow, FormSection, KvEditor, SegTabs, Select, Switch, askConfirm } from './ui'
 
 /** 供应商的类型在界面上的名字 */
@@ -107,6 +107,8 @@ function GeneralSection({ cfg, onSaved }: { cfg: AIConfig; onSaved: () => void }
   const [d, setD] = useState<AiSettingsData>(() => ({ ...cfg.settings, quickMessages: cfg.settings.quickMessages ?? [], redactPatterns: cfg.settings.redactPatterns ?? [] }))
   const [busy, setBusy] = useState(false)
   const [note, setNote] = useState('')
+  const [customModel, setCustomModel] = useState('')
+  const [customTitle, setCustomTitle] = useState('')
   const [skills, setSkills] = useState<AISkill[]>([])
   const [skillNote, setSkillNote] = useState('')
   useEffect(() => {
@@ -124,7 +126,6 @@ function GeneralSection({ cfg, onSaved }: { cfg: AIConfig; onSaved: () => void }
       setSkillNote(errMsg(e))
     }
   }
-  const options = modelOptions(cfg)
   // 默认模型拆成“默认 Agent/供应商”和“这个下面的具体模型”两栏，底层还是保存成一个 model 取值
   const pick = parseModelChoice(d.model)
   const mode = pick.kind === 'agent' ? 'agent:' + pick.id : pick.kind === 'provider' ? 'provider:' + pick.id : ''
@@ -133,7 +134,10 @@ function GeneralSection({ cfg, onSaved }: { cfg: AIConfig; onSaved: () => void }
   const modes: { value: string; label: string }[] = [
     { value: '', label: '还没选' },
     ...(cfg.providers ?? []).map((p) => ({ value: 'provider:' + p.id, label: '模型供应商：' + p.name })),
-    ...(cfg.agents ?? []).map((a) => ({ value: 'agent:' + a.id, label: '本地 Agent：' + a.name })),
+    ...(cfg.agents ?? [])
+      .filter((a) => !a.disabled)
+      .map((a) => ({ value: 'agent:' + a.id, label: '本地 Agent：' + a.name })),
+    ...(curAgent?.disabled ? [{ value: 'agent:' + curAgent.id, label: '本地 Agent：' + curAgent.name + '（已停用）' }] : []),
   ]
   const setMode = (m: string) => {
     if (m.startsWith('provider:')) {
@@ -160,7 +164,10 @@ function GeneralSection({ cfg, onSaved }: { cfg: AIConfig; onSaved: () => void }
           { value: '', label: curAgent.model ? `agent 设置里的模型（${curAgent.model}）` : 'agent 自己的默认模型' },
           ...agentModelList(curAgent)
             .filter((m) => m !== curAgent.model)
-            .map((m) => ({ value: m, label: m })),
+            .map((m) => {
+              const preset = agentModelPreset(curAgent.kind, m)
+              return { value: m, label: preset?.name && preset.name !== m ? `${preset.name}（${m}）` : m }
+            }),
         ]
       : []
   const curModelName = pick.model || ''
@@ -168,6 +175,43 @@ function GeneralSection({ cfg, onSaved }: { cfg: AIConfig; onSaved: () => void }
     if (curProvider) setD((x) => ({ ...x, model: providerModelValue(curProvider.id, m) }))
     else if (curAgent) setD((x) => ({ ...x, model: agentModelValue(curAgent.id, m) }))
   }
+  // 标题模型只接受供应商模型（后端压缩/起标题不会调本地 Agent）：拆成供应商 + 模型两栏，和 Netcatty 一致
+  const titlePick = parseModelChoice(d.titleModel ?? '')
+  const titleProviderId = titlePick.kind === 'provider' ? titlePick.id : ''
+  const titleProvider = (cfg.providers ?? []).find((p) => p.id === titleProviderId)
+  const titleModelName = titlePick.kind === 'provider' ? titlePick.model : ''
+  const titleChoices = titleProvider ? providerModelList(titleProvider) : []
+  const setTitleProvider = (id: string) => setD((x) => ({ ...x, titleModel: id ? 'provider:' + id : '' }))
+  const setTitleModel = (m: string) => {
+    if (!titleProvider) return
+    setD((x) => ({ ...x, titleModel: providerModelValue(titleProvider.id, m) }))
+  }
+  // Select 直接读 <option> 孩子（不认 Fragment），选项用平铺数组给，否则会把整组选项当成一个
+  const titleModelOptions = titleProvider
+    ? [
+        <option key="deflt" value="">
+          {titleProvider.model ? `供应商默认（${titleProvider.model}）` : '供应商默认（还没选模型）'}
+        </option>,
+        ...titleChoices
+          .filter((m) => m !== titleProvider.model)
+          .map((m) => (
+            <option key={m} value={m}>
+              {m}
+            </option>
+          )),
+        ...(titleModelName && !titleChoices.includes(titleModelName)
+          ? [
+              <option key="cur" value={titleModelName}>
+                {titleModelName}
+              </option>,
+            ]
+          : []),
+      ]
+    : [
+        <option key="none" value="">
+          {titleModelName ? '先选上面的供应商' : '供应商默认'}
+        </option>,
+      ]
   const qms = d.quickMessages ?? []
   const setQm = (i: number, k: keyof AIQuickMessage, v: string) =>
     setD((x) => {
@@ -190,7 +234,7 @@ function GeneralSection({ cfg, onSaved }: { cfg: AIConfig; onSaved: () => void }
         ...cfg.settings,
         model: d.model,
         system: d.system,
-        titleModel: d.titleModel ?? '',
+        titleModel: titlePick.kind === 'provider' ? (d.titleModel ?? '') : '',
         autoTitleOff: !!d.autoTitleOff,
         quickMessages: qms.map((q) => ({ ...q, slug: q.slug.trim().toLowerCase(), name: q.name.trim(), desc: (q.desc ?? '').trim() })),
         redact: !!d.redact,
@@ -225,17 +269,46 @@ function GeneralSection({ cfg, onSaved }: { cfg: AIConfig; onSaved: () => void }
             ))}
           </Select>
         </FormRow>
-        <FormRow label="默认模型" hint="上面选的供应商/Agent 下面用哪个模型。本地 Agent 的常用模型可在“本地 agent”页里加。">
-          <Select value={curModelName} disabled={!curProvider && !curAgent} filter onChange={chooseModel}>
-            {!curProvider && !curAgent ? <option value="">先选上面的 Agent</option> : null}
-            {modelChoices.map((m) => (
-              <option key={m.value} value={m.value}>
-                {m.label}
-              </option>
-            ))}
-            {curProvider && curModelName && !modelChoices.some((m) => m.value === curModelName) ? <option value={curModelName}>{curModelName}</option> : null}
-            {curAgent && curModelName && !modelChoices.some((m) => m.value === curModelName) ? <option value={curModelName}>{curModelName}</option> : null}
-          </Select>
+        <FormRow label="默认模型" hint="上面选的供应商/Agent 下面用哪个模型。下拉里没有的模型名可以手填；本地 Agent 的常用模型可在“本地 agent”页里加。">
+          <div className="ai-set-row ai-model-row">
+            <Select value={curModelName} disabled={!curProvider && !curAgent} filter onChange={chooseModel}>
+              {!curProvider && !curAgent ? <option value="">先选上面的 Agent</option> : null}
+              {modelChoices.map((m) => (
+                <option key={m.value} value={m.value}>
+                  {m.label}
+                </option>
+              ))}
+              {curProvider && curModelName && !modelChoices.some((m) => m.value === curModelName) ? <option value={curModelName}>{curModelName}</option> : null}
+              {curAgent && curModelName && !modelChoices.some((m) => m.value === curModelName) ? <option value={curModelName}>{curModelName}</option> : null}
+            </Select>
+            {curProvider || curAgent ? (
+              <>
+                <input
+                  className="input ai-model-custom"
+                  value={customModel}
+                  placeholder="或手填模型名"
+                  spellCheck={false}
+                  onChange={(e) => setCustomModel(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' && !e.nativeEvent.isComposing && customModel.trim()) {
+                      e.preventDefault()
+                      chooseModel(customModel.trim())
+                      setCustomModel('')
+                    }
+                  }}
+                />
+                <Button
+                  disabled={!customModel.trim()}
+                  onClick={() => {
+                    chooseModel(customModel.trim())
+                    setCustomModel('')
+                  }}
+                >
+                  使用
+                </Button>
+              </>
+            ) : null}
+          </div>
         </FormRow>
       </FormSection>
       <FormSection title="对话与标题" note="接在 MsgClient 自己的说明后面、每次对话都会带上的额外要求，以及第一轮回答后的会话标题。">
@@ -248,7 +321,7 @@ function GeneralSection({ cfg, onSaved }: { cfg: AIConfig; onSaved: () => void }
             onChange={(e) => setD((x) => ({ ...x, system: e.target.value }))}
           />
         </FormRow>
-        <FormRow label="会话标题" hint="第一轮正常答完后用一个模型起一个短标题；你改过的标题不会被替换。">
+        <FormRow label="会话标题" hint="第一轮正常答完后用供应商模型起一个短标题；你改过的标题不会被替换。本地 Agent 不能用来起标题。">
           <div className="ai-privacy-box">
             <Switch
               checked={!(d.autoTitleOff ?? false)}
@@ -256,15 +329,48 @@ function GeneralSection({ cfg, onSaved }: { cfg: AIConfig; onSaved: () => void }
               label="自动生成会话标题"
               hint="没有配置可用的供应商模型时自动跳过，仍用第一句话当标题。"
             />
-            <Select value={d.titleModel ?? ''} filter onChange={(v) => setD((x) => ({ ...x, titleModel: v }))}>
-              <option value="">用当前对话的模型</option>
-              {options.map((x) => (
-                <option key={x.value} value={x.value}>
-                  {x.label}
-                </option>
-              ))}
-              {d.titleModel && !options.some((x) => x.value === d.titleModel) ? <option value={d.titleModel}>{modelLabel(cfg, d.titleModel)}</option> : null}
-            </Select>
+            <div className="ai-set-row ai-model-row">
+              <Select value={titleProviderId} filter onChange={setTitleProvider}>
+                <option value="">用当前对话的模型</option>
+                {(cfg.providers ?? []).map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.name}
+                  </option>
+                ))}
+                {titleProviderId && !titleProvider ? <option value={titleProviderId}>（供应商已经删了）</option> : null}
+              </Select>
+              <Select value={titleModelName} disabled={!titleProvider} filter onChange={setTitleModel}>
+                {titleModelOptions}
+              </Select>
+              {titleProvider ? (
+                <>
+                  <input
+                    className="input ai-model-custom"
+                    value={customTitle}
+                    placeholder="或手填模型名"
+                    spellCheck={false}
+                    onChange={(e) => setCustomTitle(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' && !e.nativeEvent.isComposing && customTitle.trim()) {
+                        e.preventDefault()
+                        setTitleModel(customTitle.trim())
+                        setCustomTitle('')
+                      }
+                    }}
+                  />
+                  <Button
+                    disabled={!customTitle.trim()}
+                    onClick={() => {
+                      setTitleModel(customTitle.trim())
+                      setCustomTitle('')
+                    }}
+                  >
+                    使用
+                  </Button>
+                </>
+              ) : null}
+            </div>
+            {d.titleModel && titlePick.kind !== 'provider' ? <span className="muted small">原来选的「{modelLabel(cfg, d.titleModel)}」不能用来起标题，保存后改为跟当前对话的模型。</span> : null}
           </div>
         </FormRow>
       </FormSection>
@@ -425,9 +531,9 @@ function ProviderForm({ p, onSaved, onNote }: { p: AIProvider; onSaved: (id: str
   // 更多参数（请求字段、词元上限、温度）收起来：已经填过的默认展开
   const [more, setMore] = useState(() => !!(p.extra || p.maxTokens > 0 || p.temperature !== null))
   useEffect(() => {
-    // 新加的那一份一存盘表单就重建了，拉清单的那一段接不上新的那一份：清单跟着外面重新读回来的配置走
-    if (p.models?.length) setD((y) => ({ ...y, models: p.models ?? [] }))
-  }, [p.models])
+    // 新加的那一份一存盘表单就重建了，拉清单的那一段接不上新的那一份：清单和元数据跟着外面重新读回来的配置走
+    if (p.models?.length) setD((y) => ({ ...y, models: p.models ?? [], modelMeta: p.modelMeta }))
+  }, [p.models, p.modelMeta])
   const set = <K extends keyof AIProvider>(k: K, v: AIProvider[K]) => setD((x) => ({ ...x, [k]: v }))
   const payload = (x: AIProvider): AIProvider => ({
     ...x,
@@ -448,7 +554,7 @@ function ProviderForm({ p, onSaved, onNote }: { p: AIProvider; onSaved: (id: str
       const id = await svc.AIProviderSave(payload(x), apiKey, clearKey)
       setKey('')
       const moved = !!x.id && (x.kind !== p.kind || x.baseUrl.trim() !== p.baseUrl.trim())
-      setD((y) => ({ ...y, id, hasApiKey: clearKey ? false : y.hasApiKey || apiKey !== '', ...(moved ? { models: [] } : {}) }))
+      setD((y) => ({ ...y, id, hasApiKey: clearKey ? false : y.hasApiKey || apiKey !== '', ...(moved ? { models: [], modelMeta: undefined } : {}) }))
       onSaved(id)
       return { id, bad: '' }
     } catch (e) {
@@ -792,7 +898,6 @@ function ProvidersSection({ cfg, found, onSaved }: { cfg: AIConfig; found: AIFou
                 onClick={() => addPreset(pr.name)}
               >
                 <span className="ai-preset-name">{pr.name}</span>
-                <span className="ai-preset-kind">{KIND_LABEL[pr.kind] ?? pr.kind}</span>
               </button>
             ))}
           </div>
@@ -836,7 +941,7 @@ function ProvidersSection({ cfg, found, onSaved }: { cfg: AIConfig; found: AIFou
 /** AgentForm 是一个本地 agent 的表单。 */
 function AgentForm({ a, onSaved }: { a: AIAgent; onSaved: (id: string) => void }) {
   const toast = useStore((s) => s.toast)
-  const [d, setD] = useState<AIAgent>({ ...a, env: a.env ?? [], models: a.models ?? [] })
+  const [d, setD] = useState<AIAgent>({ ...a, env: a.env ?? [], models: a.models ?? [], disabled: !!a.disabled })
   const [args, setArgs] = useState(arrToLines(a.args))
   const [env, setEnv] = useState(arrToLines(a.env))
   const [models, setModels] = useState(arrToLines(a.models))
@@ -845,6 +950,21 @@ function AgentForm({ a, onSaved }: { a: AIAgent; onSaved: (id: string) => void }
   const [checking, setChecking] = useState(false)
   const [checked, setChecked] = useState<AIAgentInfo | null>(null)
   const set = <K extends keyof AIAgent>(k: K, v: AIAgent[K]) => setD((x) => ({ ...x, [k]: v }))
+  /** changeKind 换 Agent 类型：程序名还是旧的默认值（空、claude、codex、gemini）时跟着换成新类型，
+   *  不然会把旧程序拿去跑新类型的参数（例如 Claude 程序配 Codex 的 -m/exec）。 */
+  const changeKind = (v: string) => {
+    setChecked(null)
+    setD((x) => {
+      const p = (x.program || '').trim()
+      let program = x.program
+      if (v === 'custom') {
+        if (p === '' || p === x.kind) program = ''
+      } else if (p === '' || p === 'claude' || p === 'codex' || p === 'gemini') {
+        program = v
+      }
+      return { ...x, kind: v, program }
+    })
+  }
   const save = async () => {
     setBusy(true)
     setNote('')
@@ -899,13 +1019,21 @@ function AgentForm({ a, onSaved }: { a: AIAgent; onSaved: (id: string) => void }
         <input className="input grow" value={d.name} placeholder={AGENT_LABEL[d.kind]} onChange={(e) => set('name', e.target.value)} />
       </FormRow>
       <FormRow label="类型">
-        <Select value={d.kind} onChange={(v) => set('kind', v)}>
+        <Select value={d.kind} onChange={changeKind}>
           {Object.keys(AGENT_LABEL).map((k) => (
             <option key={k} value={k}>
               {AGENT_LABEL[k]}
             </option>
           ))}
         </Select>
+      </FormRow>
+      <FormRow label="状态">
+        <Switch
+          checked={!d.disabled}
+          onChange={(on) => set('disabled', !on)}
+          label="启用这个 Agent"
+          hint="停用后不出现在输入框的模型菜单里；已有对话选到它会提示到设置里启用。"
+        />
       </FormRow>
       <FormRow label="程序" hint={d.kind === 'custom' ? '要运行的命令。写在参数的第一行也行。' : '不填就按类型去找（claude、codex、gemini）；装在别的位置时写完整路径。'}>
         <input className="input grow mono" value={d.program} spellCheck={false} onChange={(e) => set('program', e.target.value)} />
@@ -916,7 +1044,7 @@ function AgentForm({ a, onSaved }: { a: AIAgent; onSaved: (id: string) => void }
       <FormRow label="模型" hint="留空用这个 agent 自己的默认模型；对话窗口输入框下面也能给这一段对话另选模型。">
         <input className="input grow" value={d.model} spellCheck={false} onChange={(e) => set('model', e.target.value)} />
       </FormRow>
-      <FormRow label="常用模型" hint="一行一个（例如 sonnet、opus 或完整模型名）。对话窗口的模型菜单里会列出来；Claude 另外自带 sonnet/opus/haiku/fable 四个别名。">
+      <FormRow label="常用模型" hint="一行一个（例如 sonnet、opus 或完整模型名）。对话窗口的模型菜单里会列出来；Claude/Codex/Gemini 另外自带常用的内置模型清单，也可以手填。">
         <textarea className="textarea mono" rows={3} value={models} spellCheck={false} onChange={(e) => setModels(e.target.value)} />
       </FormRow>
       <FormRow label="配置目录" hint={configHint}>
@@ -954,9 +1082,9 @@ function AgentsSection({ cfg, onSaved }: { cfg: AIConfig; onSaved: () => void })
   const [found, setFound] = useState<AIAgentInfo[] | null>(null)
   const [busy, setBusy] = useState(false)
   const cur = fresh ?? agents.find((x) => x.id === sel) ?? agents[0] ?? null
-  const items: PickItem[] = agents.map((x) => ({ id: x.id, label: x.name + ' · ' + (AGENT_LABEL[x.kind] ?? x.kind) }))
+  const items: PickItem[] = agents.map((x) => ({ id: x.id, label: x.name + ' · ' + (AGENT_LABEL[x.kind] ?? x.kind) + (x.disabled ? '（已停用）' : '') }))
   if (fresh) items.unshift({ id: '', label: '（新的，还没保存）' })
-  const add = () => setFresh({ id: '', name: '', kind: 'claude', program: '', args: [], model: '', models: [], env: [], configDir: '', strict: false, sandbox: '' })
+  const add = () => setFresh({ id: '', name: '', kind: 'claude', program: '', args: [], model: '', models: [], env: [], configDir: '', strict: false, sandbox: '', disabled: false })
   /** detect 让本机装着的几个 agent 各报一次版本，不调模型。 */
   const detect = async () => {
     setBusy(true)
@@ -969,12 +1097,16 @@ function AgentsSection({ cfg, onSaved }: { cfg: AIConfig; onSaved: () => void })
       setBusy(false)
     }
   }
+  // 打开“本地 agent”页就先扫一次本机，省得每次还要点按钮
+  useEffect(() => {
+    void detect()
+  }, [])
   /** addFound 把检测到的一个直接添成一条（程序不填：按类型去找）。 */
   const addFound = async (kind: string) => {
     setBusy(true)
     setNote('')
     try {
-      await svc.AIAgentSave({ id: '', name: AGENT_LABEL[kind], kind, program: '', args: [], model: '', models: [], env: [], configDir: '', strict: false, sandbox: '' })
+      await svc.AIAgentSave({ id: '', name: AGENT_LABEL[kind], kind, program: '', args: [], model: '', models: [], env: [], configDir: '', strict: false, sandbox: '', disabled: false })
       onSaved()
     } catch (e) {
       setNote(errMsg(e))

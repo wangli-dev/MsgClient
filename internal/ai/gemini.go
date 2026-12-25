@@ -350,11 +350,13 @@ func (b *GeminiBackend) Stream(ctx context.Context, req Request, emit Emit) (Msg
 	return out, use, err
 }
 
-// GeminiModels 拉 Gemini 接口的模型清单（GET /v1beta/models）。
-func GeminiModels(ctx context.Context, client *http.Client, base, key string, headers []KV) ([]string, error) {
+// GeminiModels 拉 Gemini 接口的模型清单（GET /v1beta/models），顺带带回上下文窗口和显示名。
+func GeminiModels(ctx context.Context, client *http.Client, base, key string, headers []KV) ([]string, map[string]ModelMeta, error) {
 	var out struct {
 		Model []struct {
-			Name string `json:"name"`
+			Name            string `json:"name"`
+			DisplayName     string `json:"displayName"`
+			InputTokenLimit int    `json:"inputTokenLimit"`
 		} `json:"models"`
 	}
 	hs := []KV{}
@@ -362,13 +364,29 @@ func GeminiModels(ctx context.Context, client *http.Client, base, key string, he
 		hs = append(hs, KV{Key: "x-goog-api-key", Value: key})
 	}
 	if err := getJSON(ctx, client, strings.TrimRight(base, "/")+"/v1beta/models?pageSize=1000", append(hs, headers...), &out); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	ids := make([]string, 0, len(out.Model))
+	meta := make(map[string]ModelMeta)
 	for _, m := range out.Model {
-		if m.Name != "" {
-			ids = append(ids, strings.TrimPrefix(m.Name, "models/"))
+		if m.Name == "" {
+			continue
+		}
+		id := strings.TrimPrefix(m.Name, "models/")
+		ids = append(ids, id)
+		var mm ModelMeta
+		if m.InputTokenLimit > 0 {
+			mm.ContextWindow = m.InputTokenLimit
+		}
+		if m.DisplayName != "" && m.DisplayName != id {
+			mm.Name = m.DisplayName
+		}
+		if mm != (ModelMeta{}) {
+			meta[id] = mm
 		}
 	}
-	return ids, nil
+	if len(meta) == 0 {
+		meta = nil
+	}
+	return ids, meta, nil
 }

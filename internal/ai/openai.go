@@ -365,10 +365,22 @@ func (b *OpenAIBackend) Stream(ctx context.Context, req Request, emit Emit) (Msg
 }
 
 // OpenAIModels 拉 OpenAI 兼容接口的模型清单（GET /models）。
-func OpenAIModels(ctx context.Context, client *http.Client, base, key string, headers []KV) ([]string, error) {
+// OpenAIModels 拉 OpenAI 兼容接口的模型清单（GET /models），顺带认一下各家返回里的上下文窗口、显示名和图片支持。
+func OpenAIModels(ctx context.Context, client *http.Client, base, key string, headers []KV) ([]string, map[string]ModelMeta, error) {
 	var out struct {
 		Data []struct {
-			ID string `json:"id"`
+			ID               string `json:"id"`
+			Name             string `json:"name"`
+			ContextLength    int    `json:"context_length"`
+			ContextWindow    int    `json:"context_window"`
+			MaxContextLength int    `json:"max_context_length"`
+			TopProvider      struct {
+				ContextLength int `json:"context_length"`
+			} `json:"top_provider"`
+			Architecture struct {
+				InputModalities []string `json:"input_modalities"`
+			} `json:"architecture"`
+			Modality string `json:"modality"`
 		} `json:"data"`
 	}
 	hs := headers
@@ -376,13 +388,38 @@ func OpenAIModels(ctx context.Context, client *http.Client, base, key string, he
 		hs = append([]KV{{Key: "Authorization", Value: "Bearer " + key}}, hs...)
 	}
 	if err := getJSON(ctx, client, strings.TrimRight(base, "/")+"/models", hs, &out); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	ids := make([]string, 0, len(out.Data))
+	meta := make(map[string]ModelMeta)
 	for _, m := range out.Data {
-		if m.ID != "" {
-			ids = append(ids, m.ID)
+		if m.ID == "" {
+			continue
+		}
+		ids = append(ids, m.ID)
+		var mm ModelMeta
+		for _, n := range []int{m.ContextLength, m.ContextWindow, m.MaxContextLength, m.TopProvider.ContextLength} {
+			if n > mm.ContextWindow {
+				mm.ContextWindow = n
+			}
+		}
+		if m.Name != "" && m.Name != m.ID {
+			mm.Name = m.Name
+		}
+		for _, s := range m.Architecture.InputModalities {
+			if strings.EqualFold(strings.TrimSpace(s), "image") {
+				mm.Vision = true
+			}
+		}
+		if strings.Contains(strings.ToLower(m.Modality), "image") {
+			mm.Vision = true
+		}
+		if mm != (ModelMeta{}) {
+			meta[m.ID] = mm
 		}
 	}
-	return ids, nil
+	if len(meta) == 0 {
+		meta = nil
+	}
+	return ids, meta, nil
 }

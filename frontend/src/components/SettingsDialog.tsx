@@ -12,7 +12,7 @@ import { MSG_FIELDS, HIGHLIGHT_NAMES, type DataDirs, type Settings } from '../ty
 import { AiSettingsPage } from './AiSettings'
 import { HighlightRules } from './HighlightRules'
 import { updateWanted, UpdateActions } from './UpdateButton'
-import { Select, Button, FormRow, FormSection, SideModal, Switch } from './ui'
+import { Alert, askConfirm, Select, Button, FormRow, FormSection, SideModal, Switch } from './ui'
 
 type Page = 'look' | 'tree' | 'messages' | 'detail' | 'store' | 'data' | 'ai' | 'about'
 
@@ -49,6 +49,7 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
   const [customFont, setCustomFont] = useState(() => (['default', 'yahei', 'simhei', 'kai'].includes(settings?.uiFont ?? 'default') ? '' : (settings?.uiFont ?? '')))
   const [draft, setDraft] = useState<Settings>(() => structuredClone(settings ?? ({} as Settings)))
   const [dirs, setDirs] = useState<DataDirs | null>(null)
+  const [changingDir, setChangingDir] = useState(false)
   const dirsAsked = useRef(false)
 
   useEffect(() => {
@@ -113,6 +114,44 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
     } catch (e) {
       toast(`打不开文件夹：${errMsg(e)}`, 'error')
     }
+  }
+
+  /** 把数据转移到 target：确认后桌面端记下新目录并重新打开程序，新进程启动时先把旧目录的数据全部转移过去。 */
+  const moveDataDir = async (target: string) => {
+    if (!dirs || changingDir || target === '' || target === dirs.root) return
+    const ok = await askConfirm({
+      title: '更改数据目录',
+      body: (
+        <>
+          把数据从 <span className="mono">{dirs.root}</span> 转移到 <span className="mono">{target}</span>？
+          <br />
+          连接、设置、发送历史、翻译规范、录制、日志和界面缓存都会跟着过去；密码存在系统钥匙串里，不用搬。转移完成后程序会自动重新打开。
+        </>
+      ),
+      ok: '转移并重新打开',
+    })
+    if (!ok) return
+    setChangingDir(true)
+    try {
+      await svc.ChangeDataDir(target)
+      toast('正在把数据转移到新目录，程序马上重新打开…')
+    } catch (e) {
+      setChangingDir(false)
+      toast(`更改数据目录失败：${errMsg(e)}`, 'error')
+    }
+  }
+
+  /** 选一个新的数据目录：弹系统文件夹选择框，取消时什么都不做。 */
+  const pickDataDir = async () => {
+    if (!dirs || changingDir) return
+    let picked = ''
+    try {
+      picked = (await svc.PickDataDir()) ?? ''
+    } catch (e) {
+      toast(`选不了文件夹：${errMsg(e)}`, 'error')
+      return
+    }
+    await moveDataDir(picked.trim())
   }
 
   if (!settings) return null
@@ -450,29 +489,58 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
       {page === 'data' && (
         <div className="settings-page">
           <div className="settings-intro">
-            连接、设置、发送历史、录制下来的文件和出错记录都放在数据目录里，分成几个子目录，不混在一起。默认在程序旁边的 data 文件夹里，整个文件夹拷走，数据也跟着走；
-            程序装在写不进去的位置（例如 Program Files）、或者从 macOS 的应用包里运行时，改放系统给当前用户准备的目录。密码不放在这里，存在系统的钥匙串里。
+            连接、设置、发送历史、翻译规范、录制下来的文件和出错记录都放在数据目录里，分成几个子目录，不混在一起。
+            默认放在用户根目录下的 <code>MsgClient</code> 文件夹里（不依赖程序所在的位置，放在只读目录或新环境里也能直接用）；
+            在这里改了目录以后，现有数据会自动转移到新的目录并重新打开程序。密码不放在这里，存在系统的钥匙串里。
           </div>
           {dirs && (
             <>
-              <FormRow label="数据目录" hint={dirs.portable ? '在程序旁边，跟着程序走' : '程序所在的文件夹写不进去，放在系统给当前用户准备的目录里'}>
+              <FormRow
+                label="数据目录"
+                hint={
+                  dirs.env
+                    ? '由环境变量 MSGCLIENT_DATA 指定，要在环境变量里改'
+                    : dirs.custom
+                      ? `在设置里改过的目录；默认目录是 ${dirs.default || '用户根目录下的 MsgClient'}`
+                      : '默认目录：用户根目录下的 MsgClient'
+                }
+              >
                 <span className="data-path mono ellipsis" title={dirs.root}>
                   {dirs.root}
                 </span>
-                <Button onClick={() => void openDir('root')}>打开文件夹</Button>
+                <span className="data-actions">
+                  <Button onClick={() => void openDir('root')}>打开文件夹</Button>
+                  {!dirs.env && (
+                    <Button icon="folderOpen" disabled={changingDir} onClick={() => void pickDataDir()}>
+                      更改目录…
+                    </Button>
+                  )}
+                  {!dirs.env && dirs.custom && dirs.default && (
+                    <Button disabled={changingDir} title={`改回默认目录 ${dirs.default}`} onClick={() => void moveDataDir(dirs.default)}>
+                      恢复默认
+                    </Button>
+                  )}
+                </span>
               </FormRow>
               {DATA_ROWS.map((row) => (
                 <FormRow key={row.key} label={row.label} hint={row.what}>
                   <span className="data-path mono ellipsis" title={dirs[row.key]}>
                     {dirs[row.key]}
                   </span>
-                  <Button onClick={() => void openDir(row.key)}>打开文件夹</Button>
+                  <span className="data-actions">
+                    <Button onClick={() => void openDir(row.key)}>打开文件夹</Button>
+                  </span>
                 </FormRow>
               ))}
-              {dirs.migrated && <div className="muted small">这一次启动已经把原来放在系统目录里的数据搬到了这里。</div>}
+              {dirs.migrated && (
+                <div className="muted small">
+                  这一次启动已经把{dirs.migratedFrom ? `原来放在 ${dirs.migratedFrom} 的` : '旧位置的'}数据搬到了这里。
+                </div>
+              )}
+              {dirs.moveError && <Alert kind="warn">{dirs.moveError}</Alert>}
             </>
           )}
-          <div className="muted small">想让程序到别的地方找数据：设置环境变量 MSGCLIENT_DATA，值为一个文件夹的路径。</div>
+          <div className="muted small">想固定到某个目录（例如给命令行录制用）：设置环境变量 MSGCLIENT_DATA，值为一个文件夹的路径；设置后界面上不能再改目录。</div>
         </div>
       )}
 

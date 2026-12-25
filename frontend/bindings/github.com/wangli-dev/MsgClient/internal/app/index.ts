@@ -19,6 +19,7 @@ export type {
     AIMCPSetup,
     AIMcpServer,
     AIMessage,
+    AIModelMeta,
     AIProvider,
     AIQuickMessage,
     AISettings,

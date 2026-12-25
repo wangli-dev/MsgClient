@@ -3826,6 +3826,14 @@ button.topic-pop-item.is-active {
   text-align: left;
 }
 
+/* 数据目录行右侧的按钮组：打开文件夹、更改目录、恢复默认挨着排 */
+.settings-page .form-row:has(.data-path) .data-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  justify-content: flex-end;
+}
+
 .settings-page .switch-text {
   padding-top: 1px;
 }

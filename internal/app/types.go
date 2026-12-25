@@ -367,6 +367,8 @@ type Host interface {
 	SaveDialog(title, filename, pattern string) (string, error)
 	// OpenDialog 弹出打开文件对话框，返回用户选的路径列表。
 	OpenDialog(title string) ([]string, error)
+	// PickDirectory 弹出选择文件夹对话框，返回用户选的目录；用户取消时返回空串。
+	PickDirectory(title string) (string, error)
 	// ClipboardSetText 把文字放进剪贴板。
 	ClipboardSetText(text string)
 	// ClipboardText 取出剪贴板里的文字。剪贴板里不是文字或者读不到时返回 false。

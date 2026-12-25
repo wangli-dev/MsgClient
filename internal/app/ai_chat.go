@@ -1215,6 +1215,9 @@ func (a *App) aiRunAgent(c *aiChat, ctx context.Context, id, model string, base 
 	if ag.ID == "" {
 		return errors.New("这个本地 agent 已经删了：换一个，或者到 AI 助手的设置里重新添加")
 	}
+	if ag.Disabled {
+		return errors.New("这个本地 agent 已经停用：到 AI 助手的设置里启用，或者换一个模型")
+	}
 	// 本地 agent 用这里的消息靠的是工具服务：借一下（设置里没开着就临时起一个，用完就停）
 	var mcp *ai.MCPEntry
 	if _, err := h.ensureServer(false); err != nil {

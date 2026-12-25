@@ -127,6 +127,13 @@ type KV struct {
 	Value string `json:"value"`
 }
 
+// ModelMeta 是模型清单里顺带拿到的模型信息：上下文窗口、是否支持图片输入、显示名。拿不到的字段留空。
+type ModelMeta struct {
+	ContextWindow int
+	Vision        bool
+	Name          string
+}
+
 // Request 是发给供应商的一次请求：模型、到此刻为止的对话和可以用的工具。
 // 采样的参数默认都不带（MaxTok 是 0、Temp 是 nil），由供应商用自己的默认值，用户明确设了才发。
 type Request struct {

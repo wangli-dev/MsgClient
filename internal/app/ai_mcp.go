@@ -667,10 +667,27 @@ func aiConfigDir(exePath, suffix string) string {
 	if d := strings.TrimSpace(os.Getenv("MSGCLIENT_DATA")); d != "" {
 		return locate(filepath.Clean(d), true).Config
 	}
-	if exePath != "" && !inAppBundle(exePath) {
-		if cand := filepath.Join(filepath.Dir(exePath), "data"+suffix); isDir(cand) {
-			return locate(cand, true).Config
+	if homeRoot, err := defaultRoot(suffix); err == nil {
+		if ch, ok := readDirChoice(homeRoot); ok {
+			if from := strings.TrimSpace(ch.From); from != "" && hasConfig(from) {
+				return locate(filepath.Clean(from), true).Config
+			}
+			if root := strings.TrimSpace(ch.Root); root != "" && hasConfig(root) {
+				return locate(filepath.Clean(root), true).Config
+			}
 		}
+		if hasConfig(homeRoot) {
+			return locate(homeRoot, true).Config
+		}
+	}
+	if old := oldExeDataRoot(exePath, suffix); old != "" && hasConfig(old) {
+		return locate(old, true).Config
+	}
+	if legacy, err := legacyRoot(suffix); err == nil && hasConfig(legacy) {
+		return locate(legacy, false).Config
+	}
+	if homeRoot, err := defaultRoot(suffix); err == nil {
+		return locate(homeRoot, true).Config
 	}
 	if legacy, err := legacyRoot(suffix); err == nil {
 		return locate(legacy, false).Config

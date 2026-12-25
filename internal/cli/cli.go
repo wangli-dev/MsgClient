@@ -30,6 +30,9 @@ func (cliHost) SaveDialog(string, string, string) (string, error) {
 func (cliHost) OpenDialog(string) ([]string, error) {
 	return nil, fmt.Errorf("命令行模式没有文件对话框")
 }
+func (cliHost) PickDirectory(string) (string, error) {
+	return "", fmt.Errorf("命令行模式没有文件夹对话框")
+}
 func (cliHost) ClipboardSetText(string)       {}
 func (cliHost) ClipboardText() (string, bool) { return "", false }
 func (cliHost) ShowInFolder(string) error     { return nil }
@@ -63,7 +66,7 @@ func Run(args []string, dirs app.DataDirs) int {
 	}
 	if *broker == "" || *clientID == "" {
 		fmt.Fprintln(os.Stderr, "用法: MsgClient record --broker <地址> --client-id <ID> [--aliyun-ak AK --aliyun-sk SK | --username u --password p] [--topics #] [--duration 30m]")
-		fmt.Fprintln(os.Stderr, "录制文件写进数据目录下的 recordings 子目录（数据目录在程序旁边，见“设置 → 数据目录”；也可以用环境变量 MSGCLIENT_DATA 指定）")
+		fmt.Fprintln(os.Stderr, "录制文件写进数据目录下的 recordings 子目录（默认在用户根目录下的 MsgClient，见“设置 → 数据目录”；也可以用环境变量 MSGCLIENT_DATA 指定）")
 		return 2
 	}
 

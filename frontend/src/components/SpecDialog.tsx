@@ -4,6 +4,7 @@
 // “规范说明”是写给 AI 的说明——把它和协议文档一起交给 AI，让它生成规范，再粘贴或选文件导入。
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { errMsg, svc } from '../api'
+import { topicMatch, topicSpecificity } from '../mqtt'
 import { useStore, type SpecDialogState } from '../store'
 import { type FieldMapping, type SpecGuideParts, type SpecMeta, type SpecResult } from '../types'
 import { Icon } from './Icon'
@@ -348,6 +349,8 @@ export function SpecDialog({ initial, onClose }: { initial: SpecDialogState; onC
   const editing = list.find((s) => s.id === editId) ?? null
   // 选中的主题范围：第一列点选（所有主题范围是规则里出现过的，不再有“全部”这一项）
   const [ruleTopic, setRuleTopic] = useState('')
+  // 从详情右键“翻译这个字段…”进来时，选中的主题和字段可能不在当前滚动位置：记一下，渲染完滚到看得见的地方
+  const [locateTarget, setLocateTarget] = useState<{ topic: string; field: string; tick: number } | null>(null)
   // 右边正在编辑的字段的对照表：一行一个“原值 → 含义”
   const [rows, setRows] = useState<ValueRow[]>([])
   // 对照表里“原值”这一列的宽度：能拖，记在本机（2026-12-15 用户：原值和翻译希望宽度可调整）。
@@ -379,15 +382,28 @@ export function SpecDialog({ initial, onClose }: { initial: SpecDialogState; onC
       const saved = got.map((r) => ({ ...r }))
       let pick = saved.length > 0 ? 0 : -1
       if (want && want.field !== '') {
-        // 已经有规则管着这个字段（主题范围也一样的最优先，其次随便哪一条同字段的）：直接选中它改，不另起一条重复的
-        const same = saved.filter((r) => r.field === want.field)
-        const found = same.findIndex((r) => (r.topic ?? '') === want.topic)
-        if (found >= 0) pick = saved.indexOf(same[found])
-        else if (same.length > 0) pick = saved.indexOf(same[0])
-        else {
-          saved.push({ topic: want.topic, topicName: '', field: want.field, name: '', values: {} })
+        // 主题范围是通配符（Status/Plane/+），详情里传来的主题是完整的（Status/Plane/2001）：按 MQTT 规则匹配，
+        // 已经有规则管着这个主题和字段时直接选中它，不另起一条重复的；几条都匹配时挑最具体的那条（同具体度取靠后的）
+        const withField = saved
+          .map((r, i) => ({ r, i }))
+          .filter(({ r }) => r.field === want.field && topicMatch(r.topic ?? '', want.topic))
+          .sort((a, b) => topicSpecificity(b.r.topic ?? '') - topicSpecificity(a.r.topic ?? '') || b.i - a.i)
+        if (withField.length > 0) {
+          pick = withField[0].i
+        } else {
+          // 这个主题已经有范围匹配的规则、只是还没配这个字段：加到最具体的那个主题范围下面，不新起一个带完整主题名的范围
+          const sameTopic = saved
+            .map((r, i) => ({ r, i }))
+            .filter(({ r }) => topicMatch(r.topic ?? '', want.topic))
+            .sort((a, b) => topicSpecificity(b.r.topic ?? '') - topicSpecificity(a.r.topic ?? '') || b.i - a.i)
+          const host = sameTopic[0]?.r
+          saved.push({ topic: host ? (host.topic ?? '') : want.topic, topicName: host?.topicName ?? '', field: want.field, name: '', values: {} })
           pick = saved.length - 1
         }
+        // 过滤词可能把目标挡住：清掉，再在渲染完以后滚到选中的主题和字段
+        setTopicFilter('')
+        setFieldFilter('')
+        setLocateTarget({ topic: saved[pick]?.topic ?? '', field: want.field, tick: Date.now() })
       }
       setRules(saved)
       setCurRule(pick)
@@ -521,6 +537,25 @@ export function SpecDialog({ initial, onClose }: { initial: SpecDialogState; onC
     setRuleTopic(r.topic ?? '')
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [curRule])
+
+  // 从详情右键“翻译这个字段…”进来：等前两列画好，把选中的主题和字段滚到看得见的地方（两列各自有滚动条）
+  useEffect(() => {
+    if (!locateTarget) return
+    let raf1 = 0
+    let raf2 = 0
+    raf1 = requestAnimationFrame(() => {
+      raf2 = requestAnimationFrame(() => {
+        const page = document.querySelector('.spec-edit-page')
+        if (!page) return
+        page.querySelector('.mapping-item.is-field.is-active')?.scrollIntoView({ block: 'nearest' })
+        page.querySelector('.mapping-item.is-topic.is-active')?.scrollIntoView({ block: 'nearest' })
+      })
+    })
+    return () => {
+      cancelAnimationFrame(raf1)
+      cancelAnimationFrame(raf2)
+    }
+  }, [locateTarget])
 
   /** 加一条规则：先选了主题范围就在它下面加字段，没选就起一个新的主题范围。 */
   const addRule = () => {
