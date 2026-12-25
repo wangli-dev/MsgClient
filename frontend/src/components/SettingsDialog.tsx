@@ -30,13 +30,6 @@ const FONT_PRESETS = [
 /** 硬件加速渲染现在生效的值：设置里写过就按写的；没写过时按平台取默认（Windows 上关着，其它平台开着，和桌面端 App.HardwareAccel 一致）。 */
 const hwAccelOf = (v: boolean | null | undefined) => v ?? !System.IsWindows()
 
-/** 数据目录里给用户看的几项：哪一项、叫什么、里面放的是什么 */
-const DATA_ROWS: { key: 'config' | 'recordings' | 'logs'; label: string; what: string }[] = [
-  { key: 'config', label: '配置', what: '连接、设置、发送历史' },
-  { key: 'recordings', label: '录制', what: '录制下来的消息文件' },
-  { key: 'logs', label: '日志', what: '出错和崩溃时的记录' },
-]
-
 /** SettingsDialog 编辑全局设置。 */
 export function SettingsDialog({ onClose }: { onClose: () => void }) {
   const settings = useStore((s) => s.settings)
@@ -108,9 +101,9 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
     }
   }
 
-  const openDir = async (which: 'root' | 'config' | 'recordings' | 'logs') => {
+  const openDir = async () => {
     try {
-      await svc.OpenDataDir(which)
+      await svc.OpenDataDir('root')
     } catch (e) {
       toast(`打不开文件夹：${errMsg(e)}`, 'error')
     }
@@ -163,14 +156,14 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
     <SideModal<Page>
       title="设置"
       nav={[
-        { value: 'look', label: '外观', icon: 'sun' },
-        { value: 'tree', label: '主题树', icon: 'tree' },
-        { value: 'messages', label: '消息列表', icon: 'messages' },
-        { value: 'detail', label: '消息详情', icon: 'panelRight' },
-        { value: 'store', label: '默认存储', icon: 'database' },
-        { value: 'data', label: '数据目录', icon: 'folderOpen' },
-        { value: 'ai', label: 'AI 助手', icon: 'sparkles' },
-        { value: 'about', label: '关于与更新', icon: 'help' },
+        { value: 'look', label: '外观', icon: 'sun', tone: 'look' },
+        { value: 'tree', label: '主题树', icon: 'tree', tone: 'tree' },
+        { value: 'messages', label: '消息列表', icon: 'messages', tone: 'messages' },
+        { value: 'detail', label: '消息详情', icon: 'panelRight', tone: 'detail' },
+        { value: 'store', label: '默认存储', icon: 'database', tone: 'store' },
+        { value: 'data', label: '数据目录', icon: 'folderOpen', tone: 'data' },
+        { value: 'ai', label: 'AI 助手', icon: 'sparkles', tone: 'ai' },
+        { value: 'about', label: '关于与更新', icon: 'help', tone: 'about' },
       ]}
       value={page}
       onChange={setPage}
@@ -489,7 +482,7 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
       {page === 'data' && (
         <div className="settings-page">
           <div className="settings-intro">
-            连接、设置、发送历史、翻译规范、录制下来的文件和出错记录都放在数据目录里，分成几个子目录，不混在一起。
+            连接、设置、发送历史、翻译规范、录制下来的文件和出错记录都统一放在下面的数据目录（根目录）里，程序在里面自动分项存放。
             默认放在用户根目录下的 <code>MsgClient</code> 文件夹里（不依赖程序所在的位置，放在只读目录或新环境里也能直接用）；
             在这里改了目录以后，现有数据会自动转移到新的目录并重新打开程序。密码不放在这里，存在系统的钥匙串里。
           </div>
@@ -509,7 +502,7 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
                   {dirs.root}
                 </span>
                 <span className="data-actions">
-                  <Button onClick={() => void openDir('root')}>打开文件夹</Button>
+                  <Button onClick={() => void openDir()}>打开文件夹</Button>
                   {!dirs.env && (
                     <Button icon="folderOpen" disabled={changingDir} onClick={() => void pickDataDir()}>
                       更改目录…
@@ -522,16 +515,6 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
                   )}
                 </span>
               </FormRow>
-              {DATA_ROWS.map((row) => (
-                <FormRow key={row.key} label={row.label} hint={row.what}>
-                  <span className="data-path mono ellipsis" title={dirs[row.key]}>
-                    {dirs[row.key]}
-                  </span>
-                  <span className="data-actions">
-                    <Button onClick={() => void openDir(row.key)}>打开文件夹</Button>
-                  </span>
-                </FormRow>
-              ))}
               {dirs.migrated && (
                 <div className="muted small">
                   这一次启动已经把{dirs.migratedFrom ? `原来放在 ${dirs.migratedFrom} 的` : '旧位置的'}数据搬到了这里。

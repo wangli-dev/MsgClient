@@ -1247,7 +1247,7 @@ export function SideModal<T extends string>({
   children,
 }: {
   title: string
-  nav: { value: T; label: string; icon?: string }[]
+  nav: { value: T; label: string; icon?: string; tone?: string }[]
   value: T
   onChange: (v: T) => void
   onClose: () => void
@@ -1284,7 +1284,7 @@ export function SideModal<T extends string>({
         <div className="side-body">
           <nav className="side-nav" style={split.style}>
             {nav.map((n) => (
-              <button key={n.value} type="button" className={'side-nav-item' + (n.value === value ? ' is-active' : '')} onClick={() => onChange(n.value)}>
+              <button key={n.value} type="button" className={'side-nav-item' + (n.value === value ? ' is-active' : '')} data-tone={n.tone} onClick={() => onChange(n.value)}>
                 {n.icon && <Icon name={n.icon} size={15} />}
                 {n.label}
               </button>

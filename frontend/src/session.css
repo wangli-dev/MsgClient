@@ -3679,6 +3679,7 @@ button.topic-pop-item.is-active {
 }
 
 .side-nav-item {
+  position: relative;
   display: flex;
   align-items: center;
   gap: 9px;
@@ -3695,8 +3696,31 @@ button.topic-pop-item.is-active {
   transition: background 0.12s, color 0.12s;
 }
 
+/* 分类页签各用一个色调（--tone）：图标、悬停底和选中态都按这个色调走，未选中也能一眼区分 */
+.side-nav-item[data-tone='look'] { --tone: var(--nav-look); }
+.side-nav-item[data-tone='tree'] { --tone: var(--nav-tree); }
+.side-nav-item[data-tone='messages'] { --tone: var(--nav-messages); }
+.side-nav-item[data-tone='detail'] { --tone: var(--nav-detail); }
+.side-nav-item[data-tone='store'] { --tone: var(--nav-store); }
+.side-nav-item[data-tone='data'] { --tone: var(--nav-data); }
+.side-nav-item[data-tone='ai'] { --tone: var(--nav-ai); }
+.side-nav-item[data-tone='about'] { --tone: var(--nav-about); }
+
+.side-nav-item::before {
+  content: '';
+  position: absolute;
+  left: 3px;
+  top: 9px;
+  bottom: 9px;
+  width: 3px;
+  border-radius: 2px;
+  background: var(--tone, var(--accent));
+  opacity: 0;
+  transition: opacity 0.12s;
+}
+
 .side-nav-item svg {
-  color: var(--fg-2);
+  color: var(--tone, var(--fg-2));
 }
 
 .side-nav-item:hover {
@@ -3704,14 +3728,22 @@ button.topic-pop-item.is-active {
   color: var(--fg);
 }
 
+.side-nav-item[data-tone]:not(.is-active):hover {
+  background: color-mix(in srgb, var(--tone) 13%, transparent);
+}
+
 .side-nav-item.is-active {
-  background: var(--accent-soft);
-  color: var(--accent);
+  background: color-mix(in srgb, var(--tone, var(--accent)) 18%, transparent);
+  color: var(--tone, var(--accent));
   font-weight: 600;
 }
 
+.side-nav-item.is-active::before {
+  opacity: 1;
+}
+
 .side-nav-item.is-active svg {
-  color: var(--accent);
+  color: var(--tone, var(--accent));
 }
 
 /* 右边的内容：边距放宽，一屏只看一类 */

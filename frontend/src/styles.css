@@ -39,6 +39,15 @@
   --lv-2: #94a3e4;
   --lv-3: #19abc0;
   --lv-4: #62a8ca;
+  /* 设置页左侧分类页签的图标颜色：每类一个色调，深浅两套底色上都能看清 */
+  --nav-look: #e2b341;
+  --nav-tree: #4ec9a0;
+  --nav-messages: #62a8ff;
+  --nav-detail: #b89bf5;
+  --nav-store: #52c4d8;
+  --nav-data: #f0a35e;
+  --nav-ai: #e48bd4;
+  --nav-about: #9aa7b8;
   /* 换算过来的时间戳：青色，和括号是一族的，但更亮一点，看得出它是从别的值换来的 */
   --j-time: #4cafbc;
   --diff-add: rgba(34, 197, 94, 0.18);
@@ -86,6 +95,15 @@
   --lv-2: #4338ca;
   --lv-3: #155e75;
   --lv-4: #075985;
+  /* 设置页左侧分类页签的图标颜色：浅色底上用更深的色调，保证文字对比度 */
+  --nav-look: #9a6700;
+  --nav-tree: #1a7f5a;
+  --nav-messages: #1f6feb;
+  --nav-detail: #6f42c1;
+  --nav-store: #0e7490;
+  --nav-data: #b45309;
+  --nav-ai: #a21caf;
+  --nav-about: #57606a;
   --j-time: #0e7490;
   --diff-add: rgba(22, 163, 74, 0.16);
   --diff-del: rgba(220, 38, 38, 0.14);
