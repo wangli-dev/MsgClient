@@ -30,6 +30,13 @@ const FONT_PRESETS = [
 /** 硬件加速渲染现在生效的值：设置里写过就按写的；没写过时按平台取默认（Windows 上关着，其它平台开着，和桌面端 App.HardwareAccel 一致）。 */
 const hwAccelOf = (v: boolean | null | undefined) => v ?? !System.IsWindows()
 
+/** sameDir 比较两个目录路径（忽略末尾斜杠和 Windows 盘符大小写）。 */
+const sameDir = (a?: string, b?: string) => {
+  if (!a || !b) return false
+  const norm = (s: string) => s.replace(/[\\/]+$/, '').replace(/\//g, '\\').toLowerCase()
+  return norm(a) === norm(b)
+}
+
 /** SettingsDialog 编辑全局设置。 */
 export function SettingsDialog({ onClose }: { onClose: () => void }) {
   const settings = useStore((s) => s.settings)
@@ -483,7 +490,8 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
         <div className="settings-page">
           <div className="settings-intro">
             连接、设置、发送历史、翻译规范、录制下来的文件和出错记录都统一放在下面的数据目录（根目录）里，程序在里面自动分项存放。
-            默认放在用户根目录下的 <code>MsgClient</code> 文件夹里（不依赖程序所在的位置，放在只读目录或新环境里也能直接用）；
+            新环境默认放在用户根目录下的 <code>MsgClient</code> 文件夹里（不依赖程序所在的位置，放在只读目录或新环境里也能直接用）；
+            旧版本的默认数据（程序旁边的 <code>data</code> 或系统旧目录）升级后会自动搬到这里，自己指定过目录的继续沿用原来的目录。
             在这里改了目录以后，现有数据会自动转移到新的目录并重新打开程序。密码不放在这里，存在系统的钥匙串里。
           </div>
           {dirs && (
@@ -493,9 +501,11 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
                 hint={
                   dirs.env
                     ? '由环境变量 MSGCLIENT_DATA 指定，要在环境变量里改'
-                    : dirs.custom
-                      ? `在设置里改过的目录；默认目录是 ${dirs.default || '用户根目录下的 MsgClient'}`
-                      : '默认目录：用户根目录下的 MsgClient'
+                    : sameDir(dirs.root, dirs.default)
+                      ? '默认目录：用户根目录下的 MsgClient'
+                      : dirs.custom
+                        ? `在设置里改过的目录；默认目录是 ${dirs.default || '用户根目录下的 MsgClient'}`
+                        : `正在使用原来的数据目录；默认目录是 ${dirs.default || '用户根目录下的 MsgClient'}`
                 }
               >
                 <span className="data-path mono ellipsis" title={dirs.root}>

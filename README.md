@@ -108,7 +108,7 @@ CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -ldflags="-w -s" -o msgclient-rec
 
 1. 环境变量 `MSGCLIENT_DATA` 指定的目录（固定用这个目录，界面上不能再改）；
 2. 默认放在用户根目录下的 `MsgClient` 目录（Windows 是 `C:\Users\<用户名>\MsgClient`，Linux/macOS 是 `~/MsgClient`），分成四个子目录：`config`（连接、设置、发送历史）、`recordings`（录制文件）、`logs`（出错和崩溃时的记录）、`cache`（界面的缓存）。不依赖程序所在的位置，放在 `Program Files`、只读目录、U 盘或者新环境里都能直接用；
-3. 旧版本放在程序旁边的 `data` 目录或 `%APPDATA%\MsgClient` 一类的系统目录里的数据，第一次用新版本启动时会自动搬到用户根目录下的 `MsgClient`，旧目录里留一个 `MOVED.txt` 说明搬到哪儿去了；搬不过去就继续用旧位置，不会丢连接；
+3. 旧版本的默认数据（程序旁边的 `data` 目录或 `%APPDATA%\MsgClient` 一类的系统目录里有配置）升级后会自动搬到用户根目录下的 `MsgClient`，旧目录里留一个 `MOVED.txt`；自己指定过特定目录的（环境变量 `MSGCLIENT_DATA`，或者在设置里改过并记在 `datadir.json` 的目录）继续沿用原来的目录，不会自动搬动；只有新环境（哪里都还没有配置）才默认建在用户根目录下的 `MsgClient`；
 4. 在设置 → 数据目录里点“更改目录…”可以换到别的文件夹，选好后现有数据会自动转移到新目录并重新打开程序；也可以点“恢复默认”搬回用户根目录。用户根目录写不进去时（极少见）退回系统目录。选择记在默认目录的 `datadir.json` 里，数据转移失败会留在原目录并在设置页提示原因。
 
 设置里的“数据目录”一页统一只显示一个数据根目录，能直接打开或更改；子目录由程序自动分项存放，不用分别照顾。环境变量指定时只显示位置，不能再改。
@@ -138,7 +138,7 @@ internal/core/          与协议无关的核心：主题树、公平存储、�
 internal/adapter/       协议适配：mqtt（3.1.1、5.0、连接测试）、ws（通用 WebSocket）、kafka、redis、rabbitmq、rocketmq、serial（串口）、modbus
 internal/app/           应用层：连接、会话、配置、发送历史、日志、导入导出
 internal/ai/            AI 助手：供应商接口（OpenAI 兼容、Anthropic、Gemini）、本地 agent、MCP 客户端、隐私脱敏
-internal/app/datadir.go 决定数据文件放在哪里（默认用户根目录下的 MsgClient，可在设置里改目录并转移数据），并把旧位置的数据搬过来
+internal/app/datadir.go 决定数据文件放在哪里（新环境默认用户根目录下的 MsgClient，已用过的旧目录继续沿用；可在设置里改目录并转移数据）
 internal/sqlite/        只读的最小 SQLite 读取器，导入 MQTTX 的连接时用
 frontend/               React + TypeScript 界面
 docs/                   设计文档

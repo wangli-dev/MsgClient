@@ -53,10 +53,13 @@ type dirChoice struct {
 }
 
 // ResolveDataDirs 决定数据文件放在哪里，按这个顺序：
-//  1. 环境变量 MSGCLIENT_DATA 指定的目录（自动化验证、命令行录制用）；
-//  2. 默认目录：用户根目录下的 MsgClient（Windows 是 C:\Users\<用户名>\MsgClient），分成 config、recordings、
-//     logs、cache 几个子目录；旧版本放在程序旁边的 data 目录或 %APPDATA%\MsgClient 里的数据第一次启动时自动搬过来；
-//  3. 用户在设置里改过目录的，按默认目录里 datadir.json 记下的位置找；上次改的目录这次启动时先把旧数据转移过去。
+//  1. 环境变量 MSGCLIENT_DATA 指定的目录（自动化验证、命令行录制用，也是用户自己指定的特定目录）；
+//  2. 用户在设置里改过目录的，按默认目录里 datadir.json 记下的位置找；上次改的目录这次启动时先把旧数据转移过去；
+//  3. 已经用过的特定目录（环境变量或 datadir.json 指定）继续沿用，不搬动；
+//  4. 旧版本默认目录：默认目录（用户根目录下的 MsgClient）里已有配置就用它；否则程序旁边的 data 目录或
+//     %APPDATA%\MsgClient 一类的旧系统目录里有配置，就搬到用户根目录下的 MsgClient 并留 MOVED.txt；
+//  5. 新环境（哪里都还没有配置）：默认建在用户根目录下的 MsgClient（Windows 是 C:\Users\<用户名>\MsgClient），
+//     分成 config、recordings、logs、cache 几个子目录；用户根目录写不进去时退回系统目录。
 //
 // exePath 是程序自己的路径，取不到时给空串；suffix 是自动化验证专用实例的后缀，加在目录名后面，平时是空串。
 // 目录默认放用户根目录，不依赖程序所在的位置：程序放在只读的目录（Program Files）、U 盘或者新环境里都能用。
@@ -99,39 +102,45 @@ func ResolveDataDirs(exePath, suffix string) (DataDirs, error) {
 			}
 		}
 	}
-	// 默认目录还没有配置：可能是第一次用这个版本，把旧位置里现有的数据搬过来（程序旁边的 data 优先，其次是系统目录）
-	if !hasConfig(homeRoot) {
-		if old := oldExeDataRoot(exePath, suffix); old != "" && hasConfig(old) {
-			if err := migrateRoot(old, homeRoot, "数据已经移到用户目录：\r\n\r\n"+homeRoot+"\r\n\r\n这个文件夹里剩下的东西是旧的，可以删掉。\r\n"); err == nil && hasConfig(homeRoot) {
-				dirs := locate(homeRoot, true)
-				dirs.Default = homeRoot
-				dirs.Migrated = true
-				dirs.MigratedFrom = old
-				return dirs, nil
-			} else {
-				// 搬不过去就继续用旧位置，不能让用户打开以后发现连接都没了
-				if writable(old) {
-					dirs := locate(old, true)
-					dirs.Default = homeRoot
-					dirs.MoveError = "把原来程序旁边的数据搬到用户目录失败：" + errText(err) + "；现在仍在使用原来的目录"
-					return dirs, nil
-				}
-			}
-		}
-		if legacy, err := legacyRoot(suffix); err == nil && !samePath(legacy, homeRoot) && hasConfig(legacy) {
-			if err := migrateRoot(legacy, homeRoot, "数据已经移到用户目录：\r\n\r\n"+homeRoot+"\r\n\r\n这个文件夹里剩下的东西是旧的，可以删掉。\r\n"); err == nil && hasConfig(homeRoot) {
-				dirs := locate(homeRoot, true)
-				dirs.Default = homeRoot
-				dirs.Migrated = true
-				dirs.MigratedFrom = legacy
-				return dirs, nil
-			}
-			dirs := locate(legacy, false)
+	// 默认目录里已经有配置：一直在用用户根目录下的数据，继续用它
+	if hasConfig(homeRoot) {
+		if writable(homeRoot) {
+			dirs := locate(homeRoot, true)
 			dirs.Default = homeRoot
-			dirs.MoveError = "把旧位置的数据搬到用户目录失败；现在仍在使用原来的目录"
 			return dirs, nil
 		}
 	}
+	// 旧版本默认数据目录（程序旁边的 data 或系统旧目录）里已有配置：旧用户用的是默认目录，搬到用户根目录下的 MsgClient。
+	// 自己指定过特定目录的（MSGCLIENT_DATA 或 datadir.json）在上面已经返回，不会走到这里。
+	if old := oldExeDataRoot(exePath, suffix); old != "" && hasConfig(old) {
+		if err := migrateRoot(old, homeRoot, "数据已经移到用户目录：\r\n\r\n"+homeRoot+"\r\n\r\n这个文件夹里剩下的东西是旧的，可以删掉。\r\n"); err == nil && hasConfig(homeRoot) {
+			dirs := locate(homeRoot, true)
+			dirs.Default = homeRoot
+			dirs.Migrated = true
+			dirs.MigratedFrom = old
+			return dirs, nil
+		} else if writable(old) {
+			// 搬不过去就继续用旧位置，不能让用户打开以后发现连接都没了
+			dirs := locate(old, true)
+			dirs.Default = homeRoot
+			dirs.MoveError = "把原来程序旁边的数据搬到用户目录失败：" + errText(err) + "；现在仍在使用原来的目录"
+			return dirs, nil
+		}
+	}
+	if legacy, err := legacyRoot(suffix); err == nil && !samePath(legacy, homeRoot) && hasConfig(legacy) {
+		if err := migrateRoot(legacy, homeRoot, "数据已经移到用户目录：\r\n\r\n"+homeRoot+"\r\n\r\n这个文件夹里剩下的东西是旧的，可以删掉。\r\n"); err == nil && hasConfig(homeRoot) {
+			dirs := locate(homeRoot, true)
+			dirs.Default = homeRoot
+			dirs.Migrated = true
+			dirs.MigratedFrom = legacy
+			return dirs, nil
+		}
+		dirs := locate(legacy, false)
+		dirs.Default = homeRoot
+		dirs.MoveError = "把旧位置的数据搬到用户目录失败；现在仍在使用原来的目录"
+		return dirs, nil
+	}
+	// 新环境（哪里都还没有配置）：默认建在用户根目录下的 MsgClient
 	if err := ensureWritable(homeRoot); err == nil {
 		dirs := locate(homeRoot, true)
 		dirs.Default = homeRoot
