@@ -5,10 +5,10 @@
 import { useEffect, useRef, useState } from 'react'
 import { System } from '@wailsio/runtime'
 import { errMsg, svc } from '../api'
-import { fmtDateTime } from '../format'
+import { fmtBytes, fmtDateTime } from '../format'
 import { PALETTES } from '../palette'
 import { useStore } from '../store'
-import { MSG_FIELDS, HIGHLIGHT_NAMES, type DataDirs, type Settings } from '../types'
+import { MSG_FIELDS, HIGHLIGHT_NAMES, type DataDirs, type DataUsage, type Settings } from '../types'
 import { AiSettingsPage } from './AiSettings'
 import { HighlightRules } from './HighlightRules'
 import { updateWanted, UpdateActions } from './UpdateButton'
@@ -30,6 +30,18 @@ const FONT_PRESETS = [
 /** 硬件加速渲染现在生效的值：设置里写过就按写的；没写过时按平台取默认（Windows 上关着，其它平台开着，和桌面端 App.HardwareAccel 一致）。 */
 const hwAccelOf = (v: boolean | null | undefined) => v ?? !System.IsWindows()
 
+/** 数据目录里各个顶层文件夹的显示名（认不出的照原名写）。 */
+const DATA_PART_NAMES: Record<string, string> = {
+  config: '配置与历史（连接、设置、对话）',
+  specs: '翻译规范',
+  logs: '日志',
+  recordings: '录制',
+  cache: '界面缓存（WebView2）',
+  'ai-work': 'AI 工作目录',
+  'ai-skills': 'AI 技能',
+  update: '更新包',
+}
+
 /** sameDir 比较两个目录路径（忽略末尾斜杠和 Windows 盘符大小写）。 */
 const sameDir = (a?: string, b?: string) => {
   if (!a || !b) return false
@@ -49,8 +61,22 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
   const [customFont, setCustomFont] = useState(() => (['default', 'yahei', 'simhei', 'kai'].includes(settings?.uiFont ?? 'default') ? '' : (settings?.uiFont ?? '')))
   const [draft, setDraft] = useState<Settings>(() => structuredClone(settings ?? ({} as Settings)))
   const [dirs, setDirs] = useState<DataDirs | null>(null)
+  const [usage, setUsage] = useState<DataUsage | null>(null)
+  const [usageBusy, setUsageBusy] = useState(false)
   const [changingDir, setChangingDir] = useState(false)
   const dirsAsked = useRef(false)
+
+  const loadUsage = async () => {
+    setUsageBusy(true)
+    try {
+      const u = await svc.DataUsage()
+      setUsage(u ?? null)
+    } catch (e) {
+      toast(`统计数据目录大小失败：${errMsg(e)}`, 'error')
+    } finally {
+      setUsageBusy(false)
+    }
+  }
 
   useEffect(() => {
     // 翻到“数据目录”这一页时问桌面端一次
@@ -59,6 +85,7 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
     svc.DataDirs()
       .then((d) => d && setDirs(d))
       .catch((e) => toast(`读取数据目录失败：${errMsg(e)}`, 'error'))
+    void loadUsage()
   }, [page, toast])
 
   const set = (patch: Partial<Settings>) => setDraft((d) => ({ ...d, ...patch }))
@@ -399,7 +426,7 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
               </button>
             </div>
           </FormRow>
-          <div className="muted small">消息列表的文字大小跟着“外观”页里的界面字号走。</div>
+          <div className="muted small settings-note">消息列表的文字大小跟着“外观”页里的界面字号走。</div>
           <FormRow label="内容行数" hint="每一行下面最多显示几行内容；选“全部”时把预览里的内容都列出来">
             <Select className="input" value={draft.msgLines} onChange={(v) => set({ msgLines: Number(v) })}>
               {[1, 2, 3, 4, 0].map((n) => (
@@ -407,7 +434,7 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
               ))}
             </Select>
           </FormRow>
-          <Switch checked={draft.msgZebra ?? true} onChange={(on) => set({ msgZebra: on })} label="斑马纹" hint="隔一行铺一层淡底色，看长列表时不容易串行" />
+          <Switch checked={draft.msgZebra ?? true} onChange={(on) => set({ msgZebra: on })} label="行间线" hint="每一条消息下面画一条细分隔线，看长列表时不容易串行" />
           <FormRow label="内容的字段（默认值）" hint="没有规则管着的主题怎么过滤内容。一个主题匹配上规则时用那条规则（规则在消息列表的“显示方式 → 选择字段…”里管，2026-12-14 起是全局的、按主题匹配）">
             <div className="settings-inline">
               <Select className="input input-sm" value={draft.msgPickMode ?? 'off'} onChange={(v) => set({ msgPickMode: v })}>
@@ -432,15 +459,13 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
         <div className="settings-page">
           <div className="settings-intro">详情里的格式化视图怎么显示。详情右上角的“显示”里有同样的几项，在那里改是立刻生效的。</div>
           <FormRow label="默认展开" hint="前几层按层展开、格式化，更深的层收成一行能换行的文字。看的时候能随时全部展开">
-            <div className="depth-step">
-              <Select className="input input-sm" value={draft.detailDepth} onChange={(v) => set({ detailDepth: Number(v) })}>
-                {Array.from({ length: 13 }, (_, n) => (
-                  <option key={n} value={n}>
-                    {n} 层
-                  </option>
-                ))}
-              </Select>
-            </div>
+            <Select className="input input-sm settings-depth-select" value={draft.detailDepth} onChange={(v) => set({ detailDepth: Number(v) })}>
+              {Array.from({ length: 13 }, (_, n) => (
+                <option key={n} value={n}>
+                  {n} 层
+                </option>
+              ))}
+            </Select>
           </FormRow>
           <Switch checked={!draft.detailLinesOff} onChange={(on) => set({ detailLinesOff: !on })} label="行号" hint="每一行前面标上它是第几行" />
           <Switch checked={draft.detailZebra} onChange={(on) => set({ detailZebra: on })} label="斑马纹" hint="隔一行铺一层淡底色，看长内容时不容易串行" />
@@ -482,6 +507,32 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
           <FormRow label="最近消息列表" hint="所有主题混在一起的那个列表的长度">
             <input className="input input-num" type="number" min={1} value={Math.max(1, Math.round(st.recentSize))} onChange={(e) => setStore({ recentSize: num(e.target.value) })} />
             <span className="form-unit">条</span>
+          </FormRow>
+          <div className="settings-sub-title">日志</div>
+          <div className="muted small settings-intro">
+            日志页里的操作记录和收发消息按连接分文件夹（按连接编号固定目录，改名不影响日志位置）、按天存成文本文件并自动滚动压缩（数据目录的 logs 文件夹，不保存翻译），可以回看最近几天的历史消息；超过保留天数或总大小上限的旧日志文件会自动删掉（按时间从最旧的开始删）。保留天数和大小上限在日志页里也能改。
+          </div>
+          <FormRow label="日志保留天数" hint="默认保留最近 7 天（含今天）。改了之后超期的旧日志文件马上清掉，1～365 天；日志页工具行里也能直接改">
+            <input
+              className="input input-num"
+              type="number"
+              min={1}
+              max={365}
+              value={draft.logDays || 7}
+              onChange={(e) => set({ logDays: Math.min(365, num(e.target.value)) })}
+            />
+            <span className="form-unit">天</span>
+          </FormRow>
+          <FormRow label="日志总大小上限" hint="单位 MB，0 表示不限。超过上限后从最旧的日志文件开始删，直到不超过上限；正在写的当天文件等滚出去以后再清">
+            <input
+              className="input input-num"
+              type="number"
+              min={0}
+              max={102400}
+              value={draft.logMaxMB ?? 0}
+              onChange={(e) => set({ logMaxMB: Math.min(102400, Math.max(0, Math.floor(Number(e.target.value) || 0))) })}
+            />
+            <span className="form-unit">MB</span>
           </FormRow>
         </div>
       )}
@@ -525,6 +576,24 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
                   )}
                 </span>
               </FormRow>
+              <FormRow label="占用空间" hint="数据目录里各个文件夹占了多少（含界面缓存、日志等）。改了日志设置或清掉东西以后点“刷新”重新统计">
+                <span className="data-usage-total mono">{usage ? fmtBytes(usage.total) : usageBusy ? '统计中…' : '-'}</span>
+                <span className="data-actions">
+                  <Button icon="refresh" disabled={usageBusy} onClick={() => void loadUsage()}>
+                    {usageBusy ? '统计中…' : '刷新'}
+                  </Button>
+                </span>
+              </FormRow>
+              {usage && usage.items && usage.items.length > 0 && (
+                <div className="data-usage-list" title={usage.at ? `统计于 ${fmtDateTime(usage.at)}` : undefined}>
+                  {usage.items.map((it) => (
+                    <div key={it.path} className="data-usage-row">
+                      <span className="data-usage-name">{DATA_PART_NAMES[it.name] ?? it.name}</span>
+                      <span className="data-usage-size mono">{fmtBytes(it.size)}</span>
+                    </div>
+                  ))}
+                </div>
+              )}
               {dirs.migrated && (
                 <div className="muted small">
                   这一次启动已经把{dirs.migratedFrom ? `原来放在 ${dirs.migratedFrom} 的` : '旧位置的'}数据搬到了这里。

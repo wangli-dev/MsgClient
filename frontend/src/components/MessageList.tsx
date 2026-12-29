@@ -244,6 +244,8 @@ interface MsgRowHandlers {
 interface MsgRowProps {
   seq: number
   index: number
+  /** 行序号：在已加载消息里按时间从旧到新排第几（最旧的是 1），增减消息和过滤时已有行的序号不乱跳 */
+  no: number
   start: number
   headH: number
   odd: boolean
@@ -297,6 +299,10 @@ const MessageRow = memo(function MessageRow(p: MsgRowProps) {
         p.handlers.current.menu(e, p.seq)
       }}
     >
+      {/* 最左边是行号栏（像内容编辑器左边那一栏）：从行顶铺到行底、带自己的底色，数字靠左贴着面板左边；
+          右边才是主题、时间和内容。行号不再挤在标题行里跟着主题缩进（2026-12-29 用户：行号靠左、贴近左边、给个背景色） */}
+      <span className="msg-no" title={`第 ${p.no} 条`}>{p.no}</span>
+      <div className="msg-col">
       {/* 第一行：主题靠左，主题用强调色；时间靠右，写到毫秒，时间是次要色，内容是正文色。两个复制按钮在最右边，一直显示 */}
       <div className="msg-head">
         {p.needTopic && (
@@ -346,6 +352,7 @@ const MessageRow = memo(function MessageRow(p: MsgRowProps) {
           )}
         </div>
       )}
+      </div>
     </div>
   )
 }, msgRowEqual)
@@ -361,7 +368,7 @@ export const MessageList = memo(function MessageList({ connId, node, selectedSeq
   const fontScale = useStore((s) => (s.settings?.uiFontSize ?? 14) / UI_BASE_FONT)
   // 每一行下面显示几行内容，0 表示全部（最多预览里的 240 个字符）
   const msgLines = useStore((s) => s.settings?.msgLines ?? 2)
-  // 斑马纹开关：默认铺（旧配置里没有这一项）
+  // 行间线开关（设置项还是 msgZebra）：默认画细分隔线（2026-12-29 用户：斑马纹不好做就用横线隔开）
   const showZebra = useStore((s) => s.settings?.msgZebra ?? true)
   const saveSettings = useStore((s) => s.saveSettings)
   const clearSeq = useStore((s) => s.clears[connId] ?? 0)
@@ -461,12 +468,15 @@ export const MessageList = memo(function MessageList({ connId, node, selectedSeq
   // 底部比顶部多留 MSG_ROW_PAD_BOTTOM：内容块原来贴着行底，看着像粘在下一条的底色上（2026-12-14 用户截图）
   const ROW = Math.max(padY + HEAD_H + (bodyLines ? MSG_MAIN_GAP + BODY_LH * bodyLines + MSG_MAIN_PAD_Y * 2 : 0) + padY + MSG_ROW_PAD_BOTTOM, HEAD_H + 4)
   // 这几个数同时交给样式表：.msg-head 的高度、.msg-main 的行距和留白、行底部的留白都从这里取
+  // 行号栏宽度跟着最大行号的位数走（2026-12-29 用户：行号区有点宽，按最大行号长度自适应）：两位数的号不用留 42px
+  const noDigits = Math.max(2, String(Math.max(items.length, 1)).length)
   const boxVars = {
     '--msg-head-h': `${HEAD_H}px`,
     '--msg-line-h': `${BODY_LH}px`,
     '--msg-main-gap': `${MSG_MAIN_GAP}px`,
     '--msg-main-py': `${MSG_MAIN_PAD_Y}px`,
     '--msg-row-pb': `${padY + MSG_ROW_PAD_BOTTOM}px`,
+    '--msg-no-w': `calc(${noDigits}ch + 10px)`,
   } as CSSProperties
 
 
@@ -573,7 +583,7 @@ export const MessageList = memo(function MessageList({ connId, node, selectedSeq
       const got = page.items ?? []
       // 取回来不满一页（含空的）就是最早的了
       const end = got.length < PAGE_SIZE
-      olderLeft.current = end ? 0 : Math.max(0, olderLeft.current - got.length)
+      olderLeft.current = end ? 0 : Math.max(1, olderLeft.current - got.length)
       if (end) setNoMore(true)
       if (got.length === 0) return
       prepend(got, el)
@@ -757,7 +767,7 @@ export const MessageList = memo(function MessageList({ connId, node, selectedSeq
     // 按字节限（4MB）：每条可能是几百 KB 的完整内容，按条数限会撑爆 V8 上限
     filteredCache.current.set(key, out)
     filteredBytes.current += out.length
-    while (filteredBytes.current > 4 * 1024 * 1024) {
+    while (filteredBytes.current > 2 * 1024 * 1024) {
       const oldest = filteredCache.current.keys().next().value
       if (oldest === undefined) break
       filteredBytes.current -= filteredCache.current.get(oldest)?.length ?? 0
@@ -887,7 +897,7 @@ export const MessageList = memo(function MessageList({ connId, node, selectedSeq
           let bytes = 0
           for (const t of next.values()) bytes += t.length
           const visible = new Set(virtualItems.map((v) => shown[v.index]?.seq))
-          while (next.size > 400 || bytes > 4 * 1024 * 1024) {
+          while (next.size > 200 || bytes > 2 * 1024 * 1024) {
             // 看得见的行不挤掉：挤掉了又不会重取，会退回到 240 字符的缩略内容
             let oldest: number | undefined
             for (const k of next.keys()) {
@@ -1065,28 +1075,53 @@ export const MessageList = memo(function MessageList({ connId, node, selectedSeq
   }
 
   const canMore = !!node && items.length > 0 && !noMore && olderLeft.current > 0
+  // 消息总数：内存里记着的累计数，或者已经列出来的行数（内存历史淘汰了、从日志文件里读出来的更早消息也算上）
+  const totalCount = node ? Math.max(node.total, items.length) : 0
 
-  /** 翻页条：放在滚动区内部更早的那一头（倒序在下、正序在上），跟着内容滚，
-   *  不会和浮动的“N 条新消息”叠在一起。取数结果表明到底了才写一句说明，让人知道不是没画；
-   *  还在取第一批的时候什么都不显示。 */
-  const moreBar = (
-    <div className="msg-more msg-more-in">
-      {canMore ? (
-        <>
-          <button type="button" className="btn" disabled={loadingMore} onClick={() => void loadOlder()}>
-            <Icon name={desc ? 'arrowUp' : 'arrowDown'} size={13} />
-            {loadingMore ? '加载中…' : `加载更早的消息（约还有 ${fmtNum(olderLeft.current)} 条）`}
-          </button>
-          <button type="button" className="btn" disabled={loadingMore} title="把这个主题名下存着的历史一次都接上（最多一万条）" onClick={() => void loadAll()}>
-            <Icon name="expandAll" size={13} />
-            加载全部
-          </button>
-        </>
-      ) : (
-        node && items.length > 0 && noMore && <span className="muted small">已经是这个主题最早的消息了</span>
-      )}
-    </div>
-  )
+  /** 底部一条固定的操作栏（2026-12-29 用户：底栏内容水平居中）：
+   *  消息总数（有过滤或方向筛选时再跟一个命中条数）、“新消息”按钮、翻页按钮或者“已经到最早的消息了”在一行里居中排。
+   *  放在滚动区外面，不随列表滚走，也不压在最后一条消息上。 */
+  const footBar =
+    node ? (
+      <div className="msg-foot">
+        <span className="msg-foot-count" title={items.length > node.total ? `这个主题名下的消息总数（含下级，已加上从日志文件里读出的更早消息）：${fmtNum(totalCount)} 条` : `这个主题名下的消息总数（含下级，累计收到）：${fmtNum(node.total)} 条`}>
+          共 {fmtNum(totalCount)} 条
+        </span>
+        {/* 已经加载出来的条数：翻历史（内存 + 日志文件里的）时能看到一共多少、手上已经有多少（2026-12-29 用户） */}
+        <span className="msg-foot-count msg-foot-loaded" title="已经从内存和日志文件里加载出来的消息条数">
+          已加载 {fmtNum(items.length)} 条
+        </span>
+        {/* “N 条新消息 / 回到最新”放在底部栏里（2026-12-29 用户：消息列表底部布局优化一下）：
+            原来是上面单独占一整行、高高的一条，底部只留一条紧凑的操作栏；它仍在滚动区外面，不会压住最后一条消息 */}
+        {!paused && (!atEdge || unseen > 0) && (
+          <span className="msg-jump-row">
+            <button type="button" className="msg-jump" onClick={jumpToLatest}>
+              <Icon name={desc ? 'arrowUp' : 'arrowDown'} size={12} />
+              {unseen > 0 ? `${fmtNum(unseen)} 条新消息` : desc ? '回到最新' : '回到底部'}
+            </button>
+          </span>
+        )}
+        {filtering && (
+          <span className="msg-foot-count msg-foot-hit" title="按当前过滤关键字和方向筛选后命中的条数">
+            命中 {fmtNum(matched.length)} 条
+          </span>
+        )}
+        {canMore ? (
+          <span className="msg-foot-more">
+            <button type="button" className="msg-foot-btn" disabled={loadingMore} title="再往前加载更早的消息；内存历史翻完后会接着从日志文件里读" onClick={() => void loadOlder()}>
+              <Icon name={desc ? 'arrowUp' : 'arrowDown'} size={12} />
+              {loadingMore ? '加载中…' : '加载更多'}
+            </button>
+            <button type="button" className="msg-foot-btn" disabled={loadingMore} title="把这个主题名下存着的历史一次都接上（最多一万条）" onClick={() => void loadAll()}>
+              <Icon name="expandAll" size={12} />
+              加载全部
+            </button>
+          </span>
+        ) : (
+          items.length > 0 && noMore && <span className="msg-foot-note">已经是这个主题最早的消息了</span>
+        )}
+      </div>
+    ) : null
 
   return (
     <div className={'msg-panel' + (canMore ? ' has-more' : '')} style={boxVars}>
@@ -1117,9 +1152,10 @@ export const MessageList = memo(function MessageList({ connId, node, selectedSeq
               ))}
             </Select>
           </div>
-          <Switch checked={showZebra} onChange={(on) => void saveSettings({ msgZebra: on })} label="斑马纹" hint="隔一行铺一层淡底色，看长列表时不容易串行" />
+          <Switch checked={showZebra} onChange={(on) => void saveSettings({ msgZebra: on })} label="行间线" hint="每一条消息下面画一条细分隔线，看长列表时不容易串行" />
+          <div className="popover-sep" />
           <div className="settings-row">
-            <span className="muted small">显示的字段、内容字段的规则，在 设置 → 消息列表 里改。</span>
+            <span className="muted small">显示的字段和内容字段规则在 设置 → 消息列表 里改。</span>
           </div>
           <div className="settings-row">
             {/* 内容字段的过滤改成规则库：一处添加，全局使用，按主题匹配（2026-12-14 用户）。这条主题正被哪条规则管着一并写出来 */}
@@ -1150,7 +1186,7 @@ export const MessageList = memo(function MessageList({ connId, node, selectedSeq
               </button>
             ))}
           </Menu>
-          {/* 速率：这个主题最近每秒几条，不到 0.5 条不显示。条数不显示（列表最多 50 条，“50”没有信息量） */}
+          {/* 速率：这个主题最近每秒几条，不到 0.5 条不显示。消息总数放到最下面那一条操作栏里（2026-12-28 用户） */}
           {rates && node && node.rate >= 0.5 && <span className="rate" title="这个主题最近的速率">{fmtRate(node.rate)}</span>}
         </div>
         {/* 第二行只放过滤框，占满整行（2026-12-15 用户：输入框放下面） */}
@@ -1174,7 +1210,7 @@ export const MessageList = memo(function MessageList({ connId, node, selectedSeq
       </div>
 
       <div
-        className="msg-body"
+        className={'msg-body' + (showZebra ? ' has-row-lines' : '')}
         ref={parentRef}
         tabIndex={0}
         onKeyDown={onKey}
@@ -1192,8 +1228,6 @@ export const MessageList = memo(function MessageList({ connId, node, selectedSeq
           if (edge) setUnseen(0)
         }}
       >
-        {/* 正序时更早的在最上面：翻页条放进滚动区的开头，跟着内容滚 */}
-        {!desc && moreBar}
         {!node && <div className="empty small">先在主题树里点一个主题，这里会显示它的消息。</div>}
         {node && shown.length === 0 && <div className="empty small">{items.length === 0 ? '这个主题还没有消息' : '没有符合过滤条件的消息'}</div>}
         <div style={{ height: virtualizer.getTotalSize(), position: 'relative' }}>
@@ -1230,6 +1264,7 @@ export const MessageList = memo(function MessageList({ connId, node, selectedSeq
                 day={new Date().toDateString()}
                 seq={m.seq}
                 index={row.index}
+                no={(seqIndex.get(m.seq) ?? 0) + 1}
                 start={row.start}
                 headH={HEAD_H}
                 odd={showZebra && (zebraIndex ? zebraIndex.index.get(m.seq) === 1 : ((seqIndex.get(m.seq) ?? 0) + list.base) % 2 === 1)}
@@ -1257,21 +1292,9 @@ export const MessageList = memo(function MessageList({ connId, node, selectedSeq
             )
           })}
         </div>
-        {/* 倒序时更早的在最下面：翻页条放进滚动区的末尾，跟着内容滚，
-            不和浮动的“N 条新消息”叠（那层浮贴在列表底边，正好压住外面的翻页条） */}
-        {desc && moreBar}
       </div>
 
-      {/* 浮动条放在面板里正常排版的一行（不再绝对定位压在列表底边上，2026-12-16 用户截图：
-          它挡住了最后一条消息的文字） */}
-      {node && !paused && (!atEdge || unseen > 0) && (
-        <div className="msg-jump-row">
-          <button type="button" className="msg-jump" onClick={jumpToLatest}>
-            <Icon name={desc ? 'arrowUp' : 'arrowDown'} size={13} />
-            {unseen > 0 ? `${fmtNum(unseen)} 条新消息` : desc ? '回到最新' : '回到底部'}
-          </button>
-        </div>
-      )}
+      {footBar}
 
       {menu && <ContextMenu x={menu.x} y={menu.y} items={msgMenu(menu.msg)} onClose={() => setMenu(null)} />}
     </div>

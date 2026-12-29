@@ -9,7 +9,7 @@ import { fmtDateTime, fmtNum, fmtRate } from '../format'
 import { useRefreshMs, useStore, useUiInterval } from '../store'
 import { levelColor, useTree } from '../tree'
 import { isCompact, treeRowHeights } from '../density'
-import { branchFilter, leafOf, type NodeInfo, type Settings } from '../types'
+import { branchFilter, leafOf, type CaptureFilter, type NodeInfo, type Settings } from '../types'
 import { TopicPath } from './bits'
 import { Icon } from './Icon'
 import { Button, ContextMenu, CopyButton, IconButton, Popover, Switch, type MenuItem } from './ui'
@@ -64,6 +64,24 @@ const MAX_EXPAND = 3000
 /** 列表里的一行：收藏分组的标题，或者一个主题。 */
 type Row = { kind: 'head' } | { kind: 'node'; node: NodeInfo; depth: number; pinned: boolean }
 
+/** topicMatches 按 MQTT 的主题过滤器规则看一个主题在不在范围里（和桌面端 core.TopicMatch 一样：+ 匹配一层，# 匹配后面所有层）。 */
+function topicMatches(filter: string, topic: string): boolean {
+  let f = filter
+  let t = topic
+  for (;;) {
+    const fi = f.indexOf('/')
+    const ti = t.indexOf('/')
+    const fs = fi < 0 ? f : f.slice(0, fi)
+    const ts = ti < 0 ? t : t.slice(0, ti)
+    if (fs === '#') return true
+    if (fs !== '+' && fs !== ts) return false
+    if (ti < 0) return fi < 0 || f.slice(fi + 1) === '#'
+    if (fi < 0) return false
+    f = f.slice(fi + 1)
+    t = t.slice(ti + 1)
+  }
+}
+
 const emptyNode = (full: string): NodeInfo => ({
   id: 0, name: leafOf(full), full, own: 0, total: 0, leaves: 0, rate: 0, preview: '', trans: '', lastAt: 0, lastSize: 0, retain: false,
   lastFull: '', lastSeq: 0, children: 0, mod: 0,
@@ -90,6 +108,8 @@ export const TopicTree = memo(function TopicTree({
   const compact = isCompact(density)
   const heights = useMemo(() => treeRowHeights(density), [density])
   const protocol = useStore((s) => s.connections.find((c) => c.id === connId)?.protocol ?? 'mqtt')
+  const connFilter = useStore((s) => s.connections.find((c) => c.id === connId)?.filter)
+  const refreshConnections = useStore((s) => s.refreshConnections)
   const pins = useStore((s) => s.connections.find((c) => c.id === connId)?.pins ?? [])
   // 消息被清空之后，手里缓存的摘要都不作数了
   const clearSeq = useStore((s) => s.clears[connId] ?? 0)
@@ -293,21 +313,36 @@ export const TopicTree = memo(function TopicTree({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [searching, connId, model])
 
-  // 界面内存超限自动重载之后：把重载前选中的主题选回来（2026-12-14 用户）。树是刚重新起来的，那个主题上面几级可能还没取回，
-  // 所以和搜索结果一样逐级取回、展开。主题抽屉关着时不做，等它打开、这个组件挂上再做；用户已经自己选了别的主题就不抢
+  // 界面内存超限自动重载或程序重新打开恢复页签之后：把之前选中的主题选回来（2026-12-14 用户；2026-12-28 恢复上次连接时也要）。
+  // 树是刚重新起来的，那个主题上面几级可能还没取回，所以和搜索结果一样逐级取回、展开。
+  // 程序重新打开时连接刚建立、树里还一条消息都没有，TreeByTopics 头几次会是空的：隔一会儿再试，直到取到、用户自己选了别的主题或者超时。
+  // 主题抽屉关着时不做，等它打开、这个组件挂上再做；用户已经自己选了别的主题就不抢
   const resumeTopic = useStore((st) => st.resumeTopic[connId] ?? '')
-  const resumed = useRef(false)
+  const resumed = useRef('')
   useEffect(() => {
-    if (resumed.current || resumeTopic === '' || model.selected !== 0) return
-    resumed.current = true
-    void (async () => {
+    if (resumeTopic === '' || resumed.current === resumeTopic || model.selected !== 0) return
+    let cancelled = false
+    let timer = 0
+    let tries = 0
+    const attempt = async () => {
       const node = (await svc.TreeByTopics(connId, [resumeTopic]).catch(() => null))?.[0]
-      if (!node || model.selected !== 0) return
+      if (cancelled || model.selected !== 0) return
+      if (!node) {
+        // 连接刚建立时树里还没有消息：最多等约 18 秒，还没收到就放弃，不打扰用户
+        if (tries++ < 60) timer = window.setTimeout(() => void attempt(), 300)
+        return
+      }
+      resumed.current = resumeTopic
       model.putNode(node)
       model.select(node.id)
       onSelect(node)
       await revealPath(node)
-    })()
+    }
+    void attempt()
+    return () => {
+      cancelled = true
+      window.clearTimeout(timer)
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [connId, resumeTopic])
 
@@ -433,12 +468,48 @@ export const TopicTree = memo(function TopicTree({
 
   handlersRef.current = { click: clickRow, menu: menuRow, toggle, togglePin }
 
+  /** 拒收 / 取消拒收一个主题范围：把它加进（或从）这条连接的采集过滤的“丢弃这些主题”里。
+   *  匹配的消息在计数和存储之前就被丢掉，已有消息不动；在会话工具栏的“采集过滤”里也能看到和修改。 */
+  const toggleReject = async (pattern: string, add: boolean) => {
+    const cur: CaptureFilter = connFilter ?? { include: [], exclude: [], containsAny: [], regex: '', minSize: 0, maxSize: 0, expr: '' }
+    const excl = cur.exclude ?? []
+    const nextExclude = add ? (excl.includes(pattern) ? excl : [...excl, pattern]) : excl.filter((p) => p !== pattern)
+    try {
+      await svc.SetFilter(connId, { ...cur, exclude: nextExclude, include: cur.include ?? [], containsAny: cur.containsAny ?? [] })
+      await refreshConnections()
+      toast(add ? `已拒收 ${pattern}：之后收到的消息不再计数和存储` : `已取消拒收 ${pattern}`)
+    } catch (e) {
+      await refreshConnections().catch(() => undefined)
+      toast(`操作失败：${errMsg(e)}`, 'error')
+    }
+  }
+
   const nodeMenu = (node: NodeInfo, pinned: boolean): MenuItem[] => {
     const branch = node.children > 0
+    const rejectPat = branch ? branchFilter(protocol, node.full) : node.full
+    const excl = connFilter?.exclude ?? []
+    const exactRejected = excl.includes(rejectPat)
+    const coveredRejected = !exactRejected && excl.some((p) => topicMatches(p, node.full))
+    const rejectItem: MenuItem = exactRejected
+      ? {
+          label: `取消拒收${branch ? '这个分支' : '这个主题'}`,
+          icon: 'ban',
+          title: `从采集过滤的丢弃主题里去掉 ${rejectPat}，之后这个主题范围的消息重新接收`,
+          onClick: () => void toggleReject(rejectPat, false),
+        }
+      : coveredRejected
+        ? { label: '已被采集过滤拒收', icon: 'ban', disabled: true, title: '已有采集过滤条件把这个主题范围丢掉了；可在会话工具栏的“采集过滤”里改' }
+        : {
+            label: `拒收${branch ? '这个分支' : '这个主题'}`,
+            icon: 'ban',
+            title: `把 ${rejectPat} 加进采集过滤的丢弃主题：之后匹配的消息在计数和存储之前丢掉（已有消息不动）；可在会话工具栏的采集过滤里查看`,
+            onClick: () => void toggleReject(rejectPat, true),
+          }
     return [
       { label: '复制主题', icon: 'copy', onClick: () => void svc.ClipboardSetText(node.full) },
       { label: pinned ? '取消收藏' : '收藏主题', icon: 'star', title: '收藏的主题排在主题树的最上面，随连接保存', onClick: () => togglePin(node.full) },
       { label: '查看这个主题的消息', icon: 'messages', onClick: () => onShowMessages(node) },
+      rejectItem,
       { label: '发布到这个主题', icon: 'send', onClick: () => onPublishTopic(node.full) },
       ...(canSub ? [{ label: `订阅${branch ? '这个分支' : '这个主题'}`, icon: 'link', onClick: () => onSubscribe(branch ? branchFilter(protocol, node.full) : node.full) }] : []),
       { separator: true },

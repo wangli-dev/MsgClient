@@ -273,7 +273,7 @@ export function FieldTree({ fields, picked, onPick, names, showTrans, flat, sort
                       <i key={d} className={kin && d + 1 === hover.split('.').length ? 'is-group' : ''} style={{ left: 16 + d * 24, background: kin && d + 1 === hover.split('.').length ? undefined : levelVar(d < tones.length ? tones[d] : tone) }} />
                     ))}
                   </span>
-                  {!close && (
+                  {!close ? (
                     <>
                       <button
                         type="button"
@@ -297,51 +297,68 @@ export function FieldTree({ fields, picked, onPick, names, showTrans, flat, sort
                         onChange={(e) => toggleNode(n, e.target.checked)}
                       />
                     </>
-                  )}
-                  {close ? (
-                    <span className="j-punct frow-json-brace" style={{ color: levelVar(tone) }}>{n.array ? ']' : '}'}</span>
                   ) : !flat ? (
-                    /* 逐行：照格式化视图的样子写 "键": 值，只是前面多一个勾选框（2026-12-11 用户） */
-                    <span className="frow-json">
-                      {isRoot ? (
-                        tree.leaf ? <span className="j-punct">$: </span> : <span className="j-punct frow-json-brace" style={{ color: levelVar(0) }}>{tree.array ? '[' : '{'}</span>
+                    /* 收尾括号那一行没有箭头和勾选框，但补上同样宽的两格占位，
+                       括号和同级键名的左沿对齐（2026-12-28 用户：统计页面的字段缩进优化） */
+                    <>
+                      <span className="frow-twisty is-empty" aria-hidden="true" />
+                      <span className="frow-check-lead" aria-hidden="true" />
+                    </>
+                  ) : null}
+                  {close || !flat ? (
+                    /* 逐行模式（以及收尾括号）：内容和中文名、类型都在一段行内文字里，长了自动换行；
+                       同行模式只有对象标题（名字、中文名、数组、项数）走下面这一条 */
+                    <span className="frow-line-body">
+                      {close ? (
+                        <span className="j-punct frow-json-brace" style={{ color: levelVar(tone) }}>{n.array ? ']' : '}'}</span>
                       ) : (
-                        <>
-                          <span
-                            className="j-key frow-json-key"
-                            title={n.leaf ? n.leaf.path : n.path}
-                            onClick={(e) => {
-                              e.preventDefault()
-                              if (detailOf && n.leaf) toggleDetail(n.leaf.path)
-                              if (branches.length > 0) toggleOpen(n.path)
-                            }}
-                          >
-                            "{n.name}"
-                          </span>
-                          <span className="j-punct">: </span>
-                          {n.leaf ? <JsonValue info={n.leaf} /> : <span className="j-punct frow-json-brace" style={{ color: levelVar(tone) }}>{n.array ? '[' : '{'}</span>}
-                        </>
+                        /* 逐行：照格式化视图的样子写 "键": 值，只是前面多一个勾选框（2026-12-11 用户） */
+                        <span className="frow-json">
+                          {isRoot ? (
+                            tree.leaf ? <span className="j-punct">$: </span> : <span className="j-punct frow-json-brace" style={{ color: levelVar(0) }}>{tree.array ? '[' : '{'}</span>
+                          ) : (
+                            <>
+                              <span
+                                className="j-key frow-json-key"
+                                title={n.leaf ? n.leaf.path : n.path}
+                                onClick={(e) => {
+                                  e.preventDefault()
+                                  if (detailOf && n.leaf) toggleDetail(n.leaf.path)
+                                  if (branches.length > 0) toggleOpen(n.path)
+                                }}
+                              >
+                                "{n.name}"
+                              </span>
+                              <span className="j-punct">: </span>
+                              {n.leaf ? <JsonValue info={n.leaf} /> : <span className="j-punct frow-json-brace" style={{ color: levelVar(tone) }}>{n.array ? '[' : '{'}</span>}
+                            </>
+                          )}
+                          {isRoot && tree.leaf && <JsonValue info={tree.leaf} />}
+                        </span>
                       )}
-                      {isRoot && tree.leaf && <JsonValue info={tree.leaf} />}
+                      {!close && showTrans && tname && <span className="frow-tname">{tname}</span>}
+                      {!close && !flat && n.leaf && <TypeTags types={n.leaf.types} />}
+                      {/* 名下有多少个字段：做成一个淡底小徽标（原来前面带个 { 的括号字符，和键名、开括号黏在一起很乱，2026-12-15 用户） */}
+                      {!close && branches.length > 0 && <span className="muted small frow-count">{flat ? branchTotal : n.total} 项</span>}
                     </span>
                   ) : (
-                    <span
-                      className={'frow-name' + (n.kids.length === 0 ? ' mono' : '') + (tname ? ' has-name' : '')}
-                      title={n.leaf ? n.leaf.path : n.path}
-                      onClick={(e) => {
-                        e.preventDefault()
-                        if (detailOf && n.leaf) toggleDetail(n.leaf.path)
-                        if (branches.length > 0) toggleOpen(n.path)
-                      }}
-                    >
-                      {isRoot ? (tree.array ? '(数组元素)' : '(载荷本身)') : n.name}
+                    <span className="frow-head">
+                      <span
+                        className={'frow-name' + (n.kids.length === 0 ? ' mono' : '') + (tname ? ' has-name' : '')}
+                        title={n.leaf ? n.leaf.path : n.path}
+                        onClick={(e) => {
+                          e.preventDefault()
+                          if (detailOf && n.leaf) toggleDetail(n.leaf.path)
+                          if (branches.length > 0) toggleOpen(n.path)
+                        }}
+                      >
+                        {isRoot ? (tree.array ? '(数组元素)' : '(载荷本身)') : n.name}
+                      </span>
+                      {showTrans && tname && <span className="frow-tname">{tname}</span>}
+                      {n.array && <span className="frow-array" title="数组：每个元素里都有下面的字段，统计时所有元素合在一起">数组</span>}
+                      {branches.length > 0 && <span className="muted small frow-count">{flat ? branchTotal : n.total} 项</span>}
                     </span>
                   )}
-                  {!close && showTrans && tname && <span className="frow-tname">{tname}</span>}
-                  {!close && flat && n.array && <span className="frow-array" title="数组：每个元素里都有下面的字段，统计时所有元素合在一起">数组</span>}
-                  {!close && !flat && n.leaf && <TypeTags types={n.leaf.types} />}
-                  {/* 名下有多少个字段：做成一个淡底小徽标（原来前面带个 { 的括号字符，和键名、开括号黏在一起很乱，2026-12-15 用户） */}
-                  {!close && branches.length > 0 && <span className="muted small frow-count">{flat ? branchTotal : n.total} 项</span>}
                 </>
               )}
               {/* 同行展示：这个对象的字段块在下面，缩进一层、带自己的缩进线 */}

@@ -766,7 +766,7 @@ function FoundRow({ f, provider, busy, onAdopt, onView }: {
           <span className="ai-found-path mono" title={f.baseUrl}>
             {f.baseUrl}
           </span>
-          <span className="muted small">已添加</span>
+          <span className="muted small ai-found-note">已添加</span>
           <Button onClick={onView}>查看</Button>
         </>
       ) : (
@@ -782,7 +782,7 @@ function FoundRow({ f, provider, busy, onAdopt, onView }: {
           <span className="ai-found-path mono" title={`${f.baseUrl}（在${f.source}里找到的）`}>
             {f.baseUrl}
           </span>
-          <span className="muted small" title={f.source}>
+          <span className="muted small ai-found-note" title={f.source}>
             {f.hasKey ? '带密钥' : '没有密钥'}
             {f.model ? ` · 默认模型 ${f.model}` : ''}
           </span>

@@ -6,7 +6,7 @@
 import { Suspense, lazy, useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { loadRailOrder, moveRailKey, saveRailOrder } from '../rail'
 import { clamp, dropPayloads, errMsg, svc } from '../api'
-import { fmtBytes, fmtNum } from '../format'
+import { fmtNum } from '../format'
 import { defaultUi, useRefreshMs, useStore, useUiInterval, type MainPane } from '../store'
 import { useTree } from '../tree'
 import { LAYOUT_DEFAULTS, LAYOUT_LIMITS, canListTopics, canSubscribe, newConnection, panelSize, type HistoryInfo, type MessageDetail, type NodeInfo, type SessionStats } from '../types'
@@ -56,7 +56,6 @@ export function SessionView({ connId }: { connId: string }) {
   // 界面刷新的节拍：窗口在后台时放慢，最小化或者离开久了就停（0 表示停，见 store 的 UiCadence）
   const statMs = useUiInterval(1000)
   const recordMs = useUiInterval(2000)
-  const localMs = useUiInterval(2000)
   const detailMs = useUiInterval(Math.max(refreshMs, 500))
   const clearSeq = useStore((s) => s.clears[connId] ?? 0)
   const treeLast = useStore((s) => s.settings?.treeLast ?? false)
@@ -350,7 +349,7 @@ export function SessionView({ connId }: { connId: string }) {
     setDetailPaused(!detailPaused)
   }
 
-  // 本地历史：这条连接“保存到本地”的开关和文件占用。切换、清理之后立刻取一份最新的
+  // 旧版本“本地保存”留下的历史文件（现在持久化合并到日志里了，这里只为了清理弹框里还能清掉旧文件）
   const [local, setLocal] = useState<HistoryInfo | null>(null)
   const loadLocal = async () => {
     try {
@@ -359,29 +358,10 @@ export function SessionView({ connId }: { connId: string }) {
       // 连接已经删掉了
     }
   }
-  // 存盘开着时文件一直在长，每两秒取一次新的条数和占用；关着时打开页签取一次就够
-  // （关着时桌面端要读完磁盘上的整个文件才数得出条数，原来也每两秒读一次）
-  const keepOn = local?.kept ?? false
   useEffect(() => {
     void loadLocal()
-    if (!keepOn || localMs === 0) return
-    const timer = window.setInterval(() => void loadLocal(), localMs)
-    return () => window.clearInterval(timer)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [connId, keepOn, localMs])
-
-  /** 打开或者关掉“把收到的消息保存到本地”。关掉以后文件留着，下次打开不再自动加载。 */
-  const toggleKeepHistory = async () => {
-    try {
-      // 没取到状态时按“关着”算：本地保存现在默认关闭（2026-12-11 用户要求）
-      await svc.SetKeepHistory(connId, !(local?.kept ?? false))
-      await Promise.all([loadLocal(), refresh()])
-      if (local?.kept) toast('已关掉本地保存：新收到的消息不再写进文件，下次打开这条连接不再自动加载')
-      else toast('已打开本地保存：文件里已有的消息已经装回来，新收到的消息会继续保存')
-    } catch (e) {
-      toast(errMsg(e), 'error')
-    }
-  }
+  }, [connId])
 
   const subscribe = async (filter: string, qos = 0) => {
     const f = filter.trim()
@@ -466,6 +446,7 @@ export function SessionView({ connId }: { connId: string }) {
             await svc.ClearMessages(connId)
             model.reset()
             model.select(0)
+            useStore.setState((st) => ({ resumeTopic: { ...st.resumeTopic, [connId]: '' } }))
             setPinnedSeq(0)
             setLatest(null)
             out.push({ text: '收到的消息已清空', ok: true })
@@ -486,11 +467,11 @@ export function SessionView({ connId }: { connId: string }) {
             break
           case 'localHistory':
             await svc.ClearSessionHistory(connId)
-            out.push({ text: '这条连接的本地历史已清理', ok: true })
+            out.push({ text: '这条连接旧版本留下的本地历史已清理', ok: true })
             break
           case 'allHistory':
             await svc.ClearAllSessionHistory()
-            out.push({ text: '所有连接的本地历史已清理', ok: true })
+            out.push({ text: '所有连接旧版本留下的本地历史已清理', ok: true })
             break
         }
       } catch (e) {
@@ -551,6 +532,7 @@ export function SessionView({ connId }: { connId: string }) {
   }, [])
   const onTreeDeselect = useCallback(() => {
     model.select(0)
+    useStore.setState((st) => ({ resumeTopic: { ...st.resumeTopic, [connId]: '' } }))
     setPinnedSeq(0)
     lastSeq.current = 0
     setLatest(null)
@@ -602,9 +584,12 @@ export function SessionView({ connId }: { connId: string }) {
     }
   }, [connId, selectedFull, specStamp])
 
-  // 选中的主题记到 store 里：界面内存超限自动重载之后按它把选中的主题恢复回来（2026-12-14 用户）
+  // 选中的主题记到 store 里：界面内存超限自动重载、程序重新打开恢复页签之后按它把选中的主题恢复回来（2026-12-14 用户）。
+  // 刚挂上时树里可能还没有选中（程序重新打开时连接刚建立、消息还没收回来），这时不能用空串把要恢复的主题冲掉；
+  // 用户真的取消选中或者清空消息时由下面两处把它清掉
   useEffect(() => {
     if (!useStore.getState().tabs.includes(connId)) return
+    if (selectedFull === '' && useStore.getState().resumeTopic[connId]) return
     useStore.setState((st) => (st.resumeTopic[connId] === selectedFull ? st : { resumeTopic: { ...st.resumeTopic, [connId]: selectedFull } }))
   }, [connId, selectedFull])
 
@@ -717,6 +702,7 @@ export function SessionView({ connId }: { connId: string }) {
         {/* 新建连接的加号放在最上面。新连接默认用当前这条连接的协议：在 Kafka 连接上点的，多半是想再建一条 Kafka */}
         <button type="button" className="rail-add" title="新建连接" style={{ order: railOrderOf('conn') + 5 }} onClick={() => setEditing(newConnection(protocol))}>
           <Icon name="plus" size={15} />
+          <span className="rail-label">新建</span>
         </button>
         <RailButton {...railDragProps('tree')} icon="tree" label="主题" active={ui.tree} onClick={() => setUi(connId, { tree: !ui.tree })} />
         {/* 消息抽屉不跟着“有没有选主题”禁用（2026-12-16 用户：消息按钮没有高亮）：
@@ -764,29 +750,13 @@ export function SessionView({ connId }: { connId: string }) {
             </span>
           )}
           <span className="spacer" />
-          {/* 本地保存挪到右边、紧挨着断开：这一组是“保存/清理磁盘上的历史”，和左边管采集的图标分开。
-              开关和清理两个按钮做成一样的胶囊并排着（2026-12-11 用户），存储量放两个按钮后面 */}
+          {/* 清理放在右边、紧挨着断开（原来这里还有“本地保存”开关：日志现在自动保存每条消息并按天保留，
+              重启后消息列表直接从日志读回，本地保存和日志重复，已经合并进日志，2026-12-29 用户要求优化重复功能） */}
           <span className="keep-history">
-            <button
-              type="button"
-              className={'chip-btn keep-btn' + (local?.kept ? ' is-on' : ' is-off')}
-              title={
-                local?.kept
-                  ? '本地保存已打开：收到的消息写进磁盘，下次打开这条连接时自动加载。点一下关掉（文件留着，下次不再自动加载）'
-                  : '本地保存已关掉：收到的消息只放在内存里，关掉程序就没了。点一下打开'
-              }
-              onClick={() => void toggleKeepHistory()}
-            >
-              <Icon name="database" size={13} />
-              本地保存
-            </button>
-            <button type="button" className="chip-btn clean-btn" title="清理：勾选要清空的内容（收到的消息、当前主题的消息、发送历史、本地历史、日志）" onClick={() => setCleanOpen(true)}>
+            <button type="button" className="chip-btn clean-btn" title="清理：勾选要清空的内容（收到的消息、当前主题的消息、发送历史、日志）" onClick={() => setCleanOpen(true)}>
               <Icon name="trash" size={15} />
               清理
             </button>
-            <span className="keep-stat" title={`保存在磁盘上的历史消息：${fmtNum(local?.messages ?? 0)} 条，${fmtBytes(local?.bytes ?? 0)}\n${local?.path ?? ''}`}>
-              {fmtNum(local?.messages ?? 0)} 条 · {fmtBytes(local?.bytes ?? 0)}
-            </span>
           </span>
           {/* 断开放在最右、贴着右边框：原来在左边，和旁边的图标离得近，容易误点 */}
           <button

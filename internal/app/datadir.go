@@ -5,10 +5,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -532,6 +534,76 @@ func isDir(path string) bool {
 // DataDirs 返回数据文件放在哪几个目录。
 func (a *App) DataDirs() DataDirs {
 	return a.dirs
+}
+
+// DataUsageItem 是数据目录里一个顶层项目占的空间。
+type DataUsageItem struct {
+	Name  string `json:"name"`
+	Path  string `json:"path"`
+	Size  int64  `json:"size"`
+	IsDir bool   `json:"isDir"`
+}
+
+// DataUsage 是数据目录占用的空间统计（设置 → 数据目录页显示，2026-12-29 用户：希望看到数据目录的占用大小）。
+type DataUsage struct {
+	Root  string          `json:"root"`
+	Total int64           `json:"total"`
+	Items []DataUsageItem `json:"items"`
+	At    int64           `json:"at"` // 统计时刻（毫秒时间戳）
+}
+
+// dirDiskSize 统计一个文件或目录里全部普通文件的大小；读不了的跳过，符号链接不跟进去。
+func dirDiskSize(path string) int64 {
+	info, err := os.Lstat(path)
+	if err != nil {
+		return 0
+	}
+	if !info.IsDir() {
+		if info.Mode().IsRegular() {
+			return info.Size()
+		}
+		return 0
+	}
+	var total int64
+	_ = filepath.WalkDir(path, func(_ string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return nil
+		}
+		if d.IsDir() || d.Type()&os.ModeSymlink != 0 {
+			return nil
+		}
+		if info, err := d.Info(); err == nil && info.Mode().IsRegular() {
+			total += info.Size()
+		}
+		return nil
+	})
+	return total
+}
+
+// DataUsage 统计当前数据目录的总占用和各个顶层项目的占用（从大到小排）。
+func (a *App) DataUsage() DataUsage {
+	out := DataUsage{Root: a.dirs.Root, Items: []DataUsageItem{}, At: time.Now().UnixMilli()}
+	entries, err := os.ReadDir(a.dirs.Root)
+	if err != nil {
+		return out
+	}
+	for _, e := range entries {
+		path := filepath.Join(a.dirs.Root, e.Name())
+		info, err := os.Lstat(path)
+		if err != nil || (!info.IsDir() && !info.Mode().IsRegular()) {
+			continue
+		}
+		size := dirDiskSize(path)
+		out.Total += size
+		out.Items = append(out.Items, DataUsageItem{Name: e.Name(), Path: path, Size: size, IsDir: info.IsDir()})
+	}
+	sort.SliceStable(out.Items, func(i, j int) bool {
+		if out.Items[i].Size != out.Items[j].Size {
+			return out.Items[i].Size > out.Items[j].Size
+		}
+		return out.Items[i].Name < out.Items[j].Name
+	})
+	return out
 }
 
 // PickDataDir 弹出选择文件夹的对话框，让用户选新的数据目录；取消时返回空串。

@@ -2,12 +2,12 @@
 import type {
   Connection, MQTTConfig, WSConfig, BrokerAPI, KafkaConfig, KafkaTopic, Subscription, Settings, SessionInfo, SessionStats,
   MessageInfo, MessagePage, MessageDetail, PublishRequest, PublishRecord, KV, TestRecord, TreeSummary, ExplorerConnection, ExportRequest,
-  Layout, BranchLevel, RecordOptions, RecordState, ClientInfo, SelfClient, ClientList, DataDirs,
+  Layout, BranchLevel, RecordOptions, RecordState, ClientInfo, SelfClient, ClientList, DataDirs, DataUsage, DataUsageItem,
   Highlight, BrokerTopic, BrokerTopicList, BrokerAPITest, BrokerOverview, BrokerNode, BrokerAlarm, LogEntry, LogPage, TraceState, MsgFieldRule,
   MQTTXConnection, MQTTXImportResult, SerialConfig, ModbusConfig, ModbusPoint, HistoryInfo, HistoryTotals,
   SpecMeta, SpecRuleInfo, SpecResult, SpecBatch, SpecLibrary, SpecGuideParts, UpdateInfo, ConfigImportResult,
   KVPair, AIProvider, AIModelMeta, AIAgent, AIMcpServer, AISettings, AIConfig, AIAgentInfo, AIMCPSetup, AIChatSummary, AIChat, AIMessage, AIBlock, AIAttach,
-  AIFound, AIAdopted, AIQuickMessage, AISkill,
+  AIFound, AIAdopted, AIQuickMessage, AISkill, ResumeState,
 } from '../bindings/github.com/wangli-dev/MsgClient/internal/app/models'
 import type { NodeInfo, CaptureFilter, StoreConfig, TopicStats, FieldStat, FieldPoint, ValueCount, FieldInfo, FieldMapping, FieldValue, TopicSpec, TransField } from '../bindings/github.com/wangli-dev/MsgClient/internal/core/models'
 import type { ProbeReport, ProbeStep, TLSConfig } from '../bindings/github.com/wangli-dev/MsgClient/internal/adapter/models'
@@ -17,13 +17,13 @@ export type {
   MessageInfo, MessagePage, MessageDetail, PublishRequest, PublishRecord, KV, TestRecord, TreeSummary,
   NodeInfo, CaptureFilter, StoreConfig, ProbeReport, ProbeStep, TLSConfig, ExplorerConnection,
   TopicStats, FieldStat, FieldPoint, ValueCount, FieldInfo, ExportRequest, Layout, BranchLevel,
-  RecordOptions, RecordState, ClientInfo, SelfClient, ClientList, DataDirs,
+  RecordOptions, RecordState, ClientInfo, SelfClient, ClientList, DataDirs, DataUsage, DataUsageItem,
   Highlight, BrokerTopic, BrokerTopicList, BrokerAPITest, BrokerOverview, BrokerNode, BrokerAlarm, LogEntry, LogPage, TraceState, MsgFieldRule,
   MQTTXConnection, MQTTXImportResult, SerialConfig, ModbusConfig, ModbusPoint, HistoryInfo, HistoryTotals,
   SpecMeta, SpecRuleInfo, SpecResult, SpecBatch, SpecLibrary, SpecGuideParts,
   FieldMapping, FieldValue, TopicSpec, TransField, UpdateInfo, ConfigImportResult,
   KVPair, AIProvider, AIModelMeta, AIAgent, AIMcpServer, AISettings, AIConfig, AIAgentInfo, AIMCPSetup, AIChatSummary, AIChat, AIMessage, AIBlock, AIAttach,
-  AIFound, AIAdopted, AIQuickMessage, AISkill,
+  AIFound, AIAdopted, AIQuickMessage, AISkill, ResumeState,
 }
 
 /** AIEvent 是 AI 助手往界面报的一件事（事件 ai:event，桌面端的 AIEvent）。它只走事件、不走绑定的方法，

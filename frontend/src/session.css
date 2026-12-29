@@ -37,10 +37,11 @@
 /* ---------- 图标栏 ---------- */
 
 /* 最左边的图标栏：按钮从上到下的顺序，就是界面从左到右的顺序。点一个按钮开或关一列。
-   图标下面写着功能名（2026-12-11 用户），栏加宽到 62px 放得下三个字 */
+   图标下面写着功能名（2026-12-11 用户）。栏宽从 62 收到 52、按钮从 52 收到 44（2026-12-28 用户：最左侧按钮列有点宽），
+   三个字最长的“客户端”在默认字号下仍放得下 */
 .rail {
   flex: none;
-  width: 62px;
+  width: 52px;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -50,7 +51,7 @@
 
 .rail-btn {
   position: relative;
-  width: 52px;
+  width: 44px;
   height: 48px;
   border: 0;
   border-radius: 10px;
@@ -1703,6 +1704,8 @@ button.topic-pop-item.is-active {
   display: flex;
   flex-direction: column;
   position: relative;
+  /* 面板窄时底部栏换一种排法（见下面的 @container msg-panel） */
+  container: msg-panel / inline-size;
 }
 
 .msg-filter {
@@ -1750,15 +1753,38 @@ button.topic-pop-item.is-active {
   outline: none;
 }
 
-/* 一条消息占两行：上面是时间、标签和主题，下面是内容（最多两行）。行高由组件按字号算好写在 style 里 */
+/* 一条消息占两行：上面是时间、标签和主题，下面是内容（最多两行）。行高由组件按字号算好写在 style 里。
+   左边一栏是行号（像内容编辑器左边的行号栏），从行顶铺到行底，右边才是内容；行号栏自己有底色，和内容区区分开。
+   上下留白挪到右边的 .msg-col 上，总高度和估行高用的还是同一组数（--msg-pad-y、--msg-row-pb） */
 .msg-row {
-  display: block;
-  /* 底部比顶部多留一点（--msg-row-pb 由 MessageList 按密度算好）：内容块原来离行底只有 1 像素，
-     看着像贴在下一条的底色上（2026-12-14 用户截图）。估行高用的是同一组数 */
-  padding: var(--msg-pad-y) 8px var(--msg-row-pb, var(--msg-pad-y));
+  display: flex;
+  align-items: stretch;
   overflow: hidden;
   cursor: default;
   white-space: nowrap;
+}
+
+/* 行号栏：靠左贴着面板左边，数字靠左排；底色用比面板深一档的 --bg-2，右侧一条细分隔线 */
+.msg-no {
+  flex: none;
+  width: var(--msg-no-w, 42px);
+  padding: calc(var(--msg-pad-y) + (var(--msg-head-h, 21px) - 13px) / 2) 2px 0 4px;
+  background: var(--bg-2);
+  border-right: 1px solid var(--line);
+  color: var(--fg-2);
+  font-family: var(--mono);
+  font-size: calc(10.5px * var(--font-scale));
+  line-height: 13px;
+  font-variant-numeric: tabular-nums;
+  text-align: left;
+  user-select: none;
+}
+
+/* 右边内容那一列，上下留白和行高估算保持一致 */
+.msg-col {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: var(--msg-pad-y) 8px var(--msg-row-pb, var(--msg-pad-y)) 6px;
 }
 
 /* 第一行：时间、延迟、标签、主题，大小靠右。高度由 MessageList 按字号给（--msg-head-h），
@@ -1778,6 +1804,11 @@ button.topic-pop-item.is-active {
 
 .msg-row.is-selected {
   background: var(--sel);
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+
+/* 选中行左边的强调条落在行号栏上（行号栏有自己的底色，会把行上的内阴影盖住） */
+.msg-row.is-selected .msg-no {
   box-shadow: inset 3px 0 0 var(--accent);
 }
 
@@ -1917,55 +1948,32 @@ button.topic-pop-item.is-active {
   color: var(--accent);
 }
 
-/* 不在列表底部时出现的“回到底部” */
-/* “N 条新消息 / 回到最新”原来绝对定位贴在列表底边 12px 上，正好压住最后一条消息的文字
-   （2026-12-16 用户截图：弹出来的“13 条新消息”挡住了“已经是这个主题最早的消息了”）。
-   现在它是面板里正常排版的一行（不再 absolute）：出现时列表让出 36px，永远不压在内容上 */
+/* 不在列表底部时出现的“回到底部 / N 条新消息”：统一放在底部栏 .msg-foot 里，不再单独占一整行
+   （2026-12-29 用户：消息列表底部布局优化一下）。它仍在滚动区外面，不会压住最后一条消息；做成紧凑的小胶囊 */
 .msg-jump-row {
   flex: none;
-  display: flex;
-  justify-content: center;
-  padding: 2px 0 6px;
+  display: inline-flex;
+  align-items: center;
 }
 
 .msg-jump {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  height: 28px;
-  padding: 0 14px;
+  gap: 4px;
+  height: 22px;
+  padding: 0 10px;
   border: 1px solid var(--accent);
-  border-radius: 14px;
+  border-radius: 11px;
   background: var(--accent);
   color: var(--accent-fg);
-  box-shadow: var(--shadow);
+  font-size: calc(11px * var(--font-scale));
+  font-weight: 500;
   cursor: pointer;
   white-space: nowrap;
 }
 
-/* 还有更早的消息没加载时（倒序的翻页条在滚动区末尾），浮层抬高到翻页条上面，别把它压住 */
-/* 翻页条在滚动区里面、跟着内容滚到底：浮动条现在是正常的一行，两者不会再叠 */
-
 .msg-jump:hover {
   filter: brightness(1.1);
-}
-
-/* “加载更早的消息”翻页条：放在滚动区内部更早的那一头（倒序在下、正序在上），跟着内容滚，
-   不会和浮动的“N 条新消息”叠在一起 */
-.msg-more-in {
-  display: flex;
-  justify-content: center;
-  align-items: center;
-  gap: 8px;
-  padding: 8px 8px 10px;
-}
-
-.msg-more-in .btn {
-  height: 24px;
-  padding: 0 12px;
-  border-radius: 12px;
-  font-size: calc(11.5px * var(--font-scale));
-  color: var(--fg-1);
 }
 
 /* ---------- 详情抽屉 ---------- */
@@ -2036,7 +2044,7 @@ button.topic-pop-item.is-active {
   color: var(--fg-2);
 }
 
-/* “跟随最新”的标志：绿点在呼吸；停在某一道上时变成可以点回去的按钮 */
+/* “跟随最新”的标志：绿底是正在跟着最新走（按钮写着“暂停刷新”）；暂停后变成“继续刷新” */
 .follow-pill {
   flex: none;
   display: inline-flex;
@@ -2212,9 +2220,9 @@ button.topic-pop-item.is-active {
 }
 
 /* 内容树的一行是普通的行内排版（键名、冒号、值连成一段文字），这样全选复制出来是 "n": 286 这样连续的文字。
-   左边那一栏（加入统计、行号、箭头）脱离文档流，不参与选中。完整的样式见下面 .detail-body 之后的 .j-line */
+   左边那一栏（行号、箭头）和右边内容区是并排的两列，不参与选中。完整的样式见下面 .detail-body 之后的 .j-line */
 .j-line {
-  display: block;
+  display: flex;
   min-height: var(--j-lh);
 }
 
@@ -3112,7 +3120,8 @@ button.topic-pop-item.is-active {
 
 /* 某个字段的明细：占满一行，紧跟在那个字段的下面；左边缘缩进到字段所在的那一层（--depth 由界面给出） */
 .stat-detail {
-  margin-left: calc(18px + var(--depth, 0) * 16px);
+  /* 跟着字段树的每层缩进走（--frow-level 是 24px），和字段名的层级对得上 */
+  margin-left: calc(18px + var(--depth, 0) * var(--frow-level, 24px));
   padding: 4px 10px 6px;
   border-left: 2px solid var(--accent);
   border-bottom: 1px solid var(--line);
@@ -3792,6 +3801,17 @@ button.topic-pop-item.is-active {
 
 /* 外观页的几行：控件按内容宽度排，不占满整行；一行里放得下就并排 */
 .settings-page .select {
+  min-width: 130px;
+}
+
+/* 设置页“默认展开”的层数下拉：只放“3 层”这样的短文字，不用占 170px 那么宽（2026-12-29 用户截图） */
+.settings-page .select.settings-depth-select {
+  min-width: 0;
+  width: 96px;
+}
+
+/* 字体下拉里每项前面带“Aa 示例”，留宽一点 */
+.settings-page .ui-font-row .select {
   min-width: 170px;
 }
 
@@ -3856,6 +3876,43 @@ button.topic-pop-item.is-active {
 
 .settings-page .form-row:has(.data-path) .data-path {
   text-align: left;
+}
+
+/* 数据目录占用：总计和下面各文件夹的大小列表（2026-12-29 用户：希望看到数据目录的占用大小） */
+.settings-page .data-usage-total {
+  font-size: calc(13px * var(--font-scale));
+  font-weight: 600;
+  color: var(--fg-0);
+}
+
+.data-usage-list {
+  margin: -4px 0 14px 168px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  max-width: 420px;
+}
+
+.data-usage-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  font-size: calc(12px * var(--font-scale));
+  color: var(--fg-1);
+}
+
+.data-usage-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.data-usage-size {
+  flex: none;
+  color: var(--fg-2);
+  font-variant-numeric: tabular-nums;
 }
 
 /* 数据目录行右侧的按钮组：打开文件夹、更改目录、恢复默认挨着排 */
@@ -4186,19 +4243,23 @@ button.topic-pop-item.is-active {
   background: #0ea5e9;
 }
 
-/* ---------- 图标栏上的加号（新建连接） ---------- */
-
+/* ---------- 图标栏上的新建连接按钮 ----------
+   改成和下面其它按钮一样“图标在上、中文名在下”（2026-12-28 用户：新建链接添加中文按钮名称），
+   按钮宽度跟着缩后的图标栏走 */
 .rail-add {
-  width: 52px;
-  height: 26px;
+  width: 44px;
+  height: 44px;
   margin: 0 0 3px;
+  padding: 0;
   border: 1px solid var(--accent);
   border-radius: 9px;
   background: var(--accent-soft);
   color: var(--accent);
   display: flex;
+  flex-direction: column;
   align-items: center;
   justify-content: center;
+  gap: 2px;
   cursor: pointer;
   transition: background 0.12s, color 0.12s, border-color 0.12s;
 }
@@ -4377,11 +4438,13 @@ button.topic-pop-item.is-active {
 }
 
 /* 实时翻译的注释：跟在格式化视图每一行的内容后面，写成 // 中文名: 含义（2026-12-11 用户）。
-   它是行内元素，和内容连成一段文字；颜色用翻译的含义那个绿色，对照表里对不上的用琥珀色 */
+   它是行内元素，和内容连成一段文字；颜色用翻译的含义那个绿色，对照表里对不上的用琥珀色。
+   长注释在行尾自动折行（2026-12-28 用户：自动换行问题也处理下）：原来 nowrap 会把整行撑出面板、右边被切掉 */
 .j-trans-note {
   margin-left: 14px;
   color: var(--ok-text);
-  white-space: nowrap;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 .j-trans-note::before {
@@ -4549,38 +4612,60 @@ button.topic-pop-item.is-active {
   font-variant-numeric: tabular-nums;
 }
 
-/* 内容树：一行一条，左边一栏是行号和折起的箭头 */
+/* 内容树：一行一条，左边一栏是行号和折起的箭头。
+   不设 min-width: fit-content（2026-12-28 用户：自动换行问题也处理下）：内容宽度跟着面板走，
+   长键值、长字符串和长翻译注释在面板内自动换行，不再把整棵树撑宽、右边被切掉或出现横向滚动 */
 .j-tree {
-  min-width: fit-content;
+  min-width: 0;
 }
 
+/* 一行分成两个并排的区域：左边行号栏（.j-gix），右边内容区（.j-body），用 flex 各占一列、不叠加（2026-12-29 用户：
+   所有的行号区和内容表格区拆成两个区域不要叠加）。内容换行时行号栏随行一起变高，背景铺满这一列，不会露出斑马纹 */
 .j-line {
   position: relative;
-  display: block;
+  display: flex;
+  align-items: stretch;
   line-height: var(--j-lh);
   min-height: var(--j-lh);
-  padding: 0 8px 0 35px;
-  border-radius: 6px;
+  padding: 0;
+  /* 行号栏和内容区各自是一整列，行不再铺圆角（2026-12-29 用户：详细内容的行号区域单独做一个区域，不要圆角效果） */
+  border-radius: 0;
   /* 每一行自成一个层叠上下文：层级线（z-index: -1）才会压在这一行的底色上面、文字的下面 */
   isolation: isolate;
+  /* 长字符串、没有空格的长名字也允许在行尾断开，配合 text-indent 的悬挂缩进换到值所在的那一列 */
+  overflow-wrap: anywhere;
 }
 
-/* 显示行号时，左边再多空出一栏行号 */
-.j-tree.has-line-no .j-line {
-  padding-left: 60px;
-}
-
-/* 左边那一栏：脱离文档流，和这一行的第一行文字对齐，里面的东西都不参与选中复制。
+/* 左边那一栏（行号和展开的箭头）：独立的弹性列，从行顶铺到行底，里面的东西都不参与选中复制。
+   宽度：不带行号时 20px（箭头 15 + 间隔 5），带行号时 45px（行号 25 + 箭头 20）。
    这一行为了悬挂缩进带了 text-indent，它会被继承下来：行号那一格是块级的，继承到了数字就会跟着往左挪，所以在这里设回 0 */
 .j-gix {
-  position: absolute;
-  left: 0;
-  top: 0;
-  height: var(--j-lh);
+  flex: none;
+  width: 20px;
   display: flex;
-  align-items: center;
+  align-items: flex-start;
+  box-sizing: border-box;
+  background: var(--bg-2);
+  /* 用内阴影画右侧分隔线，不占布局宽度 */
+  box-shadow: inset -1px 0 0 var(--line);
+  border-radius: 0;
   user-select: none;
   text-indent: 0;
+}
+
+.j-tree.has-line-no .j-gix {
+  width: 45px;
+}
+
+/* 右边内容区：独立的一列，最小宽度 0 才能在面板宽度内自动换行；缩进和悬挂缩进由界面写在行内样式上 */
+.j-body {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 0 8px 0 0;
+}
+
+.j-line.is-cur .j-gix {
+  box-shadow: inset 3px 0 0 var(--accent), inset -1px 0 0 var(--line);
 }
 
 /* 收尾的括号那一行淡一点，内容的主体还是键和值 */
@@ -4602,14 +4687,19 @@ button.topic-pop-item.is-active {
   align-items: center;
   justify-content: flex-start;
   width: 15px;
+  height: var(--j-lh);
   margin-right: 5px;
   color: var(--fg-2);
 }
 
-/* 行号：数字靠右对齐成整齐的一列，紧挨着后面的展开箭头。最左边的加入统计按钮在它前面 */
+/* 行号：数字靠右对齐成整齐的一列，紧挨着后面的展开箭头 */
 .j-ln {
   flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
   width: 25px;
+  height: var(--j-lh);
   padding-right: 3px;
   text-align: right;
   font-size: calc(11px * var(--font-scale));
@@ -5818,11 +5908,22 @@ button.topic-pop-item.is-active {
   flex: none;
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 6px;
   padding: 8px 8px 6px 10px;
 }
 
+/* 日志的类别页签和筛选框放不下时整组折行（2026-12-28 用户：弹窗和面板窄了别横向溢出）：
+   页签本身太宽时里面的小项也能折到下一行 */
+.log-tools .seg {
+  flex: 0 1 auto;
+  max-width: 100%;
+  flex-wrap: wrap;
+}
+
 .log-tools .inline-filter {
+  flex: 1 1 130px;
+  min-width: 0;
   height: 28px;
   padding: 0 3px 0 8px;
 }
@@ -5842,6 +5943,51 @@ button.topic-pop-item.is-active {
 
 .log-more {
   padding: 4px 6px;
+}
+
+/* 历史日志：加载更早的一页的按钮，靠左放在日志列表最上面 */
+.log-history-more {
+  padding: 2px 6px 6px;
+}
+
+.log-history-more .btn {
+  height: 26px;
+  font-size: calc(12px * var(--font-scale));
+}
+
+/* 消息日志（收到的和发出的消息）：第一行是时间、方向、主题，内容换到下一行（对齐在主题下面）单独占一行。
+   2026-12-29 用户：日志中主题后换行展示一行内容 */
+.log-row.is-msg {
+  display: grid;
+  grid-template-columns: auto auto auto minmax(0, 1fr);
+  column-gap: 5px;
+  row-gap: 1px;
+  align-items: baseline;
+}
+
+.log-row.is-msg .log-topic {
+  max-width: none;
+}
+
+.log-row.is-msg .log-msg-text {
+  grid-column: 1 / -1;
+  min-width: 0;
+  font-family: var(--mono);
+  font-size: calc(11.5px * var(--font-scale));
+  color: var(--fg-1);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.log-row.is-msg .log-text {
+  font-family: var(--mono);
+  font-size: calc(11.5px * var(--font-scale));
+  color: var(--fg-1);
+}
+
+.log-row.is-msg.is-out .log-kind {
+  color: var(--accent);
 }
 
 .log-row {
@@ -6157,37 +6303,6 @@ button.topic-pop-item.is-active {
   color: var(--accent);
 }
 
-/* 详情里行号前面的加入统计按钮：一直显示着，颜色淡一点，不抢内容的戏 */
-.j-stat {
-  flex: none;
-  width: 15px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-}
-
-.j-stat-btn {
-  opacity: 0.85;
-  width: 15px;
-  height: 15px;
-  padding: 0;
-  border: 0;
-  border-radius: 4px;
-  background: transparent;
-  color: var(--fg-2);
-  cursor: pointer;
-}
-
-.j-stat-btn:focus-visible {
-  opacity: 1;
-}
-
-.j-stat-btn:hover {
-  background: var(--accent-soft);
-  color: var(--accent);
-  opacity: 1;
-}
-
 /* 消息列表：主题用强调色、时间靠右、内容用正文色，三段有区分 */
 .msg-topic-cell {
   color: var(--accent);
@@ -6256,6 +6371,115 @@ button.topic-pop-item.is-active {
 .msg-tools-row > .rate {
   margin: 0 2px 0 4px;
 }
+
+/* 消息列表底部固定的操作栏：消息总数、命中条数、“新消息”按钮、“加载更多 / 加载全部”或者“已经到最早了”都水平居中
+   （2026-12-29 用户：底栏内容水平居中）。不随列表滚动、不压在最后一条消息上 */
+.msg-foot {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 4px 6px;
+  min-height: 32px;
+  padding: 4px 8px 5px;
+  border-top: 1px solid var(--line);
+  background: var(--bg);
+}
+
+.msg-foot-count {
+  flex: none;
+  color: var(--fg-1);
+  font-size: calc(11px * var(--font-scale));
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.msg-foot-hit {
+  color: var(--accent);
+}
+
+.msg-foot-loaded {
+  color: var(--fg-2);
+}
+
+.msg-foot-note {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: center;
+  color: var(--fg-2);
+  font-size: calc(11.5px * var(--font-scale));
+}
+
+.msg-foot-more {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.msg-foot-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  height: 22px;
+  padding: 0 8px;
+  border: 1px solid var(--line);
+  border-radius: 11px;
+  background: var(--bg-1);
+  color: var(--fg-1);
+  font: inherit;
+  font-size: calc(11px * var(--font-scale));
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    border-color 0.12s,
+    color 0.12s,
+    background 0.12s;
+}
+
+.msg-foot-btn:hover:not(:disabled) {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.msg-foot-btn:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+/* 底部栏窄的时候（2026-12-29 用户：底部变窄时换行样式需要优化）：
+   总数单独一行靠左，两个翻页按钮另起一行等宽铺满、文字居中；说明文字占满一行靠左、可以换行，不再挤成右边一小条 */
+@container msg-panel (max-width: 340px) {
+  .msg-foot {
+    padding: 4px 8px 6px 10px;
+    row-gap: 5px;
+  }
+
+  .msg-foot-more {
+    flex: 1 1 100%;
+    margin-left: 0;
+    gap: 6px;
+  }
+
+  .msg-foot-btn {
+    flex: 1 1 0;
+    min-width: 0;
+    justify-content: center;
+    padding: 0 6px;
+  }
+
+  .msg-foot-note {
+    flex: 1 1 100%;
+    text-align: center;
+    white-space: normal;
+    line-height: 1.4;
+  }
+}
 /* 收起按钮：红色、固定在工具行的右上角，不跟着折行（2026-12-11 用户） */
 .msg-tools .msg-close {
   position: absolute;
@@ -6284,25 +6508,13 @@ button.topic-pop-item.is-active {
 }
 
 
-/* 工具栏里的“本地保存”：一个开关按钮，后面是文件里存着的条数和占用，最右是清理。这一组不折行 */
+/* 工具栏最右边那一组（原来的“本地保存”开关已合并进日志，只剩“清理”）：不折行 */
 .keep-history {
   flex: none;
   display: inline-flex;
   align-items: center;
   gap: 2px;
   min-width: 0;
-}
-
-.keep-history .keep-stat {
-  color: var(--fg-2);
-  font-size: calc(11.5px * var(--font-scale));
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-}
-
-/* 关着的时候用次要文字色，和开着的强调色区分开 */
-.keep-history .keep-btn.is-off {
-  color: var(--fg-2);
 }
 .mk.hl-blue{background:transparent;color:#60a5fa;font-weight:600}
 :root[data-theme='light'] .mk.hl-blue{background:transparent;color:#1d4ed8}
@@ -6351,18 +6563,21 @@ button.topic-pop-item.is-active {
 }
 
 
-/* 消息列表的斑马纹：比别处的深一点；行铺圆角底色，和面板底色从形状上也分得开（2026-12-13 用户）。
-   斑马纹按消息固定分配的序号算（见 MessageList 的 commitList），不随行的插进挤出翻面。
-   2026-12-15 用户：原来的 7% 太淡、看着没效果，加到 9%；内容块不再自己铺底色，整行都是这一层 */
-.msg-row.is-odd {
-  background: var(--msg-zebra);
-  border-radius: 8px;
-}
-.msg-row.is-odd:hover {
-  background: var(--bg-2);
+/* 消息列表的行间线：不再用斑马纹铺底色，改成每一条消息下面画一条细分隔线（2026-12-29 用户：斑马纹不好做就做成横线隔开）。
+   开关还是设置项 msgZebra，默认开；线画在行的底边上，用绝对定位的伪元素，不占行高，估行高不用改。
+   原来斑马纹按消息固定序号算的奇偶逻辑还留着（is-odd），但不再铺底色 */
+.msg-body.has-row-lines .msg-row::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 1px;
+  background: var(--line);
+  pointer-events: none;
 }
 
-/* 选中的那一行盖过斑马纹，不然单数行被选中时看不出变化 */
+/* 选中的那一行盖过悬停的底色，左侧强调条在行号栏上（见 .msg-row.is-selected .msg-no） */
 .msg-row.is-selected,
 .msg-row.is-selected:hover {
   background: var(--sel);
@@ -6519,7 +6734,8 @@ body[data-splitting] * {
   opacity: 0.7;
 }
 
-.menu[open] .menu-chip {
+.menu[open] .menu-chip,
+.menu.is-open .menu-chip {
   background: var(--bg-3);
   color: var(--fg);
 }
@@ -6709,11 +6925,15 @@ body[data-splitting] * {
   top: 0;
   bottom: 0;
   width: 1px;
+  border-radius: 1px;
   background: var(--guide);
+  /* 和详情的层级线一样淡一点（详情 .j-guides 是 0.62）：缩进线只是辅助，不抢字段名的注意力 */
+  opacity: 0.62;
 }
 
 .frow-guides i.is-group {
   background: var(--accent);
+  opacity: 1;
 }
 
 /* 展开的箭头。没有下级的也占着同样的位置，同一层的字段才对得齐 */
@@ -6744,6 +6964,39 @@ body[data-splitting] * {
 .frow input[type='checkbox'] {
   flex: none;
   margin: 0;
+}
+
+/* 收尾括号行里替代勾选框的空格：宽度和真正的勾选框一致，括号才能和同级键名对齐 */
+.frow-check-lead {
+  flex: none;
+  width: 13px;
+  height: 13px;
+}
+
+/* 一行里的主要内容区：逐行的键值、中文名、类型和项数都在里面，长了跟着行宽自动换行 */
+.frow-line-body {
+  flex: 1 1 auto;
+  min-width: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+/* 同行模式的对象标题：名字、中文名、数组标记和项数放一组，太长时在这一组里折行 */
+.frow-head {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 2px 6px;
+}
+
+.frow-head .frow-name,
+.frow-head .frow-tname {
+  flex: 0 1 auto;
+  min-width: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 /* 键名：只写最后一段，完整的路径在鼠标提示里。不截短（2026-12-11 用户：统计字段不要截断） */
@@ -6810,15 +7063,52 @@ body[data-splitting] * {
 }
 
 /* 逐行展示：照详情“格式化”视图的样子——等宽字体、键名和值按语法着色、对象和数组有开合的括号，
-   只是每行前面多一个勾选框（2026-12-11 用户） */
+   只是每行前面多一个勾选框（2026-12-11 用户）。
+   行高不固定：内容、中文名太长时自动折行（2026-12-28 用户：自动换行和字段缩进一起优化）；
+   展开箭头和勾选框对齐第一行，不随整行高度垂直居中 */
 .frow.is-json {
   font-family: var(--mono);
   font-size: calc(12.5px * var(--font-scale));
+  height: auto;
+  min-height: var(--cell-h);
+  padding-top: 2px;
+  padding-bottom: 2px;
+  align-items: flex-start;
+}
+
+.frow.is-json .frow-line-body {
+  line-height: calc(var(--cell-h) - 4px);
+}
+
+.frow.is-json .frow-twisty {
+  margin-top: calc((var(--cell-h) - 4px - 16px) / 2);
+}
+
+.frow.is-json input[type='checkbox'],
+.frow.is-json .frow-check-lead {
+  margin-top: calc((var(--cell-h) - 4px - 13px) / 2);
+}
+
+.frow-line-body .frow-tname {
+  display: inline;
+  margin-left: 8px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.frow-line-body .stat-types {
+  margin-left: 6px;
+  vertical-align: middle;
+}
+
+.frow-line-body .frow-count {
+  display: inline-flex;
+  align-items: center;
+  vertical-align: middle;
 }
 
 .frow-json {
-  display: inline-flex;
-  align-items: baseline;
+  display: inline;
   min-width: 0;
 }
 
@@ -6831,10 +7121,12 @@ body[data-splitting] * {
 }
 
 .frow-json-val {
-  max-width: 420px;
+  display: inline-block;
+  max-width: min(420px, 100%);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  vertical-align: bottom;
 }
 
 /* 收尾的括号那一行：淡一点，没有勾选框 */
@@ -6851,10 +7143,20 @@ body[data-splitting] * {
   padding-bottom: 3px;
   flex-wrap: wrap;
   row-gap: 2px;
+  align-items: flex-start;
   /* 一个对象一整块淡底色，嵌套的对象在里面再套一层，层级一眼看得出（2026-12-11 用户：同行时缩进效果不清楚） */
   background: var(--zebra);
   border-radius: 8px;
   margin: 2px 8px 2px 0;
+}
+
+/* 同行模式的对象标题长到折行时，箭头和勾选框对齐第一行 */
+.frow.is-flat > .frow-twisty {
+  margin-top: 1px;
+}
+
+.frow.is-flat > input[type='checkbox'] {
+  margin-top: 2px;
 }
 
 .frow-flat {
@@ -6872,17 +7174,25 @@ body[data-splitting] * {
 }
 
 /* 字段块自己的缩进线：画在这一层展开箭头的中心上（行内边距 8 + 箭头半宽 8），
-   和子对象行里代表这一层的那条缩进线接成一条竖线（2026-12-13 用户：同行时缩进线不对） */
+   和子对象行里代表这一层的那条缩进线接成一条竖线（2026-12-13 用户：同行时缩进线不对）。
+   线宽、圆头和透明度跟着 .frow-guides i 一样，接缝处看不出粗细变化 */
 .frow-flat::before {
   content: '';
   position: absolute;
   left: 8px;
   top: 0;
   bottom: 2px;
-  width: 2px;
+  width: 1px;
   border-radius: 1px;
   /* 颜色跟着这一层的层级色（内联给的是 --lv），和缩进线、括号同一套 */
   background: var(--lv, var(--line));
+  opacity: 0.62;
+}
+
+/* 正停在的分组：字段块这一层的线也换成强调色（和上下行里那一条接上） */
+.frow.is-kin .frow-flat::before {
+  background: var(--accent);
+  opacity: 1;
 }
 
 /* 根那一行没有上一级，不缩进也不画线 */
@@ -6897,11 +7207,18 @@ body[data-splitting] * {
 
 .frow-flat-item {
   display: inline-flex;
-  align-items: center;
+  align-items: flex-start;
   gap: 5px;
+  /* 不收缩：一行放不下时整项折到下一行，长名字不会被挤成一列一个字（2026-12-28 用户截图）
+     单这一项本身比一行还长时再由 max-width 限住，在名字 / 中文名里面折行 */
+  flex: 0 0 auto;
   min-width: 0;
   max-width: 100%;
   cursor: pointer;
+}
+
+.frow-flat-item input[type='checkbox'] {
+  margin-top: 2px;
 }
 
 .frow-flat-item.is-on .frow-flat-name {
@@ -6909,9 +7226,18 @@ body[data-splitting] * {
 }
 
 .frow-flat-item .frow-flat-name {
+  flex: 0 1 auto;
+  min-width: 0;
   white-space: normal;
   word-break: break-all;
   cursor: pointer;
+}
+
+.frow-flat-item .frow-tname {
+  flex: 0 1 auto;
+  min-width: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 .frow-flat-item .frow-flat-name:hover {
@@ -7486,4 +7812,144 @@ body[data-splitting] .split-handle::before {
   align-items: center;
   flex-wrap: wrap;
   gap: 8px;
+}
+
+/* ---------- 第七十八轮：弹出层挂到 body、设置页开关对齐、消息行序号、日志精简（2026-12-28 用户） ---------- */
+
+/* 弹出面板改挂到 body 上按窗口坐标定位：消息抽屉很窄时不再被抽屉的 overflow 裁掉。
+   高度放不下时由脚本往上挪；宽度不超出窗口 */
+.popover.popover-fixed {
+  position: fixed;
+  right: auto;
+  bottom: auto;
+  z-index: 300;
+  max-width: calc(100vw - 16px);
+}
+
+/* 设置页里的开关和 FormRow 排在同一套列上：标签在 156px 列，滑块和说明在右侧控件列。
+   switch-text 用 display: contents 把标签和说明拆到两列里 */
+.settings-page:not(.ai-settings) > .switch,
+.settings-page:not(.ai-settings) .form-section > .switch {
+  display: grid;
+  grid-template-columns: 156px minmax(0, 1fr);
+  column-gap: 12px;
+  align-items: start;
+  padding: 5px 0;
+  margin: 1px 0;
+  border-radius: 0;
+}
+
+.settings-page:not(.ai-settings) > .switch:hover,
+.settings-page:not(.ai-settings) .form-section > .switch:hover {
+  background: transparent;
+}
+
+.settings-page:not(.ai-settings) > .switch > .switch-track,
+.settings-page:not(.ai-settings) .form-section > .switch > .switch-track {
+  grid-column: 2;
+  grid-row: 1;
+  justify-self: start;
+  margin-top: 4px;
+}
+
+.settings-page:not(.ai-settings) > .switch > .switch-text,
+.settings-page:not(.ai-settings) .form-section > .switch > .switch-text {
+  display: contents;
+}
+
+.settings-page:not(.ai-settings) > .switch .switch-label,
+.settings-page:not(.ai-settings) .form-section > .switch .switch-label {
+  grid-column: 1;
+  grid-row: 1;
+  padding-top: 5px;
+  color: var(--fg-1);
+  font-weight: 500;
+  line-height: 1.4;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.settings-page:not(.ai-settings) > .switch .switch-hint,
+.settings-page:not(.ai-settings) .form-section > .switch .switch-hint {
+  grid-column: 2;
+  grid-row: 2;
+  max-width: 560px;
+  margin-top: 2px;
+  line-height: 1.5;
+}
+
+/* 设置页里跟在行下面的说明文字和右侧控件列对齐 */
+.settings-page > .settings-note {
+  margin-left: 168px;
+}
+
+/* 消息列表“显示方式”弹出面板：分组更清楚、行内对齐、提示文字不顶着边 */
+.settings-pop .switch-label {
+  font-weight: 500;
+}
+
+.settings-pop .settings-row .msg-lines-select {
+  margin-left: auto;
+}
+
+.settings-pop .popover-sep {
+  height: 1px;
+  margin: 7px 6px;
+  background: var(--line);
+}
+
+.settings-pop .settings-row .btn {
+  width: 100%;
+  justify-content: center;
+}
+
+.settings-pop .settings-row > .muted.small {
+  line-height: 1.5;
+}
+
+/* 消息列表的行号栏样式在上面 .msg-row 旁边的 .msg-no（第六十九轮改成了靠左带底色的行号栏） */
+
+/* 日志页：只列最新日志，行距和缩进收紧，消息行单行省略 */
+.log-tools {
+  padding: 6px 8px 4px 8px;
+}
+
+.log-body {
+  padding: 0 6px 8px 6px;
+}
+
+.log-row {
+  gap: 5px;
+  padding: 1px 4px;
+  line-height: 1.45;
+}
+
+.log-kind {
+  min-width: 26px;
+}
+
+/* 日志页里的保留天数：保留 [7] 天 */
+.log-days {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  white-space: nowrap;
+}
+
+.log-days .input-num {
+  width: 42px;
+  height: 24px;
+  padding: 0 2px 0 5px;
+  text-align: right;
+  font-size: calc(11.5px * var(--font-scale));
+}
+
+.log-days.log-max .input-num {
+  width: 58px;
+}
+
+.log-row.is-msg .log-msg-text {
+  line-height: 1.45;
 }

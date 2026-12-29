@@ -42,11 +42,23 @@ export function RecordPanel({ connId, preset }: Props) {
   const pollMs = useUiInterval(state?.on ? 1000 : 2000)
   const clockMs = useUiInterval(1000)
   const lastPreset = useRef(0)
+  /** 上一次看到的是不是在录制：用来发现“刚刚停下来”并提示文件路径。 */
+  const wasOn = useRef(false)
 
-  /** 收下桌面端报回来的录制状态，并让图标栏上的红点跟着变。 */
+  /** 收下桌面端报回来的录制状态，并让图标栏上的红点跟着变。
+   *  从“正在录制”变成“没在录制”时（手动停止或者录制器自己停下），提示文件存在哪里并给一个打开文件夹的按钮。 */
   const apply = (st: RecordState | null) => {
+    const prev = wasOn.current
+    wasOn.current = !!st?.on
     setState(st)
     markRecording(connId, !!st?.on)
+    if (prev && !st?.on && st?.path) {
+      const text = `录制已结束：${fmtNum(st.messages)} 条，${fmtBytes(st.bytes)}${st.err ? `（${st.err}）` : ''}\n文件：${st.path}`
+      toast(text, st.err ? 'error' : 'info', {
+        label: '打开文件夹',
+        run: () => void svc.ShowRecordFolder(connId).catch((e) => toast(errMsg(e), 'error')),
+      })
+    }
   }
 
   // 面板开着的时候每秒取一次进度；录制器自己停下来（文件到了上限、写盘出错）也是靠这一次发现的
@@ -110,8 +122,8 @@ export function RecordPanel({ connId, preset }: Props) {
   const stop = async () => {
     setBusy(true)
     try {
+      // 停止后的提示（带文件路径和“打开文件夹”）在 apply 里统一弹
       apply(await svc.StopRecord(connId))
-      toast('录制已经停止，文件写好了')
     } catch (e) {
       toast(errMsg(e), 'error')
     } finally {
@@ -276,7 +288,7 @@ export function RecordPanel({ connId, preset }: Props) {
                 </span>
               )}
             </span>
-            <span className="spacer" />
+            {/* 停止紧跟在录了多少后面，和没录制时的“开始录制”在同一个位置（2026-12-28 用户：开始和停止别离太远） */}
             <Button kind="danger" icon="stop" disabled={busy} onClick={() => void stop()}>
               停止
             </Button>

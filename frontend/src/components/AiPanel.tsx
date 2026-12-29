@@ -1225,6 +1225,9 @@ export function AiPanel() {
       panelOpen = false
       activeChat = ''
       clearAiCaches()
+      // 桌面端也把不用的 AI 工具（外部 MCP 的连接和工具清单、技能缓存、读进内存的对话）放掉：
+      // 用的概率小，不常驻内存；下次打开或提问时再重新连上、从文件读回
+      void svc.AIRelease().catch(() => undefined)
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])

@@ -19,13 +19,15 @@ type StoreConfig struct {
 }
 
 // DefaultStoreConfig 返回默认的存储设置。
+// 2026-12-28 用户：每个主题的历史消息数量有点少，可以考虑缓存清理——每主题上限从 2000 提到 10000、
+// 总预算从 10000 条提到 20000 条（字节预算仍 32MB 兜底，旧的仍由超预算淘汰和 MaxTopics 清理）。
 func DefaultStoreConfig() StoreConfig {
 	return StoreConfig{
-		MaxMsgs:     10000,
-		HardMaxMsgs: 30000,
+		MaxMsgs:     20000,
+		HardMaxMsgs: 60000,
 		MaxBytes:    32 << 20,
 		Reserve:     20,
-		PerTopicMax: 2000,
+		PerTopicMax: 10000,
 		MaxPayload:  256 << 10,
 		RecentSize:  2000,
 		MaxTopics:   20000,
@@ -37,6 +39,10 @@ func (c *StoreConfig) Normalize() {
 	d := DefaultStoreConfig()
 	if c.MaxMsgs <= 0 {
 		c.MaxMsgs = d.MaxMsgs
+	}
+	// 硬上限没填时先补默认的硬上限；不能直接按 MaxMsgs*4 算，否则零值配置会得到 80000 而不是默认的 60000
+	if c.HardMaxMsgs <= 0 {
+		c.HardMaxMsgs = d.HardMaxMsgs
 	}
 	if c.HardMaxMsgs < c.MaxMsgs {
 		c.HardMaxMsgs = c.MaxMsgs * 4

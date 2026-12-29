@@ -15,24 +15,27 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode/utf8"
 )
 
-// historyLine 是历史文件里一条消息的 JSON 记录。载荷用 Base64 存。
+// historyLine 是历史文件里一条消息的 JSON 记录。载荷按明文存（encoding 为 json 时是原样的 JSON 值、为 utf8 时是文本），
+// 二进制内容用 Base64 存（encoding 为 base64）；旧版本写的行没有 encoding，载荷一律是 Base64 字符串。
 type historyLine struct {
-	Seq       uint64    `json:"seq"`
-	Topic     string    `json:"topic"`
-	Key       string    `json:"key,omitempty"`
-	RecvAt    time.Time `json:"recvAt"`
-	QoS       byte      `json:"qos,omitempty"`
-	Retain    bool      `json:"retain,omitempty"`
-	Size      int       `json:"size"` // 载荷的原始字节数（可能比 Payload 大：超长的载荷只保留前一段）
-	Payload   string    `json:"payload"`
-	Truncated bool      `json:"truncated,omitempty"`
-	Binary    bool      `json:"binary,omitempty"`
-	Out       bool      `json:"out,omitempty"`
-	Format    string    `json:"format,omitempty"`
-	Preview   string    `json:"preview,omitempty"`
-	Trans     string    `json:"trans,omitempty"`
+	Seq       uint64          `json:"seq"`
+	Topic     string          `json:"topic"`
+	Key       string          `json:"key,omitempty"`
+	RecvAt    time.Time       `json:"recvAt"`
+	QoS       byte            `json:"qos,omitempty"`
+	Retain    bool            `json:"retain,omitempty"`
+	Size      int             `json:"size"` // 载荷的原始字节数（可能比 Payload 大：超长的载荷只保留前一段）
+	Encoding  string          `json:"encoding,omitempty"`
+	Payload   json.RawMessage `json:"payload"`
+	Truncated bool            `json:"truncated,omitempty"`
+	Binary    bool            `json:"binary,omitempty"`
+	Out       bool            `json:"out,omitempty"`
+	Format    string          `json:"format,omitempty"`
+	Preview   string          `json:"preview,omitempty"`
+	Trans     string          `json:"trans,omitempty"`
 }
 
 // HistoryStats 是一个历史文件的占用情况。
@@ -178,22 +181,36 @@ func (h *HistoryStore) writeOne(st *Stored) {
 	line := historyLine{
 		Seq: st.Seq, Topic: st.Topic, Key: st.Key, RecvAt: st.RecvAt,
 		QoS: st.QoS, Retain: st.Retain, Size: st.Size,
-		Payload:   encodePayload(st.Payload),
 		Truncated: st.Truncated, Binary: st.Binary, Out: st.Out,
 		Format: st.Format, Preview: Preview(st.Payload), Trans: st.Trans,
 	}
-	buf, err := json.Marshal(line)
+	line.Encoding, line.Payload = encodePayload(st.Payload)
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	// 不把 <、>、& 转成转义序列，历史文件里的内容保持原样可读
+	enc.SetEscapeHTML(false)
+	err := enc.Encode(line)
+	buf2 := buf.Bytes()
+	if err != nil {
+		buf2 = nil
+	} else {
+		buf2 = bytes.TrimRight(buf2, "\n")
+	}
 	if err == nil {
-		_, err = h.w.Write(buf)
+		_, err = h.w.Write(buf2)
 		if err == nil {
 			err = h.w.WriteByte('\n')
 		}
+	}
+	var bufLen int
+	if buf2 != nil {
+		bufLen = len(buf2) + 1
 	}
 	if err != nil {
 		h.failLocked()
 		return
 	}
-	h.size += int64(len(buf) + 1)
+	h.size += int64(bufLen)
 	h.count++
 	// 到了上限：只留最新的一半，最旧的一半丢掉。消息量大的连接才轮转，一般的连接到不了上限
 	if h.size >= h.max {
@@ -320,7 +337,7 @@ func LoadFile(path string) ([]Stored, int, error) {
 		out = append(out, Stored{
 			Seq: l.Seq, Topic: l.Topic, Key: l.Key, RecvAt: l.RecvAt,
 			QoS: l.QoS, Retain: l.Retain, Size: l.Size,
-			Payload:   decodePayload(l.Payload),
+			Payload:   decodePayload(l.Encoding, l.Payload),
 			Truncated: l.Truncated, Binary: l.Binary, Out: l.Out,
 			Format: l.Format, Trans: l.Trans,
 		})
@@ -407,22 +424,48 @@ func DeleteFile(path string) {
 	_ = os.Remove(path)
 }
 
-// encodePayload 把载荷编码成 Base64 存进文件。
-func encodePayload(b []byte) string {
+// encodePayload 把载荷写进历史文件的 payload 字段：合法 JSON 按原样的 JSON 值嵌入，其它文本按字符串存（都是明文），
+// 二进制内容用 Base64 字符串。返回的 encoding 是 json、utf8 或 base64。
+func encodePayload(b []byte) (encoding string, payload json.RawMessage) {
 	if len(b) == 0 {
-		return ""
+		return "utf8", jsonString("")
 	}
-	return base64.StdEncoding.EncodeToString(b)
+	if utf8.Valid(b) && !IsBinary(b) {
+		if json.Valid(b) {
+			return "json", json.RawMessage(append([]byte(nil), b...))
+		}
+		return "utf8", jsonString(string(b))
+	}
+	return "base64", jsonString(base64.StdEncoding.EncodeToString(b))
 }
 
-// decodePayload 把文件里的 Base64 载荷还原。编码坏了时尽力解码，解不出的部分丢弃。
-func decodePayload(s string) []byte {
-	if s == "" {
+// decodePayload 把文件里的载荷还原成字节。encoding 为 json 的原样取回；utf8 的是一个 JSON 字符串，取它的文字；
+// base64 的以及旧版本没写 encoding 的行（当时一律 Base64 字符串）按 Base64 解码。编码坏了时尽力解码，解不出的部分丢弃。
+func decodePayload(encoding string, raw json.RawMessage) []byte {
+	if len(raw) == 0 {
 		return nil
 	}
-	out, err := base64.StdEncoding.DecodeString(s)
-	if err != nil {
+	switch encoding {
+	case "json":
+		return append([]byte(nil), raw...)
+	case "utf8":
+		var s string
+		if json.Unmarshal(raw, &s) != nil {
+			return nil
+		}
+		return []byte(s)
+	default:
+		var s string
+		if json.Unmarshal(raw, &s) != nil {
+			return nil
+		}
+		if s == "" {
+			return nil
+		}
+		out, err := base64.StdEncoding.DecodeString(s)
+		if err != nil {
+			return out
+		}
 		return out
 	}
-	return out
 }

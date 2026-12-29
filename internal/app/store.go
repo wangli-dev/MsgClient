@@ -34,6 +34,24 @@ type fileData struct {
 	// LocalSaveOff 是不是已经做过“本地保存默认关闭”的迁移：2 是做过。旧版本里这个功能默认开着，连接存下来的都是“开”，
 	// 分不清哪些是用户自己打开的；升级后第一次启动把所有连接的开关清掉（按关着算），需要的再手动打开
 	LocalSaveOff int `json:"localSaveOff,omitempty"`
+	// StoreRev 历史消息存储默认值的迁移版本：1 是已把旧的每主题 2000 条、总量 10000/30000 条升到新默认值
+	StoreRev int `json:"storeRev,omitempty"`
+	// LastSession 上次关闭程序时打开的连接页签（连接编号和每个页签选中的主题）：重新打开程序时提示要不要恢复
+	LastSession *ResumeState `json:"lastSession,omitempty"`
+}
+
+// upgradeStoreDefaults 把配置里还写着旧默认值的存储预算升到现在的默认值（2026-12-28 用户：每主题历史消息太少）。
+// 只改恰好等于旧默认值的那几项，用户自己调过的数值保持不动；零值交给 Normalize 补新默认值。
+func upgradeStoreDefaults(c *core.StoreConfig) {
+	if c.MaxMsgs == 10000 {
+		c.MaxMsgs = 20000
+	}
+	if c.HardMaxMsgs == 30000 {
+		c.HardMaxMsgs = 60000
+	}
+	if c.PerTopicMax == 2000 {
+		c.PerTopicMax = 10000
+	}
 }
 
 // settingsV1 是第四轮之前的设置里和主题树统计有关的项，只用来把旧配置迁移过来。
@@ -190,6 +208,20 @@ func normalizeSettings(st *Settings) {
 	if st.Density != "compact" {
 		st.Density = "cozy"
 	}
+	// 日志保留天数：没填或者不合法的按默认 7 天，最大一年
+	if st.LogDays <= 0 {
+		st.LogDays = defaultLogDays
+	}
+	if st.LogDays > maxLogDays {
+		st.LogDays = maxLogDays
+	}
+	// 日志总大小上限（MB）：0 表示不限，最大 100GB
+	if st.LogMaxMB < 0 {
+		st.LogMaxMB = 0
+	}
+	if st.LogMaxMB > maxLogMaxMB {
+		st.LogMaxMB = maxLogMaxMB
+	}
 	// 界面字体：认识的几种预设直接给完整的字体族；其它值当作用户自己填的字体名（引号包起来交给浏览器）。空串是系统默认
 	switch st.UiFont {
 	case "", "default", "yahei", "simhei", "kai":
@@ -340,7 +372,7 @@ func OpenStore(dir string) (*Store, error) {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return nil, fmt.Errorf("创建数据目录失败: %w", err)
 	}
-	s := &Store{path: filepath.Join(dir, configFile), data: fileData{Version: configVersion, Settings: DefaultSettings(), LocalSaveOff: 2}, passwords: map[string]string{}}
+	s := &Store{path: filepath.Join(dir, configFile), data: fileData{Version: configVersion, Settings: DefaultSettings(), LocalSaveOff: 2, StoreRev: 1}, passwords: map[string]string{}}
 	// 探测钥匙串。返回 ErrNotFound 说明钥匙串在、只是没有这个条目，可用；别的错误多半是
 	// 没有桌面环境（没有 secrets 服务），密码改存 passwords.json，不然命令行录制没法保存密码
 	s.keyringOK = isKeyringAvailable()
@@ -367,6 +399,16 @@ func OpenStore(dir string) (*Store, error) {
 	} else {
 		migrateSettings(raw, &data.Settings)
 	}
+	needSave := false
+	if data.StoreRev < 1 {
+		// 旧配置里的存储预算还写着旧默认值：一次性升到新默认值并记下来
+		upgradeStoreDefaults(&data.Settings.Store)
+		for i := range data.Connections {
+			upgradeStoreDefaults(&data.Connections[i].Store)
+		}
+		data.StoreRev = 1
+		needSave = true
+	}
 	normalizeSettings(&data.Settings)
 	for i := range data.Connections {
 		normalize(&data.Connections[i])
@@ -377,6 +419,9 @@ func OpenStore(dir string) (*Store, error) {
 		for i := range data.Connections {
 			data.Connections[i].KeepHistory = nil
 		}
+		needSave = true
+	}
+	if needSave {
 		s.data = data
 		s.mu.Lock()
 		err := s.saveLocked()
@@ -638,6 +683,36 @@ func (s *Store) SetGroup(id, name string) error {
 		}
 	}
 	return fmt.Errorf("连接不存在")
+}
+
+// SetLastSession 把上次关闭时的会话现场写进配置（落盘）。没有页签时清掉这一项。
+// state 已经按还存在的连接过滤过；调用方传进来的 SavedAt 会原样保留。
+func (s *Store) SetLastSession(state ResumeState) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if len(state.Tabs) == 0 {
+		if s.data.LastSession == nil {
+			return nil
+		}
+		s.data.LastSession = nil
+		return s.saveLocked()
+	}
+	cp := state
+	cp.Tabs = append([]ResumeTab(nil), state.Tabs...)
+	s.data.LastSession = &cp
+	return s.saveLocked()
+}
+
+// LastSession 返回上次关闭时落盘的会话现场；没记过时返回零值。调用方拿到的是一份副本。
+func (s *Store) LastSession() ResumeState {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.data.LastSession == nil || len(s.data.LastSession.Tabs) == 0 {
+		return ResumeState{}
+	}
+	st := *s.data.LastSession
+	st.Tabs = append([]ResumeTab(nil), st.Tabs...)
+	return st
 }
 
 // Settings 返回当前的全局设置。

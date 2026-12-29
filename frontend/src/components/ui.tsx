@@ -1,5 +1,6 @@
 // 几个通用的小控件。
 import { Component, Children, isValidElement, useEffect, useLayoutEffect, useRef, useState, type ButtonHTMLAttributes, type CSSProperties, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react'
+import { createPortal } from 'react-dom'
 import { clamp, svc } from '../api'
 import { Icon } from './Icon'
 
@@ -705,31 +706,74 @@ export function SegTabs<T extends string>({
  * children 是菜单项。chip 为真时触发按钮做成胶囊的样子（和会话工具栏上“本地保存”那种一致），后面带一个向下的小箭头。
  * 点了菜单项或者点了菜单外面，菜单就收起。 */
 export function Menu({ icon, label, title, chip = false, children }: { icon?: string; label?: string; title?: string; chip?: boolean; children: ReactNode }) {
-  const ref = useRef<HTMLDetailsElement>(null)
-
-  useEffect(() => {
-    const close = (e: MouseEvent) => {
-      if (ref.current && !ref.current.contains(e.target as Node)) ref.current.open = false
+  const [open, setOpen] = useState(false)
+  const ref = useRef<HTMLDivElement>(null)
+  const panelRef = useRef<HTMLDivElement>(null)
+  // 菜单也挂到 body 上、按窗口坐标定位（2026-12-29 用户：消息抽屉窄时方向菜单被抽屉的 overflow 裁掉，只剩一个空框）
+  const [pos, setPos] = useState<{ left: number; top: number } | null>(null)
+  useDismiss(ref, open, () => setOpen(false), panelRef)
+  useLayoutEffect(() => {
+    if (!open) {
+      setPos(null)
+      return
     }
-    document.addEventListener('mousedown', close)
-    return () => document.removeEventListener('mousedown', close)
-  }, [])
-
+    const place = () => {
+      const anchorEl = ref.current
+      const el = panelRef.current
+      if (!anchorEl || !el) return
+      const ar = anchorEl.getBoundingClientRect()
+      const pr = el.getBoundingClientRect()
+      const m = 8
+      // 默认和按钮右边对齐、放在按钮下面；下面放不下就翻到按钮上面，左右都限制在窗口里
+      let left = ar.right - pr.width
+      let top = ar.bottom + 4
+      if (top + pr.height > window.innerHeight - m) {
+        if (ar.top - pr.height - 4 >= m) top = ar.top - pr.height - 4
+        else top = Math.max(m, window.innerHeight - m - pr.height)
+      }
+      if (left + pr.width > window.innerWidth - m) left = window.innerWidth - m - pr.width
+      if (left < m) left = m
+      setPos((old) => {
+        const next = { left: Math.round(left), top: Math.round(top) }
+        return old && old.left === next.left && old.top === next.top ? old : next
+      })
+    }
+    place()
+    window.addEventListener('resize', place)
+    window.addEventListener('scroll', place, true)
+    return () => {
+      window.removeEventListener('resize', place)
+      window.removeEventListener('scroll', place, true)
+    }
+  }, [open])
   return (
-    <details
-      ref={ref}
-      className={'menu' + (label ? '' : ' icon-only')}
-      onClick={(e) => {
-        if ((e.target as HTMLElement).closest('.menu-pop') && ref.current) ref.current.open = false
-      }}
-    >
-      <summary className={chip ? 'chip-btn menu-chip' : 'btn' + (label ? '' : ' icon-btn')} role="button" title={title} onMouseDown={(e) => e.preventDefault()}>
+    <div ref={ref} className={'menu' + (label ? '' : ' icon-only') + (open ? ' is-open' : '')}>
+      <button
+        type="button"
+        data-pop-toggle
+        className={chip ? 'chip-btn menu-chip' : 'btn' + (label ? '' : ' icon-btn')}
+        title={title}
+        onClick={() => setOpen((o) => !o)}
+      >
         {icon && <Icon name={icon} size={14} />}
         {label}
         {chip && <Icon name="chevronDown" size={11} />}
-      </summary>
-      <div className="menu-pop">{children}</div>
-    </details>
+      </button>
+      {open &&
+        createPortal(
+          <div
+            ref={panelRef}
+            className="menu-pop menu-pop-fixed"
+            style={{ left: pos?.left ?? 0, top: pos?.top ?? 0, visibility: pos ? 'visible' : 'hidden' }}
+            onClick={(e) => {
+              if ((e.target as HTMLElement).closest('.menu-pop')) setOpen(false)
+            }}
+          >
+            {children}
+          </div>,
+          document.body,
+        )}
+    </div>
   )
 }
 
@@ -978,15 +1022,17 @@ export function HoverCard({ anchor, placement = 'right', onClose, onKeep, width 
   )
 }
 
-/** useDismiss 在点到 ref 以外的地方、或者按 Esc 时调用 onClose。open 为 false 时什么都不做。 */
-export function useDismiss(ref: React.RefObject<HTMLElement>, open: boolean, onClose: () => void) {
+/** useDismiss 在点到 ref 以外的地方、或者按 Esc 时调用 onClose。open 为 false 时什么都不做。
+ * extra 是另一个也算“里面”的元素（弹出面板挂到 body 上之后不在 ref 里）。 */
+export function useDismiss(ref: React.RefObject<HTMLElement>, open: boolean, onClose: () => void, extra?: React.RefObject<HTMLElement>) {
   useEffect(() => {
     if (!open) return
     const down = (e: MouseEvent) => {
       const t = e.target as HTMLElement
       // 触发弹出层的按钮自己不算，否则点一下按钮会先关再开
       if (t.closest('[data-pop-toggle]')) return
-      if (ref.current && !ref.current.contains(t)) onClose()
+      const inside = !!(ref.current?.contains(t) || extra?.current?.contains(t))
+      if (!inside) onClose()
     }
     const key = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onClose()
@@ -997,7 +1043,7 @@ export function useDismiss(ref: React.RefObject<HTMLElement>, open: boolean, onC
       document.removeEventListener('mousedown', down)
       document.removeEventListener('keydown', key)
     }
-  }, [ref, open, onClose])
+  }, [ref, extra, open, onClose])
 }
 
 /** Switch 是一个开关：左边是滑块，右边是名称和一句说明。checked 是当前状态，onChange 在切换时调用。 */
@@ -1023,7 +1069,7 @@ export function Switch({
         <span className="switch-thumb" />
       </span>
       <span className="switch-text">
-        {label}
+        <span className="switch-label">{label}</span>
         {hint && <span className="switch-hint">{hint}</span>}
       </span>
     </label>
@@ -1063,8 +1109,9 @@ export function Popover({
   const [open, setOpen] = useState(false)
   const ref = useRef<HTMLDivElement>(null)
   const panelRef = useRef<HTMLDivElement>(null)
-  // 面板贴着按钮，靠近窗口下边或者右边时会被裁掉：量一下位置，往里挪到看得见的地方
-  const [shift, setShift] = useState({ x: 0, y: 0 })
+  // 面板挂到 body 上、按窗口坐标定位（2026-12-28 用户：消息抽屉很窄时，面板被抽屉的 overflow 裁掉只剩一小条）。
+  // 面板量出来之前先藏着，量完放到不超出窗口的位置；窗口缩放、滚动时重算
+  const [pos, setPos] = useState<{ left: number; top: number } | null>(null)
   // 打开、关上的变化告诉外面。第一次渲染不算
   const notify = useRef(onOpenChange)
   notify.current = onOpenChange
@@ -1076,24 +1123,56 @@ export function Popover({
     }
     notify.current?.(open)
   }, [open])
-  useDismiss(ref, open, () => setOpen(false))
+  useDismiss(ref, open, () => setOpen(false), panelRef)
   useLayoutEffect(() => {
     if (!open) {
-      setShift({ x: 0, y: 0 })
+      setPos(null)
       return
     }
-    const el = panelRef.current
-    if (!el) return
-    const r = el.getBoundingClientRect()
-    const m = 8
-    let dx = 0
-    let dy = 0
-    if (r.bottom > window.innerHeight - m) dy = window.innerHeight - m - r.bottom
-    if (r.top + dy < m) dy = m - r.top
-    if (r.right > window.innerWidth - m) dx = window.innerWidth - m - r.right
-    if (r.left + dx < m) dx = m - r.left
-    setShift({ x: dx, y: dy })
-  }, [open])
+    const place = () => {
+      const anchorEl = ref.current
+      const el = panelRef.current
+      if (!anchorEl || !el) return
+      const pr = el.getBoundingClientRect()
+      const w = pr.width
+      const h = pr.height
+      const m = 8
+      const ar = anchorEl.getBoundingClientRect()
+      let left = 0
+      let top = 0
+      if (inset) {
+        // 面板挂在工具栏下面，但横向跟着触发按钮走（2026-12-29 用户：消息列表显示内容弹出框位置调整一下）：
+        // 按钮在面板左边时面板也靠左放在按钮下面，不再整个贴到面板右边
+        const host = anchorEl.closest('.detail-tools, .msg-tools, .drawer-head') as HTMLElement | null
+        const hr = (host ?? anchorEl).getBoundingClientRect()
+        top = hr.bottom + 2
+      } else {
+        top = ar.bottom + 6
+      }
+      // 默认右对齐按钮；右对齐会超出窗口或靠到窗口外时，先试左对齐按钮，再不行就夹进窗口
+      left = right ? ar.right - w : ar.left
+      if (left < m || left + w > window.innerWidth - m) {
+        const leftAligned = ar.left
+        const rightAligned = ar.right - w
+        if (leftAligned >= m && leftAligned + w <= window.innerWidth - m) left = leftAligned
+        else if (rightAligned >= m && rightAligned + w <= window.innerWidth - m) left = rightAligned
+        else left = Math.max(m, Math.min(window.innerWidth - m - w, leftAligned))
+      }
+      if (top + h > window.innerHeight - m) top = window.innerHeight - m - h
+      if (top < m) top = m
+      setPos((old) => {
+        const next = { left: Math.round(left), top: Math.round(top) }
+        return old && old.left === next.left && old.top === next.top ? old : next
+      })
+    }
+    place()
+    window.addEventListener('resize', place)
+    window.addEventListener('scroll', place, true)
+    return () => {
+      window.removeEventListener('resize', place)
+      window.removeEventListener('scroll', place, true)
+    }
+  }, [open, inset, right, width])
   return (
     <div className={'anchor' + (right && !inset ? ' pop-right' : '') + (inset ? ' pop-inset' : '')} ref={ref}>
       <button type="button" data-pop-toggle className={'btn' + (active ? ' is-active' : '') + (label ? '' : ' icon-btn') + (strong ? ' tool-strong' : '')} title={title} onClick={() => setOpen((o) => !o)}>
@@ -1101,11 +1180,17 @@ export function Popover({
         {label}
         {label && <Icon name="chevronDown" size={12} />}
       </button>
-      {open && (
-        <div ref={panelRef} className="popover settings-pop" style={{ ...(width ? { width } : {}), transform: `translate(${shift.x}px, ${shift.y}px)` }}>
-          {children}
-        </div>
-      )}
+      {open &&
+        createPortal(
+          <div
+            ref={panelRef}
+            className="popover settings-pop popover-fixed"
+            style={{ ...(width ? { width } : {}), left: pos?.left ?? 0, top: pos?.top ?? 0, visibility: pos ? 'visible' : 'hidden' }}
+          >
+            {children}
+          </div>,
+          document.body,
+        )}
     </div>
   )
 }

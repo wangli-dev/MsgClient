@@ -915,6 +915,30 @@ export interface DataDirs {
 }
 
 /**
+ * DataUsage 是数据目录占用的空间统计（设置 → 数据目录页显示，2026-12-29 用户：希望看到数据目录的占用大小）。
+ */
+export interface DataUsage {
+    "root": string;
+    "total": number;
+    "items": DataUsageItem[] | null;
+
+    /**
+     * 统计时刻（毫秒时间戳）
+     */
+    "at": number;
+}
+
+/**
+ * DataUsageItem 是数据目录里一个顶层项目占的空间。
+ */
+export interface DataUsageItem {
+    "name": string;
+    "path": string;
+    "size": number;
+    "isDir": boolean;
+}
+
+/**
  * ExplorerConnection 是从 MQTT Explorer 的配置里读到的一个连接，用来显示在导入窗口里。
  * 密码不会发给界面，只告诉界面有没有。
  */
@@ -1241,9 +1265,19 @@ export interface LogEntry {
     "text": string;
 
     /**
-     * 和哪个主题有关，只有订阅、发布的记录才有
+     * 和哪个主题有关，只有订阅、发布、消息的记录才有
      */
     "topic"?: string;
+
+    /**
+     * 消息的方向：in 是收到的，out 是本程序发出的；只有消息日志有
+     */
+    "dir"?: string;
+
+    /**
+     * 消息内容的字节数；只有消息日志有
+     */
+    "size"?: number;
 }
 
 /**
@@ -1252,6 +1286,11 @@ export interface LogEntry {
 export interface LogPage {
     "items": LogEntry[] | null;
     "total": number;
+
+    /**
+     * 从盘上读历史日志时：还有更早的没有返回
+     */
+    "more"?: boolean;
 }
 
 /**
@@ -2281,6 +2320,16 @@ export interface Settings {
      * 界面上点了“忽略此版本”记下的版本号，这个版本不再提示；出了更新的版本会重新提示
      */
     "updateSkip": string;
+
+    /**
+     * 日志保留最近多少天（默认 7）：操作日志和收发消息日志按天存在数据目录的 logs 里，更早的自动删掉（2026-12-28 用户）
+     */
+    "logDays": number;
+
+    /**
+     * 日志总大小上限（MB，0 表示不限）：超过后从最旧的日志文件开始删（2026-12-29 用户：日志要支持天数和总大小上限）
+     */
+    "logMaxMB": number;
 }
 
 /**

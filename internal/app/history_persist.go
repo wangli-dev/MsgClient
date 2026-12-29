@@ -310,6 +310,24 @@ func (a *App) ClearAllSessionHistory() (HistoryTotals, error) {
 	return total, nil
 }
 
+// ShowHistoryFolder 在系统的文件管理器里打开一条连接的本地历史文件所在的文件夹（文件存在时顺手选中它）。
+func (a *App) ShowHistoryFolder(id string) error {
+	if _, ok := a.store.Get(id); !ok {
+		return fmt.Errorf("连接不存在")
+	}
+	if a.host == nil {
+		return nil
+	}
+	path := a.historyPath(id)
+	if _, err := os.Stat(path); err == nil {
+		return a.host.ShowInFolder(path)
+	}
+	if err := os.MkdirAll(a.historyDir(), 0o755); err != nil {
+		return fmt.Errorf("创建历史保存目录失败: %w", err)
+	}
+	return a.host.ShowInFolder(a.historyDir())
+}
+
 // removeHistoryFile 删除一条连接的历史文件（删连接时用）。
 func (a *App) removeHistoryFile(id string) {
 	core.DeleteFile(a.historyPath(id))

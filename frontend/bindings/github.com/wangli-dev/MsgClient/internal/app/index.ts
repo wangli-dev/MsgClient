@@ -38,6 +38,8 @@ export type {
     ConfigImportResult,
     Connection,
     DataDirs,
+    DataUsage,
+    DataUsageItem,
     ExplorerConnection,
     ExplorerImportResult,
     ExportRequest,

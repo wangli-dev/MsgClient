@@ -29,10 +29,11 @@ type Pipeline struct {
 	tree     *Tree
 	store    *Store
 	filter   atomic.Pointer[compiledFilter]
-	ratesOn  atomic.Bool                  // 是否计算各主题的频率；关着时每秒不去扫活跃的节点
-	trans    atomic.Pointer[Translator]   // 字段翻译规则；没有规则时不算，不解析载荷
-	recorder atomic.Pointer[Recorder]     // 消息录制器，没在录制时为空
-	history  atomic.Pointer[HistoryStore] // 历史保存器：把收到的消息追加写进本地文件，没开时为空
+	ratesOn  atomic.Bool                                             // 是否计算各主题的频率；关着时每秒不去扫活跃的节点
+	trans    atomic.Pointer[Translator]                              // 字段翻译规则；没有规则时不算，不解析载荷
+	recorder atomic.Pointer[Recorder]                                // 消息录制器，没在录制时为空
+	history  atomic.Pointer[HistoryStore]                            // 历史保存器：把收到的消息追加写进本地文件，没开时为空
+	msgLog   func(env *Envelope, seq uint64, preview, format string) // 每条通过采集过滤的消息记日志用；为空不记（在 Start 之前设）
 
 	mu        sync.RWMutex
 	received  atomic.Uint64
@@ -72,6 +73,11 @@ func (p *Pipeline) Push(env *Envelope) bool {
 		p.queueDrop.Add(1)
 		return false
 	}
+}
+
+// SetMsgLog 设置每条通过采集过滤的消息的回调，参数是消息、历史流水号和缩略内容。要在 Start 之前调用。
+func (p *Pipeline) SetMsgLog(fn func(env *Envelope, seq uint64, preview, format string)) {
+	p.msgLog = fn
 }
 
 // Start 启动后台协程，开始处理队列里的消息。
@@ -160,6 +166,10 @@ func (p *Pipeline) process(env *Envelope) {
 		if st := p.store.Get(seq); st != nil {
 			h.Offer(st)
 		}
+	}
+	// 记一条消息日志（日志页里能看历史消息）：回调里只做内存追加和非阻塞入队，不等写盘
+	if p.msgLog != nil {
+		p.msgLog(env, seq, preview, format)
 	}
 }
 

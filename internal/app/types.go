@@ -295,6 +295,8 @@ type Settings struct {
 	Palette      string         `json:"palette"`      // 配色主题：只换强调色和主题树的层级色，底色、文字色不变。blue 靛蓝（默认）、teal 青碧、violet 紫罗兰、green 松绿
 	AutoUpdate   *bool          `json:"autoUpdate"`   // 启动后和之后每隔几小时自动检查新版本，有新版本时在右上角提示。没设置过是开
 	UpdateSkip   string         `json:"updateSkip"`   // 界面上点了“忽略此版本”记下的版本号，这个版本不再提示；出了更新的版本会重新提示
+	LogDays      int            `json:"logDays"`      // 日志保留最近多少天（默认 7）：操作日志和收发消息日志按天存在数据目录的 logs 里，更早的自动删掉（2026-12-28 用户）
+	LogMaxMB     int            `json:"logMaxMB"`     // 日志总大小上限（MB，0 表示不限）：超过后从最旧的日志文件开始删（2026-12-29 用户：日志要支持天数和总大小上限）
 }
 
 // MsgFieldRule 是消息列表里“内容里的字段”的一条过滤规则：mode 是 pick 时只显示 Paths 里的字段，hide 时把它们去掉。
@@ -355,6 +357,7 @@ func DefaultSettings() Settings {
 		Highlights: []Highlight{},
 		Density:    "cozy",
 		Palette:    "blue",
+		LogDays:    defaultLogDays,
 	}
 }
 

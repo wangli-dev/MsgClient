@@ -9,7 +9,7 @@ import { b64ToBytes, bytesToB64, clamp, svc } from '../api'
 import { decodeText, diffLines, fmtDateTime, fmtTimestampValue, hexDump, prettyJson, tryJson, type DiffLine } from '../format'
 import { useStore } from '../store'
 import { useTree } from '../tree'
-import type { Highlight, MessageDetail as MessageDetailModel, MessageInfo, NodeInfo, TopicSpec, TransField } from '../types'
+import { HIGHLIGHT_COLORS, type Highlight, type MessageDetail as MessageDetailModel, type MessageInfo, type NodeInfo, type TopicSpec, type TransField } from '../types'
 import { TopicPath } from './bits'
 import { Icon } from './Icon'
 import { HighlightRules } from './HighlightRules'
@@ -29,6 +29,8 @@ const DEPTH_MAX = 12
 const MAX_ITEMS = 300
 /** 格式化视图里一次最多画这么多行。再多的内容只列出前面这些，把展开层数调小一点就都列出来了。 */
 const MAX_ROWS = 6000
+/** 着色高亮最多配多少条，和桌面端、HighlightRules 里的上限一致。 */
+const MAX_HIGHLIGHTS = 50
 
 /** 翻译页签里左栏占的宽度比例记在本机的这个名字下面（拖中间的分隔条会改它）。 */
 const SPLIT_KEY = 'msgclient.detailSplit'
@@ -55,7 +57,7 @@ interface Props {
   pinnedSeq: number
   /** 是不是暂停了刷新：暂停时来了新消息也不换。 */
   paused: boolean
-  /** 用户点了“跟随最新 / 已暂停”。 */
+  /** 用户点了“暂停刷新 / 继续刷新”。 */
   onTogglePause: () => void
   onUnpin: () => void
   /** 用户要把这条消息的主题和内容填进发布抽屉。 */
@@ -86,7 +88,7 @@ export function MessageDetail({ connId, node, latest, pinnedSeq, paused, onToggl
   const [pinned, setPinned] = useState<{ info: MessageInfo; bytes: Uint8Array } | null>(null)
   const [pinnedMissing, setPinnedMissing] = useState(false)
   const [prevBytes, setPrevBytes] = useState<Uint8Array | null>(null)
-  const [menu, setMenu] = useState<{ x: number; y: number; path: string; value: string } | null>(null)
+  const [menu, setMenu] = useState<{ x: number; y: number; path: string; value: string; hlText: string } | null>(null)
   // 内容树的展开状态：auto 按层数设置来，all 全部展开，none 全部收起；force 是用户单独折起或者展开过的键
   const [mode, setMode] = useState<'auto' | 'all' | 'none'>('auto')
   const [force, setForce] = useState<Map<string, boolean>>(() => new Map())
@@ -250,8 +252,57 @@ export function MessageDetail({ connId, node, latest, pinnedSeq, paused, onToggl
   }, [view, tree, text, diff, find, rules])
 
   // 翻译栏的各行：和原始栏同一批行，键名换成规范里的中文名、值换成含义，没翻译的照原样
-  // 对比翻译（分栏的右栏）和实时翻译（格式化视图每行后面的注释）用的是同一份逐行翻译
-  const trans = useMemo(() => ((view === 'trans' || (view === 'pretty' && transOn)) && tree ? buildTrans(tree.rows, spec?.fields ?? null, find) : null), [view, tree, spec, find, transOn])
+  // 对比翻译（分栏的右栏）和实时翻译（格式化视图每行后面的注释）用的是同一份逐行翻译。
+  // 翻译放到内容画出来以后再算、分小片推进：先显示原文（新消息来了立刻替换），再一行一行把翻译补上，
+  // 不一次算完整个内容把界面卡住；算到一半换了消息、规范或查找词，旧结果马上作废，定时器和数组一并丢掉
+  //（2026-12-29 用户：翻译等展示完再翻译、新消息直接替换、注意内存）。
+  const transWanted = !!tree && (view === 'trans' || (view === 'pretty' && transOn))
+  const transFields = spec?.fields ?? null
+  const transRows = tree?.rows
+  const [transOut, setTransOut] = useState<TransOut | null>(null)
+  useEffect(() => {
+    if (!transWanted || !transRows) {
+      setTransOut(null)
+      return
+    }
+    // 旧消息的翻译结果马上放开（新消息先显示原文，翻译算好了再补上），内存不替旧内容留着
+    setTransOut((prev) => (prev ? null : prev))
+    const out: TransOut = { src: transRows, fields: transFields, find, rows: [], matches: [], done: false }
+    let i = 0
+    let timer = 0
+    let cancelled = false
+    // 每片最多算这么多行，算完就刷一次界面再让出主线程：翻译一行一行补上来，
+    // 不把整棵树攒到最后一次重画（大消息一次重画几千行会把界面卡住，新消息也得等它画完才能换上）
+    const SLICE = 150
+    const step = () => {
+      if (cancelled) return
+      const started = performance.now()
+      const end = Math.min(i + SLICE, transRows.length)
+      while (i < end && performance.now() - started < 6) {
+        const one = transOneRow(transRows[i], i, transFields, find)
+        out.rows.push(one.row)
+        if (one.matches.length > 0) for (const m of one.matches) out.matches.push(m)
+        i++
+      }
+      if (i >= transRows.length) {
+        out.done = true
+        setTransOut({ ...out })
+        return
+      }
+      setTransOut({ ...out })
+      // 这一片算满了 150 行但没超时就接着下一拍（每拍让一下，新消息、点击、滚动都能插进来）
+      timer = window.setTimeout(step, 0)
+    }
+    timer = window.setTimeout(step, 0)
+    return () => {
+      cancelled = true
+      if (timer !== 0) window.clearTimeout(timer)
+    }
+    // transRows、transFields 换了才算新的一份；transWanted 变了（视图、实时翻译开关）也重算
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [transWanted, transRows, transFields, find])
+  // 只认当前这批行、这份规范、这个查找词算出来的结果：一换就当没有翻译，旧翻译不会贴到新消息上
+  const trans = transWanted && transOut && transOut.src === transRows && transOut.fields === transFields && transOut.find === find ? transOut : null
   const inlineTrans = view === 'pretty' ? trans?.rows : undefined
 
   // 查找到的各处：原始栏和翻译栏合在一起，按行的先后排，同一行里原始栏的在前。别的视图只有原始栏
@@ -281,16 +332,70 @@ export function MessageDetail({ connId, node, latest, pinnedSeq, paused, onToggl
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [cur?.row, cur?.pane, view])
 
-  // 翻译页签里两栏一起滚：滚动其中一栏，另一栏跟着滚到同一个位置，一行对一行才对得上
-  const syncing = useRef(false)
+  // 翻译页签里两栏一起滚：按行对齐，不是按像素。原文和译文换行后每行高低不一样（译文长会折成两行），
+  // 直接把另一栏的 scrollTop 设成一样的像素会越滚越错、两栏的行对不上。
+  // 滚动哪一栏就找它最上面露出来的那一行、露出到这一行的哪儿，再把另一栏的同一行对到同样的位置。
+  const syncRef = useRef<{ pane: HTMLElement; at: number } | null>(null)
+  const syncSet = (pane: HTMLElement, at: number) => {
+    const max = Math.max(0, pane.scrollHeight - pane.clientHeight)
+    const v = Math.min(max, Math.max(0, at))
+    if (Math.abs(pane.scrollTop - v) < 0.5) return
+    pane.scrollTop = v
+    // 这次滚动是自己设的，回来那个 scroll 事件不要再反向同步一遍
+    syncRef.current = { pane, at: pane.scrollTop }
+  }
   const syncScroll = (e: UIEvent<HTMLDivElement>) => {
-    if (syncing.current) return
     const from = e.currentTarget
     const other = from.parentElement?.querySelector<HTMLElement>(`.j-split-pane:not([data-pane="${from.dataset.pane}"])`)
     if (!other) return
-    syncing.current = true
-    other.scrollTop = from.scrollTop
-    syncing.current = false
+    const lock = syncRef.current
+    if (lock && lock.pane === from && Math.abs(from.scrollTop - lock.at) <= 1) {
+      syncRef.current = null
+      return
+    }
+    const tree = from.querySelector<HTMLElement>('.j-tree')
+    const rows = tree?.children
+    const otherTree = other.querySelector<HTMLElement>('.j-tree')
+    if (!tree || !rows || rows.length === 0 || !otherTree || otherTree.children.length === 0) {
+      // 还没画出行来（比如翻译还没开始）：按滚动比例对齐
+      const max = from.scrollHeight - from.clientHeight
+      const oMax = Math.max(0, other.scrollHeight - other.clientHeight)
+      if (max > 0) syncSet(other, (from.scrollTop / max) * oMax)
+      return
+    }
+    // 两栏顶上钉着一条小标题（sticky，top:-10px 正好抵掉分栏的 padding-top:10px，粘住后贴住分栏上沿），
+    // 可视内容的顶边是它的下沿（分栏上沿 + 小标题高度）：
+    // 用粘住以后的位置算，另一栏还没滚动时小标题还在原位、量出来的下沿会偏低十几像素，按它对齐就错半行
+    const stuckTop = (pane: HTMLElement): number => {
+      const pt = pane.getBoundingClientRect().top
+      const l = pane.querySelector<HTMLElement>('.j-split-label')
+      return l ? pt + l.offsetHeight : pt
+    }
+    const top = stuckTop(from)
+    // 二分找第一条压住可视区顶边的行（再往前的都已经滚出去看不见了）
+    let lo = 0
+    let hi = rows.length - 1
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1
+      if (rows[mid].getBoundingClientRect().bottom <= top) lo = mid + 1
+      else hi = mid
+    }
+    const row = rows[lo] as HTMLElement
+    const rr = row.getBoundingClientRect()
+    const frac = rr.height > 0 ? Math.min(1, Math.max(0, (top - rr.top) / rr.height)) : 0
+    // 两栏的行是同一批、行号一一对应：按行号直接找另一栏的那一行
+    const n = Number(row.dataset.line)
+    const otherRow = n > 0 ? (otherTree.children[n - 1] as HTMLElement | undefined) : undefined
+    if (!otherRow) {
+      const max = from.scrollHeight - from.clientHeight
+      const oMax = Math.max(0, other.scrollHeight - other.clientHeight)
+      if (max > 0) syncSet(other, (from.scrollTop / max) * oMax)
+      return
+    }
+    const otherTop = stuckTop(other)
+    const orr = otherRow.getBoundingClientRect()
+    // 目标：另一栏的这一行露出同样的比例（行高不同也对得上同一行）
+    syncSet(other, other.scrollTop + (orr.top - otherTop) + frac * orr.height)
   }
 
   /** 拖翻译页签中间的分隔条，改两栏的宽度比例。松手后记在本机，下次打开还是这个比例。 */
@@ -368,29 +473,71 @@ export function MessageDetail({ connId, node, latest, pinnedSeq, paused, onToggl
     setForce((old) => new Map(old).set(r.path, true))
   }
 
-  const keyMenu = (path: string, value: string): MenuItem[] => [
-    { label: '复制路径', icon: 'copy', onClick: () => void svc.ClipboardSetText(path) },
-    { label: '复制值', icon: 'copy', onClick: () => void svc.ClipboardSetText(value) },
-    {
-      label: '统计这个字段',
-      icon: 'chart',
-      title: '到统计抽屉里看这个字段的出现次数、取值和变化',
-      onClick: () => onStatField(statPath(path)),
-    },
-    {
-      label: '翻译这个字段…',
-      icon: 'translate',
-      title: '在翻译规范里给这个字段配一张对照表，之后“翻译”页签的右栏就能看到它的含义',
-      onClick: () => onSpecs(topic, statPath(path)),
-    },
-  ]
+  /** 右键“高亮显示”：把这段文字加进着色高亮规则，已经有同一条规则时再去掉（总开关关着时先打开）。 */
+  const toggleHighlight = (text: string) => {
+    const t = text.trim()
+    if (t === '') return
+    const list = highlights ?? NO_HIGHLIGHTS
+    const at = list.findIndex((r) => r.text === t)
+    if (at >= 0) {
+      if (!hlOn) {
+        setHlOn(true)
+        return
+      }
+      void saveSettings({ highlights: list.filter((_, i) => i !== at) })
+      return
+    }
+    if (list.length >= MAX_HIGHLIGHTS) return
+    setHlOn(true)
+    void saveSettings({ highlights: [...list, { text: t, ignoreCase: true, color: HIGHLIGHT_COLORS[list.length % HIGHLIGHT_COLORS.length] }] })
+  }
+
+  /** 右键菜单：复制路径、复制值、高亮显示（有可高亮的文字时才有），以及统计和翻译这个字段。 */
+  const keyMenu = (path: string, value: string, hlText: string): MenuItem[] => {
+    const t = hlText.trim()
+    const short = t.length > 24 ? t.slice(0, 24) + '…' : t
+    const has = t !== '' && (highlights ?? NO_HIGHLIGHTS).some((r) => r.text === t)
+    const full = t !== '' && !has && (highlights ?? NO_HIGHLIGHTS).length >= MAX_HIGHLIGHTS
+    return [
+      { label: '复制路径', icon: 'copy', onClick: () => void svc.ClipboardSetText(path) },
+      { label: '复制值', icon: 'copy', onClick: () => void svc.ClipboardSetText(value) },
+      ...(t !== ''
+        ? [
+            {
+              label: has && hlOn ? '取消高亮' : '高亮显示',
+              icon: 'highlighter',
+              checked: has && hlOn,
+              disabled: full,
+              title: full
+                ? `高亮规则最多 ${MAX_HIGHLIGHTS} 条，先在“着色高亮”里删掉一些`
+                : has
+                  ? `取消「${short}」的着色高亮`
+                  : `把「${short}」加入着色高亮，内容里出现它的地方都会着色`,
+              onClick: () => toggleHighlight(t),
+            },
+          ]
+        : []),
+      {
+        label: '统计这个字段',
+        icon: 'chart',
+        title: '到统计抽屉里看这个字段的出现次数、取值和变化',
+        onClick: () => onStatField(statPath(path)),
+      },
+      {
+        label: '翻译这个字段…',
+        icon: 'translate',
+        title: '在翻译规范里给这个字段配一张对照表，之后“翻译”页签的右栏就能看到它的含义',
+        onClick: () => onSpecs(topic, statPath(path)),
+      },
+    ]
+  }
 
   // 格式化视图里的各个值右键时，把菜单交给这里来弹。固定一个引用：它经 MenuCtx 传给每一行的键名和值，
   // 每次渲染换新的会让所有消费上下文的行跟着重渲染，memo 就白做了（setMenu 本身是稳定的）
-  const openMenu = useCallback((e: ReactMouseEvent, path: string, value: JsonValue) => {
+  const openMenu = useCallback((e: ReactMouseEvent, path: string, value: JsonValue, hlText = '') => {
     e.preventDefault()
     e.stopPropagation()
-    setMenu({ x: e.clientX, y: e.clientY, path, value: JSON.stringify(value) })
+    setMenu({ x: e.clientX, y: e.clientY, path, value: JSON.stringify(value), hlText })
   }, [])
 
   const searchable = view === 'pretty' || view === 'text' || view === 'diff' || view === 'trans'
@@ -457,7 +604,7 @@ export function MessageDetail({ connId, node, latest, pinnedSeq, paused, onToggl
       <div className="j-split" ref={splitRef} style={{ '--split': `${(split * 100).toFixed(2)}%` } as CSSProperties}>
         <div className="j-split-pane" data-pane="raw" onScroll={syncScroll}>
           <div className="j-split-label">原始内容</div>
-          <TreeRows model={model} view="pretty" lineNo={lineNo} zebra={zebra} cur={markIn('raw')} curRow={curRow} onToggle={toggleKey} onExpand={expandInline} onMenu={openMenu} onStat={(path) => onStatField(statPath(path))} />
+          <TreeRows model={model} view="pretty" lineNo={lineNo} zebra={zebra} cur={markIn('raw')} curRow={curRow} onToggle={toggleKey} onExpand={expandInline} onMenu={openMenu} />
         </div>
         <i className="j-split-bar" title="拖动调整两栏的宽度" onMouseDown={startSplit} />
         <div className="j-split-pane" data-pane="trans" onScroll={syncScroll}>
@@ -471,7 +618,7 @@ export function MessageDetail({ connId, node, latest, pinnedSeq, paused, onToggl
           </div>
           {hasTrans ? (
             <MenuCtx.Provider value={NO_MENU}>
-              <TreeRows model={model} view="pretty" lineNo={lineNo} zebra={zebra} trans={trans?.rows} cur={markIn('trans')} curRow={curRow} onToggle={toggleKey} onExpand={expandInline} onMenu={openMenu} onStat={(path) => onStatField(statPath(path))} />
+              <TreeRows model={model} view="pretty" lineNo={lineNo} zebra={zebra} trans={trans?.rows} cur={markIn('trans')} curRow={curRow} onToggle={toggleKey} onExpand={expandInline} onMenu={openMenu} />
             </MenuCtx.Provider>
           ) : (
             <div className="empty small j-split-empty">
@@ -489,7 +636,7 @@ export function MessageDetail({ connId, node, latest, pinnedSeq, paused, onToggl
   } else if (view === 'pretty' && json === undefined) {
     body = <pre>{text || '(空)'}</pre>
   } else if (view === 'pretty' || view === 'text') {
-    body = <TreeRows model={model} view={view} lineNo={lineNo} zebra={zebra} inlineTrans={inlineTrans} inlineTag={transStyle === 'tag'} cur={canSearch ? markIn('raw') : undefined} onToggle={toggleKey} onExpand={expandInline} onMenu={openMenu} onStat={(path) => onStatField(statPath(path))} />
+    body = <TreeRows model={model} view={view} lineNo={lineNo} zebra={zebra} inlineTrans={inlineTrans} inlineTag={transStyle === 'tag'} cur={canSearch ? markIn('raw') : undefined} onToggle={toggleKey} onExpand={expandInline} onMenu={openMenu} />
   } else if (view === 'hex') {
     body = <pre>{hexDump(bytes) || '(空)'}</pre>
   } else if (view === 'b64') {
@@ -549,13 +696,13 @@ export function MessageDetail({ connId, node, latest, pinnedSeq, paused, onToggl
             className={'follow-pill is-pause' + (paused ? ' is-paused' : '')}
             title={
               paused
-                ? '刷新已经暂停：来了新消息也不换。点一下继续跟着最新的走'
-                : '来了新消息就换成最新的那一条。点一下暂停刷新；在消息列表里点一条，可以停在它上面'
+                ? '刷新已经暂停：来了新消息也不换。点一下继续刷新，接着跟着最新的一条走'
+                : '现在跟着最新的一条走：来了新消息就换。点一下暂停刷新；在消息列表里点一条，可以停在它上面'
             }
             onClick={onTogglePause}
           >
-            {paused ? <Icon name="play" size={11} /> : <i className="follow-dot" />}
-            {paused ? '已暂停' : '跟随最新'}
+            {paused ? <Icon name="play" size={11} /> : <Icon name="pause" size={11} />}
+            {paused ? '继续刷新' : '暂停刷新'}
           </button>
         ) : null}
         {/* 主题够短就整条写出来，剩下的地方空着；只有放不下时才截短主题 */}
@@ -624,6 +771,7 @@ export function MessageDetail({ connId, node, latest, pinnedSeq, paused, onToggl
                 </>
               )}
               <Popover
+                inset
                 icon="eye"
                 active={!lineNo || zebra || tsOn || transOn || keySort !== 'default' || encoding !== 'utf-8' || (hlOn && highlights.length > 0)}
                 title="显示方式：行号、斑马纹、时间戳格式化、实时翻译、字段排序、文本编码、着色高亮"
@@ -664,18 +812,9 @@ export function MessageDetail({ connId, node, latest, pinnedSeq, paused, onToggl
                   <span className="muted small nowrap">查找：Ctrl+F</span>
                 </div>
               </Popover>
-              {/* 常用的两个放出来（2026-12-12 用户：常用按钮放出来几个，不要太多）：时间戳格式化、着色高亮 */}
-              {treeish && (
-                <IconButton
-                  className="tool-strong"
-                  icon="timer"
-                  active={tsOn}
-                  title="时间戳格式化：把内容里的时间戳换成年月日时分秒。秒、毫秒、微秒、纳秒的数字，常见写法的时间字符串都认；鼠标停上去能看到原值"
-                  onClick={() => void saveSettings({ detailTs: !tsOn })}
-                />
-              )}
+              {/* 时间戳格式化收进了上面的“显示方式”里（2026-12-28 用户），工具栏上不再单独放一个按钮 */}
               {searchable && (
-                <Popover strong icon="highlighter" active={hlOn && highlights.length > 0} title="着色高亮：把指定的文字换成别的颜色，方便在一大段内容里一眼找到" width={360}>
+                <Popover inset strong icon="highlighter" active={hlOn && highlights.length > 0} title="着色高亮：把指定的文字换成别的颜色，方便在一大段内容里一眼找到" width={360}>
                   <Switch checked={hlOn} onChange={setHlOn} label="着色高亮" hint="只改文字的颜色，不铺底色。规则在下面，随设置保存" />
                   {hlOn && <HighlightRules value={highlights} onChange={(next) => void saveSettings({ highlights: next })} />}
                 </Popover>
@@ -741,7 +880,7 @@ export function MessageDetail({ connId, node, latest, pinnedSeq, paused, onToggl
         <MenuCtx.Provider value={openMenu}>{body}</MenuCtx.Provider>
       </div>
 
-      {menu && <ContextMenu x={menu.x} y={menu.y} items={keyMenu(menu.path, menu.value)} onClose={() => setMenu(null)} />}
+      {menu && <ContextMenu x={menu.x} y={menu.y} items={keyMenu(menu.path, menu.value, menu.hlText)} onClose={() => setMenu(null)} />}
 
       {/* 字段对照表：这个主题的规范里配了、这条消息里也确实有的字段，一行一个，原文和含义并排看。
           放在弹框里，不受详情面板宽度的限制 */}
@@ -1163,32 +1302,43 @@ interface TransRow {
   textMarks: Mark[]
 }
 
-/** buildTrans 给内容树的每一行算出翻译栏里显示的文字，并且找出其中的查找命中处（在翻译栏里也能按中文名、含义查找）。
+/** 翻译结果：第一批算的行、算完了没有，以及它是按哪一批内容行、哪份规范、哪个查找词算的。
+ *  换了其中任何一样，这份结果立刻作废（见 trans 的取用），不拿旧翻译配新消息。 */
+interface TransOut {
+  src: DetailRow[]
+  fields: Record<string, TransField | undefined> | null
+  find: string
+  rows: TransRow[]
+  matches: { row: number; mark: Mark }[]
+  done: boolean
+}
+
+/** 没有查找词时每一行都不必建着色标记数组，共用这一个空数组（翻大消息时省掉几千个小数组） */
+const NO_MARKS: Mark[] = []
+
+/** transOneRow 给内容树的一行算出翻译栏里显示的文字，并且找出其中的查找命中处（在翻译栏里也能按中文名、含义查找）。
  *  只管键名和基本值：收起来的内容、空容器照原样。 */
-function buildTrans(rows: DetailRow[], fields: Record<string, TransField | undefined> | null | undefined, find: string): { rows: TransRow[]; matches: { row: number; mark: Mark }[] } {
-  const out: TransRow[] = []
+function transOneRow(r: DetailRow, i: number, fields: Record<string, TransField | undefined> | null | undefined, find: string): { row: TransRow; matches: { row: number; mark: Mark }[] } {
+  const key = r.path !== '' && r.kind !== 'plain' && r.kind !== 'close' ? specPath(r.path) : ''
+  const name = key ? transName(fields, key) : ''
+  const tv = key && r.kind === 'leaf' ? transValue(fields, key, r.value as JsonValue) : null
+  const row: TransRow = {
+    key: r.label === '' ? '' : name || r.label.slice(1, -1),
+    keyRaw: r.label !== '' && name === '',
+    value: tv?.value ?? '',
+    unmapped: !!tv?.unmapped,
+    desc: tv?.desc ?? (key ? (fields?.[key]?.desc?.trim() ?? '') : ''),
+    labelMarks: NO_MARKS,
+    textMarks: NO_MARKS,
+  }
   const matches: { row: number; mark: Mark }[] = []
-  for (let i = 0; i < rows.length; i++) {
-    const r = rows[i]
-    const key = r.path !== '' && r.kind !== 'plain' && r.kind !== 'close' ? specPath(r.path) : ''
-    const name = key ? transName(fields, key) : ''
-    const tv = key && r.kind === 'leaf' ? transValue(fields, key, r.value as JsonValue) : null
-    const row: TransRow = {
-      key: r.label === '' ? '' : name || r.label.slice(1, -1),
-      keyRaw: r.label !== '' && name === '',
-      value: tv?.value ?? '',
-      unmapped: !!tv?.unmapped,
-      desc: tv?.desc ?? (key ? (fields?.[key]?.desc?.trim() ?? '') : ''),
-      labelMarks: [],
-      textMarks: [],
-    }
+  if (find) {
     row.labelMarks = collectMarks(row.key, find, NO_HIGHLIGHTS)
     row.textMarks = collectMarks(row.value, find, NO_HIGHLIGHTS)
     for (const m of row.labelMarks) if (m.find) matches.push({ row: i, mark: m })
     for (const m of row.textMarks) if (m.find) matches.push({ row: i, mark: m })
-    out.push(row)
   }
-  return { rows: out, matches }
+  return { row, matches }
 }
 
 interface RowsProps {
@@ -1209,7 +1359,6 @@ interface RowsProps {
   onToggle: (path: string, open: boolean) => void
   onExpand: (r: DetailRow) => void
   onMenu: (e: ReactMouseEvent, path: string, value: JsonValue) => void
-  onStat: (path: string) => void
 }
 
 /** 层级线的画法：tones 里一个序号一条线，每条一个 1 像素宽的色条，第 k 条在 k×14 像素处。
@@ -1220,16 +1369,16 @@ function guideLayers(tones: number[]): string {
 
 /** TreeRows 画出内容树的各行（文本视图的各行、对比翻译页签右栏的各行也走这里）。隔行铺底色；最左边一栏是加入统计、行号和展开的箭头，
  * 后面每一层一条竖向的层级线，再后面才是内容，排出来像编辑器里格式化过的 JSON。
- *  传了 trans 就是翻译栏：键名换成中文名、值换成含义，没有加入统计的按钮，也不给右键菜单（外面的上下文给的是空的）。
+ *  传了 trans 就是翻译栏：键名换成中文名、值换成含义，不给右键菜单（外面的上下文给的是空的）。
  *  传了 inlineTrans 就是开着实时翻译的格式化视图：每行内容后面跟一段注释。
  *  每一行是 memo 的 DetailRowView：查找换位置、外层刷新时没变化的行不重渲染。 */
-function TreeRows({ model, view, lineNo, zebra, trans, inlineTrans, inlineTag, cur, curRow, onToggle, onExpand, onMenu, onStat }: RowsProps) {
+function TreeRows({ model, view, lineNo, zebra, trans, inlineTrans, inlineTag, cur, curRow, onToggle, onExpand, onMenu }: RowsProps) {
   const plain = view === 'text'
-  // 左边那一栏的宽度：加入统计、展开的箭头，显示行号时再多一栏行号。和样式表里 .j-line 的 padding-left 是同一个数
-  const pad = lineNo ? 60 : 35
+  // 左边那一栏的宽度：展开的箭头，显示行号时再多一栏行号（2026-12-29 用户：统计图标可以不要了）。和样式表里 .j-line 的 padding-left 是同一个数
+  const pad = lineNo ? 45 : 20
   // 行组件是 memo 的：事件回调经这个每次渲染都更新的 ref 取最新闭包，不会拿到旧的
-  const handlersRef = useRef<DetailRowHandlers>({ toggle: () => undefined, expand: () => undefined, menu: () => undefined, stat: () => undefined })
-  handlersRef.current = { toggle: onToggle, expand: onExpand, menu: onMenu, stat: onStat }
+  const handlersRef = useRef<DetailRowHandlers>({ toggle: () => undefined, expand: () => undefined, menu: () => undefined })
+  handlersRef.current = { toggle: onToggle, expand: onExpand, menu: onMenu }
   const isTrans = !!trans
   return (
     <div className={'j-tree' + (lineNo ? ' has-line-no' : '') + (trans ? ' is-trans' : '')}>
@@ -1262,8 +1411,7 @@ function TreeRows({ model, view, lineNo, zebra, trans, inlineTrans, inlineTag, c
 interface DetailRowHandlers {
   toggle: (path: string, open: boolean) => void
   expand: (r: DetailRow) => void
-  menu: (e: ReactMouseEvent, path: string, value: JsonValue) => void
-  stat: (path: string) => void
+  menu: (e: ReactMouseEvent, path: string, value: JsonValue, hlText?: string) => void
 }
 
 /** DetailRowView 的入参：行对象、翻译行和这一行的显示状态。 */
@@ -1347,11 +1495,15 @@ function sameMark2(a: Mark | undefined, b: Mark | undefined): boolean {
  *  行的排版不变：悬挂缩进做在 text-indent 上，全选出来一行是一行；收尾括号、没有键名的行、层级线都在原来的分支里。 */
 const DetailRowView = memo(function DetailRowView({ r, isTrans, t, it, itTag, plain, hit, isCur, curMark, lineNo, odd, pad, handlers }: DetailRowViewProps) {
   // 文本视图里保留系统自己的右键菜单，选中的文字可以直接复制；翻译栏不给右键菜单
-  const ctx = (e: ReactMouseEvent) => {
-    if (!plain && !isTrans) handlers.current.menu(e, r.path, r.value as JsonValue)
+  // 右键行的空白处时拿这一行的键名或基本值去高亮（键和值本身被点中时由 Key / Primitive 各自传更准确的文字）
+  const rowHlText = (): string => {
+    if (r.label !== '') return rawKey(r.label)
+    if (isPrimitive(r.value as JsonValue)) return typeof r.value === 'string' ? r.value : valueText(r.value as JsonValue)
+    return ''
   }
-  // 值和容器能拿去统计；收尾的括号、文本视图的行不行。翻译栏里不放这个按钮，位置照留，两栏的内容才对得齐
-  const canStat = !isTrans && r.path !== '' && r.kind !== 'plain' && r.kind !== 'close'
+  const ctx = (e: ReactMouseEvent) => {
+    if (!plain && !isTrans) handlers.current.menu(e, r.path, r.value as JsonValue, rowHlText())
+  }
   // 这一行自己的括号和左边各条层级线用哪几种颜色。文本、对比视图的行没有记，按层数退回去
   const tones = r.tones ?? Array.from({ length: Math.max(0, r.depth - 1) }, (_, k) => k + 1)
   const ownTone = r.tone ?? r.depth
@@ -1438,22 +1590,10 @@ const DetailRowView = memo(function DetailRowView({ r, isTrans, t, it, itTag, pl
       data-line={r.n}
       data-depth={r.depth}
       className={'j-line' + (odd ? ' is-odd' : '') + (r.kind === 'inline' ? ' is-inline' : '') + (r.kind === 'close' ? ' is-close' : '') + (isCur ? ' is-cur' : '')}
-      // 缩进和悬挂缩进都做在这一行的内边距和 text-indent 上：左内边距 = 左栏 + 这一层的缩进 + 键名的宽度，第一行再往回缩一个键名的宽度。
-      // 这样第一行从这一层的位置开始，放不下时换行，换行以后的文字对齐到值的开头（和编辑器里的悬挂缩进一样），
-      // 长字符串、收起来的长内容都不会折回到最左边；文字始终是普通的行内排版，全选复制出来一行就是一行。
-      // text-indent 会被行里别的块级元素继承，左栏（.j-gix）和括号、项数那两小块里都把它设回 0 了（见样式表）
-      style={{ paddingLeft: `calc(${pad + r.depth * 14}px + ${hang}ch)`, textIndent: `-${hang}ch` }}
       onContextMenu={ctx}
     >
-      {/* 最左边一栏：行号前面一个加入统计的快捷按钮（一直显示着）、行号、展开的箭头。整栏脱离文档流，不参与选中复制 */}
+      {/* 最左边一栏：行号和展开的箭头（加入统计的小图标已经去掉，统计字段还是走右键菜单）。和右边的内容是两个并排的区域（flex），不叠加 */}
       <span className="j-gix">
-        <span className="j-stat">
-          {canStat && (
-            <button type="button" className="j-stat-btn" title="把这一行加入统计" onClick={(e) => { e.stopPropagation(); handlers.current.stat(r.path) }}>
-              <Icon name="chart" size={11} />
-            </button>
-          )}
-        </span>
         {lineNo && <span className="j-ln">{r.n}</span>}
         {/* 展开的箭头紧跟在行号后面；收尾的括号那一行空出同样的位置，括号才和上面的键名对齐 */}
         <span className="j-gutter">
@@ -1479,19 +1619,24 @@ const DetailRowView = memo(function DetailRowView({ r, isTrans, t, it, itTag, pl
           深度是 d 的行画 d-1 条（第二层 1 条、第三层 2 条）。宽度按 (d-2)×14+1 给：再宽 1 像素，渐变就会多画一条，正好压在这一行自己文字的第一个字符上。
           它是这一行的直接子元素、上下撑满，行高有一点出入（21 或 22 像素）时线也不会断开；画在文字的下面，折行以后的文字压过它 */}
       {r.depth > 1 && <i className="j-guides" style={{ left: pad + 21, width: (r.depth - 2) * 14 + 1, background: guideLayers(tones) }} />}
-      {/* 收尾的括号自己占一行，和开括号缩进相同 */}
-      {r.kind === 'close' && <span className="j-brace" style={{ color: levelVar(ownTone) }}>{r.text}</span>}
-      {/* 没有键名的行：最外面一层的括号、数组里的一项。只有括号、值，或者收成一行的内容 */}
-      {r.kind !== 'close' && r.kind !== 'plain' && r.label === '' && valuePart}
-      {/* 有键名的行：键名、冒号、后面的内容，都是行内元素。换行以后的文字靠这一行的左内边距对齐到值的开头 */}
-      {r.kind !== 'close' && r.kind !== 'plain' && r.label !== '' && (
-        <>
-          {keyNode}
-          <span className="j-punct">: </span>
-          {valuePart}
-        </>
-      )}
-      {r.kind === 'plain' && <Marked text={r.text} marks={r.textMarks} current={ownMark(r.textMarks, curMark)} />}
+      {/* 内容区：和左边行号栏分开的独立区域（.j-body）。缩进和悬挂缩进做在这一区的左内边距和 text-indent 上：
+          左内边距 = 这一层的缩进 + 键名的宽度，第一行再往回缩一个键名的宽度。放不下时换行，换行以后的文字对齐到值的开头。
+          text-indent 会被行里别的块级元素继承，左栏（.j-gix）和括号、项数那两小块里都把它设回 0 了（见样式表） */}
+      <div className="j-body" style={{ paddingLeft: `calc(${r.depth * 14}px + ${hang}ch)`, textIndent: `-${hang}ch` }}>
+        {/* 收尾的括号自己占一行，和开括号缩进相同 */}
+        {r.kind === 'close' && <span className="j-brace" style={{ color: levelVar(ownTone) }}>{r.text}</span>}
+        {/* 没有键名的行：最外面一层的括号、数组里的一项。只有括号、值，或者收成一行的内容 */}
+        {r.kind !== 'close' && r.kind !== 'plain' && r.label === '' && valuePart}
+        {/* 有键名的行：键名、冒号、后面的内容，都是行内元素。换行以后的文字靠 .j-body 的左内边距对齐到值的开头 */}
+        {r.kind !== 'close' && r.kind !== 'plain' && r.label !== '' && (
+          <>
+            {keyNode}
+            <span className="j-punct">: </span>
+            {valuePart}
+          </>
+        )}
+        {r.kind === 'plain' && <Marked text={r.text} marks={r.textMarks} current={ownMark(r.textMarks, curMark)} />}
+      </div>
     </div>
   )
 }, detailRowEqual)
@@ -1517,17 +1662,17 @@ function labelCh(label: string): number {
   return n
 }
 
-/** Key 是一个键名。点一下复制它的路径，右键有复制值、统计这个字段、翻译这个字段。value 是这个键下面的值。 */
+/** Key 是一个键名。点一下复制它的路径，右键有复制值、高亮显示、统计这个字段、翻译这个字段。value 是这个键下面的值。 */
 function Key({ path, label, value, marks, current }: { path: string; label: string; value: JsonValue; marks: Mark[]; current?: Mark }) {
   const openMenu = useContext(MenuCtx)
   return (
-    <span className="j-key" title={`${path}\n点击复制路径`} onClick={() => void svc.ClipboardSetText(path)} onContextMenu={(e) => openMenu(e, path, value)}>
+    <span className="j-key" title={`${path}\n点击复制路径`} onClick={() => void svc.ClipboardSetText(path)} onContextMenu={(e) => openMenu(e, path, value, rawKey(label))}>
       <Marked text={label} marks={marks} current={current} />
     </span>
   )
 }
 
-/** Primitive 显示一个基本值。右键可以复制路径、复制值，或者拿它去做统计、翻译。
+/** Primitive 显示一个基本值。右键可以复制路径、复制值、高亮显示，或者拿它去做统计、翻译。
  *  text 是这一行显示用的文字，time 为 true 表示它是换过来的时间戳：用时间的颜色，鼠标停上去能看到原值。右键菜单里用的始终是原值。 */
 function Primitive({ value, text, time, path, marks, current }: { value: JsonValue; text: string; time: boolean; path: string; marks: Mark[]; current?: Mark }) {
   const openMenu = useContext(MenuCtx)
@@ -1536,18 +1681,30 @@ function Primitive({ value, text, time, path, marks, current }: { value: JsonVal
   else if (value === null) cls = 'j-null'
   else if (typeof value === 'string') cls = 'j-string'
   else if (typeof value === 'number') cls = 'j-number'
+  // 高亮规则匹配的是显示出来的文字：字符串用原值本身（不要带引号），其它基本值照原样写
+  const hl = typeof value === 'string' ? value : valueText(value)
   return (
-    <span className={'j-val ' + cls} title={time ? `时间戳，原值 ${valueText(value)}` : undefined} onContextMenu={(e) => openMenu(e, path, value)}>
+    <span className={'j-val ' + cls} title={time ? `时间戳，原值 ${valueText(value)}` : undefined} onContextMenu={(e) => openMenu(e, path, value, hl)}>
       <Marked text={text} marks={marks} current={current} />
     </span>
   )
 }
 
-/** 格式化视图里右键一个值时的回调：参数是鼠标事件、这个值的路径和值本身。 */
-type MenuFn = (e: ReactMouseEvent, path: string, value: JsonValue) => void
+/** 格式化视图里右键一个值时的回调：参数是鼠标事件、这个值的路径、值本身和右键时可以高亮的文字。 */
+type MenuFn = (e: ReactMouseEvent, path: string, value: JsonValue, hlText?: string) => void
 
 /** MenuCtx 把右键菜单从树的深处交给最外面一层去弹，免得一层层往下传回调。 */
 const MenuCtx = createContext<MenuFn>(() => undefined)
+
+/** rawKey 把显示用的键名（带引号的 JSON 字符串）还原成原字段名。 */
+function rawKey(label: string): string {
+  try {
+    const k: unknown = JSON.parse(label)
+    return typeof k === 'string' ? k : label
+  } catch {
+    return label
+  }
+}
 
 /** 翻译栏不给右键菜单：固定一个空回调，免得每次渲染换新的让消费上下文的行跟着重渲染。 */
 const NO_MENU: MenuFn = () => undefined

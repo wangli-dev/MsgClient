@@ -68,9 +68,9 @@ export function CleanDialog({ connId, topic, received, local, onClose, onClean }
     { kind: 'messages', label: '收到的消息和主题树', detail: '这条连接收到的全部消息、主题树里的计数。订阅和发送历史不受影响', count: `${fmtNum(received)} 条`, amount: received },
     { kind: 'branch', label: topic && topic.children > 0 ? '当前分支的消息' : '当前主题的消息', detail: topic ? `只清“${topic.full || '(根)'}”名下的消息，主题本身和订阅都留着` : '先在主题树里选中一个主题', count: branchable ? `${fmtNum(topic.total)} 条` : '没有选中', amount: branchable ? topic.total : 0 },
     { kind: 'sendHistory', label: '发送历史', detail: '这条连接发过的消息记录，收藏的也一起清掉', count: extra ? `${fmtNum(extra.send)} 条` : '…', amount: extra?.send ?? 0 },
-    { kind: 'localHistory', label: '本地保存的历史（这条连接）', detail: '磁盘上的历史消息文件。界面正显示着的消息不受影响', count: local ? `${fmtNum(local.messages)} 条 · ${fmtBytes(local.bytes)}` : '…', amount: local?.messages ?? 0 },
-    { kind: 'allHistory', label: '本地保存的历史（所有连接）', detail: '别处打开过的连接留在磁盘上的历史也一起清掉', count: extra ? `${fmtNum(extra.allConn)} 条连接 · ${fmtNum(extra.allMsgs)} 条 · ${fmtBytes(extra.allBytes)}` : '…', amount: extra ? extra.allMsgs : 0 },
-    { kind: 'logs', label: '这条连接的操作日志', detail: '连接、订阅、发布、录制这些操作记录。正在记着的新日志不受影响', count: extra ? `${fmtNum(extra.logs)} 条` : '…', amount: extra?.logs ?? 0 },
+    { kind: 'localHistory', label: '旧版本本地保存的历史（这条连接）', detail: '旧版本“本地保存”开关留下的历史文件；现在消息统一存在日志里，这一项只为清掉旧文件', count: local ? `${fmtNum(local.messages)} 条 · ${fmtBytes(local.bytes)}` : '…', amount: local?.messages ?? 0 },
+    { kind: 'allHistory', label: '旧版本本地保存的历史（所有连接）', detail: '别处打开过的连接留下的旧版本历史文件也一起清掉', count: extra ? `${fmtNum(extra.allConn)} 条连接 · ${fmtNum(extra.allMsgs)} 条 · ${fmtBytes(extra.allBytes)}` : '…', amount: extra ? extra.allMsgs : 0 },
+    { kind: 'logs', label: '这条连接的日志', detail: '连接、订阅、发布、录制这些操作记录和收发的消息日志（每条连接一个以连接名称命名的文件夹、按天存成文本文件）；盘上这个连接的日志文件也会一起清掉', count: extra ? `${fmtNum(extra.logs)} 条` : '…', amount: extra?.logs ?? 0 },
   ]
 
   const toggle = (kind: CleanKind) => {

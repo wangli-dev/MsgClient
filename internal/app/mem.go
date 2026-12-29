@@ -76,6 +76,11 @@ func (a *App) watchMemory(stop <-chan struct{}) {
 		}
 		// 界面各进程的内存另有一道兜底，每半分钟量一次（见 checkUiMemory）
 		a.checkUiMemory()
+		// 界面在后台（窗口不在前台、最小化）：半分钟把它的工作集再还给系统一次，
+		// 后台虽然不渲染了，后台定时取数和系统留下的页还是会慢慢回到内存里（2026-12-29 持续优化内存）
+		if a.uiBackdrop.Load() {
+			trimUiWorkingSet()
+		}
 	}
 }
 
@@ -108,6 +113,7 @@ func (a *App) UiMemoryMB() (float64, bool) {
 // 把物理内存还给系统——后台没人看着，那些页留着只是白占；回到前台一访问，缺的页自己读回来（见 uimem_trim_windows.go）。
 // 界面每次节拍变化都会调一次（切窗口、最小化、回来），重复的清空没有副作用。
 func (a *App) SetUiCadence(cadence string) {
+	a.uiBackdrop.Store(cadence != "active")
 	if cadence == "active" {
 		return
 	}

@@ -180,6 +180,15 @@ export function AIRegisterMCP(target: string): $CancellablePromise<string> {
 }
 
 /**
+ * AIRelease 界面关掉 AI 助手面板时调用：AI 工具用到的概率小，不用的时候不常驻内存。
+ * 把外部 MCP 服务的连接和工具、技能清单缓存、读进内存的对话都放掉；下次打开或提问时再从配置和文件里恢复、重新连。
+ * 有一轮还在回答（或者等着用户点同意）时先不硬放，等这一轮收尾再放（aiRound 的收尾里调 releaseIdle）。
+ */
+export function AIRelease(): $CancellablePromise<void> {
+    return $Call.ByID(118518367);
+}
+
+/**
  * AIRememberAgent 记住某个本地 agent 上次用的模型名和思考水平（空串表示用 agent 自己的默认），
  * 之后新对话用这个 agent 时自动套用。
  */
@@ -331,7 +340,8 @@ export function ClearHistoryItems(id: string): $CancellablePromise<void> {
 }
 
 /**
- * ClearLogs 清空一个连接的日志。正在进行的日志追踪不受影响，之后读到的内容接着记。
+ * ClearLogs 清空一个连接的日志（内存里的操作日志、消息日志、服务器日志，以及盘上这个连接存下来的日志文件）。
+ * 正在进行的日志追踪不受影响，之后读到的内容接着记。
  */
 export function ClearLogs(id: string): $CancellablePromise<void> {
     return $Call.ByID(3190061510, id);
@@ -339,7 +349,7 @@ export function ClearLogs(id: string): $CancellablePromise<void> {
 
 /**
  * ClearMessages 清空一个连接的主题树和收到的历史消息，发送历史不受影响。
- * 本地历史文件也一起清掉：用户要的是全部清空，下次连接不能再把旧消息装回来。
+ * 旧版本留下的本地历史文件也一起清掉（现在持久化只走按天日志，和日志一样由清理弹框里的“这条连接的日志”清）。
  */
 export function ClearMessages(id: string): $CancellablePromise<void> {
     return $Call.ByID(2309260789, id);
@@ -418,6 +428,13 @@ export function CreateSpec(name: string): $CancellablePromise<$models.SpecMeta> 
  */
 export function DataDirs(): $CancellablePromise<$models.DataDirs> {
     return $Call.ByID(1225446924);
+}
+
+/**
+ * DataUsage 统计当前数据目录的总占用和各个顶层项目的占用（从大到小排）。
+ */
+export function DataUsage(): $CancellablePromise<$models.DataUsage> {
+    return $Call.ByID(2858225831);
 }
 
 /**
@@ -531,6 +548,14 @@ export function FieldSchema(id: string, node: number): $CancellablePromise<[core
  */
 export function FieldValues(id: string, node: number, field: string): $CancellablePromise<[core$0.FieldValue[] | null, boolean]> {
     return $Call.ByID(3028822650, id, node, field);
+}
+
+/**
+ * GetLastSession 取出上次关闭时落盘的连接页签，给启动时的“是否恢复上次关闭时的连接”提示用。
+ * 已经被删掉的连接不返回；取过不清掉：用户选完后前端会把当前的页签（恢复后的或空的）重新写回来。
+ */
+export function GetLastSession(): $CancellablePromise<$models.ResumeState> {
+    return $Call.ByID(4051941120);
 }
 
 /**
@@ -677,6 +702,15 @@ export function ListSpecs(): $CancellablePromise<$models.SpecLibrary> {
  */
 export function ListenClientEvents(id: string, on: boolean): $CancellablePromise<void> {
     return $Call.ByID(2661385773, id, on);
+}
+
+/**
+ * LogHistory 读取一条连接之前（这次会话以前）存下来的日志，从新到旧最多取 limit 条，按时间从旧到新返回。
+ * before 不为 0 时只取比这个时刻（毫秒时间戳）更早的，界面点“加载更早的日志”时用。
+ * more 表示还有更早的日志没有返回。
+ */
+export function LogHistory(id: string, before: number, limit: number): $CancellablePromise<$models.LogPage> {
+    return $Call.ByID(825424314, id, before, limit);
 }
 
 /**
@@ -852,6 +886,14 @@ export function SaveConnection(conn: $models.Connection, password: string): $Can
 }
 
 /**
+ * SaveLastSession 记下当前打开的连接页签（和每个页签选中的主题），写进配置等下次启动时问要不要恢复。
+ * 只留还存在的连接和空白页签以外的页签；同一编号只留一条。前端在页签变化时调它（防抖），退出前也会再写一次。
+ */
+export function SaveLastSession(state: $models.ResumeState): $CancellablePromise<void> {
+    return $Call.ByID(803854795, state);
+}
+
+/**
  * SaveLayout 记住界面上各个部分的大小和位置，下次打开时恢复。界面在它们变化之后调用，不需要很及时。
  */
 export function SaveLayout(l: $models.Layout): $CancellablePromise<void> {
@@ -1000,6 +1042,20 @@ export function SetUiCadence(cadence: string): $CancellablePromise<void> {
  */
 export function SetUpdateNotice(msg: string): $CancellablePromise<void> {
     return $Call.ByID(392692309, msg);
+}
+
+/**
+ * ShowHistoryFolder 在系统的文件管理器里打开一条连接的本地历史文件所在的文件夹（文件存在时顺手选中它）。
+ */
+export function ShowHistoryFolder(id: string): $CancellablePromise<void> {
+    return $Call.ByID(3477956151, id);
+}
+
+/**
+ * ShowLogFile 在系统的文件管理器里打开一条连接最近的日志文件（文件存在时顺手选中它）；还没有日志文件时打开日志目录。
+ */
+export function ShowLogFile(id: string): $CancellablePromise<void> {
+    return $Call.ByID(3662601995, id);
 }
 
 /**

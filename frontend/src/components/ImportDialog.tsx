@@ -98,7 +98,7 @@ export function ImportDialog({ source, onClose }: Props) {
       setChecked(next)
     } catch (e) {
       setItems(null)
-      setError(`${errMsg(e)}。${t.file}${t.where}。`)
+      setError(errMsg(e))
     } finally {
       setBusy(false)
     }

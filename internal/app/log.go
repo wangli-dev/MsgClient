@@ -5,7 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"sort"
 	"time"
+
+	"github.com/wangli-dev/MsgClient/internal/core"
 )
 
 // 一条日志记录的种类。界面按种类筛选。
@@ -19,6 +22,7 @@ const (
 	LogTrace   = "trace"   // 服务器日志追踪本身的开始、停止、出错
 	LogFilter  = "filter"  // 采集过滤、字段翻译规则
 	LogError   = "error"   // 适配器报告的问题
+	LogMsg     = "msg"     // 收发消息：收到的和本程序发出的各记一条，日志页里能看历史消息（2026-12-28 用户）
 )
 
 // 一条日志记录的级别。
@@ -30,8 +34,8 @@ const (
 )
 
 const (
-	sessionLogMax   = 2000 // 一个会话在内存里最多留多少条操作日志，超出的从最早的丢起
-	serverLogMax    = 5000 // 从服务器读回来的日志另外存一份，最多留这么多行
+	sessionLogMax   = 600 // 一个会话在内存里最多留多少条操作日志，超出的从最早的丢起
+	serverLogMax    = 800 // 从服务器读回来的日志另外存一份，最多留这么多行
 	serverLogFooter = "（下面是从服务器读回来的日志，最上面的是最早的）"
 )
 
@@ -46,13 +50,16 @@ type LogEntry struct {
 	Kind  string `json:"kind"`            // 种类，见上面的一组常量
 	Level string `json:"level"`           // 级别：info、ok、warn、error
 	Text  string `json:"text"`            // 内容
-	Topic string `json:"topic,omitempty"` // 和哪个主题有关，只有订阅、发布的记录才有
+	Topic string `json:"topic,omitempty"` // 和哪个主题有关，只有订阅、发布、消息的记录才有
+	Dir   string `json:"dir,omitempty"`   // 消息的方向：in 是收到的，out 是本程序发出的；只有消息日志有
+	Size  int    `json:"size,omitempty"`  // 消息内容的字节数；只有消息日志有
 }
 
 // LogPage 是一批日志记录，以及这个会话目前一共留着的条数。
 type LogPage struct {
 	Items []LogEntry `json:"items"`
 	Total int        `json:"total"`
+	More  bool       `json:"more,omitempty"` // 从盘上读历史日志时：还有更早的没有返回
 }
 
 // log 往这个会话的日志里记一条。各个协程都会调用，所以自己加锁。
@@ -70,8 +77,57 @@ func (s *session) logTopic(kind, level, topic, text string) {
 		// 整个换到新的切片上，老的让垃圾回收收走，不让底层数组一直占着地方
 		s.logs = append([]LogEntry(nil), s.logs[len(s.logs)-sessionLogMax:]...)
 	}
+	lg := s.msgLog
 	s.logMu.Unlock()
+	if lg != nil {
+		lg.Offer(entry, nil)
+	}
 	s.app.emit("session:log", s.conn.ID)
+}
+
+// logMessage 是接入管道每处理完一条消息（通过采集过滤的）调的回调：在日志里记一条消息日志。
+// 记进内存里的消息日志环（有上限），同时交给存盘协程写进按天的日志文件。
+// 消息密时这里很频繁，只做内存追加和非阻塞入队，不发界面事件（日志页按自己的节拍来取）。
+func (s *session) logMessage(env *core.Envelope, seq uint64, preview, format string) {
+	if env == nil {
+		return
+	}
+	at := env.RecvAt
+	if at.IsZero() {
+		at = time.Now()
+	}
+	dir := "in"
+	if env.Out {
+		dir = "out"
+	}
+	entry := LogEntry{
+		At: at.UnixMilli(), Kind: LogMsg, Level: LogInfo, Topic: env.Addr,
+		Text: preview, Dir: dir, Size: len(env.Payload),
+	}
+	// 盘上的消息日志带上完整载荷和元数据（不存翻译，2026-12-29 用户）：
+	// 内存里的历史淘汰了、或者程序重新打开以后，消息列表能接着从日志里翻出更早的消息
+	payload := env.Payload
+	truncated := false
+	if s.maxPayload > 0 && len(payload) > s.maxPayload {
+		payload = append([]byte(nil), payload[:s.maxPayload]...)
+		truncated = true
+	}
+	data := &msgLogData{
+		Payload: payload, Seq: seq, Nano: at.UnixNano(), Key: env.Key, QoS: env.QoS, Retain: env.Retain,
+		Binary: env.Binary, Out: env.Out, Truncated: truncated, Format: format,
+	}
+	s.logMu.Lock()
+	s.logSeq++
+	entry.Seq = s.logSeq
+	s.msgs = append(s.msgs, entry)
+	if len(s.msgs) > logMsgMax {
+		s.msgs = append([]LogEntry(nil), s.msgs[len(s.msgs)-logMsgMax:]...)
+	}
+	lg := s.msgLog
+	s.logMu.Unlock()
+	if lg != nil {
+		lg.Offer(entry, data)
+	}
 }
 
 // logAll 一次记一批从服务器读回来的日志。服务器日志来得密，一次几百行是常事，所以不发事件，界面按固定的间隔来取。
@@ -100,36 +156,53 @@ func (a *App) SessionLogs(id string, after int64, limit int) (LogPage, error) {
 	}
 	s.logMu.Lock()
 	defer s.logMu.Unlock()
-	page := LogPage{Items: []LogEntry{}, Total: len(s.logs) + len(s.server)}
-	// 两份都是按流水号排好的，各用一个游标从头取，每次取流水号小的那个
-	i, j := 0, 0
-	for i < len(s.logs) && s.logs[i].Seq <= after {
-		i++
-	}
-	for j < len(s.server) && s.server[j].Seq <= after {
-		j++
-	}
-	for len(page.Items) < limit && (i < len(s.logs) || j < len(s.server)) {
-		takeOwn := j >= len(s.server) || (i < len(s.logs) && s.logs[i].Seq < s.server[j].Seq)
-		if takeOwn {
-			page.Items = append(page.Items, s.logs[i])
-			i++
-		} else {
-			page.Items = append(page.Items, s.server[j])
-			j++
+	page := LogPage{Items: []LogEntry{}, Total: len(s.logs) + len(s.msgs) + len(s.server)}
+	// 三份（操作日志、消息日志、服务器日志）都是按流水号排好的，各用一个游标从头取，每次取流水号最小的那个
+	streams := [][]LogEntry{s.logs, s.msgs, s.server}
+	idx := make([]int, len(streams))
+	for k, list := range streams {
+		for idx[k] < len(list) && list[idx[k]].Seq <= after {
+			idx[k]++
 		}
+	}
+	for len(page.Items) < limit {
+		best := -1
+		for k, list := range streams {
+			if idx[k] >= len(list) {
+				continue
+			}
+			if best < 0 || list[idx[k]].Seq < streams[best][idx[best]].Seq {
+				best = k
+			}
+		}
+		if best < 0 {
+			break
+		}
+		page.Items = append(page.Items, streams[best][idx[best]])
+		idx[best]++
 	}
 	return page, nil
 }
 
-// ClearLogs 清空一个连接的日志。正在进行的日志追踪不受影响，之后读到的内容接着记。
+// ClearLogs 清空一个连接的日志（内存里的操作日志、消息日志、服务器日志，以及盘上这个连接存下来的日志文件）。
+// 正在进行的日志追踪不受影响，之后读到的内容接着记。
 func (a *App) ClearLogs(id string) error {
 	s, err := a.session(id)
 	if err != nil {
 		return err
 	}
 	s.logMu.Lock()
-	s.logs, s.server = nil, nil
+	s.logs, s.msgs, s.server = nil, nil, nil
+	lg := s.msgLog
+	s.logMu.Unlock()
+	if lg != nil {
+		lg.Clear()
+	} else {
+		clearLogDir(a.connLogDir(id))
+	}
+	// 清空以后没有历史了：之后这次会话新写的日志不再从盘上当历史读出来
+	s.logMu.Lock()
+	s.logBaseDay, s.logBaseSize, s.logBaseSeq = time.Now().Format(logDayLayout), 0, 0
 	s.logMu.Unlock()
 	return nil
 }
@@ -142,7 +215,9 @@ func (a *App) SaveLogs(id string) (string, error) {
 	}
 	s.logMu.Lock()
 	logs, server := append([]LogEntry(nil), s.logs...), append([]LogEntry(nil), s.server...)
+	logs = append(logs, s.msgs...)
 	s.logMu.Unlock()
+	sort.Slice(logs, func(i, j int) bool { return logs[i].Seq < logs[j].Seq })
 	if len(logs) == 0 && len(server) == 0 {
 		return "", errNoLogs
 	}
@@ -172,7 +247,15 @@ func (a *App) SaveLogs(id string) (string, error) {
 	return path, nil
 }
 
-// writeLogLine 把一条记录写成一行：时间、级别、种类、内容。
+// writeLogLine 把一条记录写成一行：时间、级别、种类、内容。消息日志带上方向和主题。
 func writeLogLine(w *bufio.Writer, e LogEntry) {
-	fmt.Fprintf(w, "[%s] %-5s %-7s %s\n", time.UnixMilli(e.At).Format("2006-01-02 15:04:05.000"), e.Level, e.Kind, e.Text)
+	extra := ""
+	if e.Kind == LogMsg {
+		dir := "收到"
+		if e.Dir == "out" {
+			dir = "发出"
+		}
+		extra = fmt.Sprintf("%s %s：", dir, e.Topic)
+	}
+	fmt.Fprintf(w, "[%s] %-5s %-7s %s%s\n", time.UnixMilli(e.At).Format("2006-01-02 15:04:05.000"), e.Level, e.Kind, extra, e.Text)
 }

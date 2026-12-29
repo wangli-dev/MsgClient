@@ -488,6 +488,7 @@ func (a *App) OpenLink(link string) error {
 // AIChats 列出对话清单，最近用过的在最上面。
 func (a *App) AIChats() []AIChatSummary {
 	h := a.ai
+	h.wantRelease.Store(false)
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	return append([]AIChatSummary{}, h.index...)
@@ -495,6 +496,7 @@ func (a *App) AIChats() []AIChatSummary {
 
 // AIChatGet 取一段对话。
 func (a *App) AIChatGet(id string) (AIChat, error) {
+	a.ai.wantRelease.Store(false)
 	c, err := a.ai.chat(id)
 	if err != nil {
 		return AIChat{}, err
@@ -672,6 +674,7 @@ func (a *App) AISetAutoScope(chatID, scope string) error {
 // connID、topic 是用户问的时候正看着的连接和主题（首页上是空的），工具里的“这条连接”“这个主题”指的就是它。
 // attach 是带上的附件：文本文件拼在问题后面当资料，图片作为原图发给模型。
 func (a *App) AISend(chatID, text, connID, topic string, attach []AIAttach) error {
+	a.ai.wantRelease.Store(false)
 	text = strings.TrimSpace(text)
 	if len(attach) > 8 {
 		return errors.New("一条消息最多带 8 个附件")
@@ -776,6 +779,8 @@ func (a *App) aiRound(c *aiChat, ctx context.Context, base int, model string) {
 		a.ai.persist(c)
 		a.ai.prune(c.ID)
 		a.aiEmit(c.ID, AIEvent{Kind: aiEvDone, Text: text, Stopped: stopped})
+		// 面板已经关了的话，这一轮收尾时把外部 MCP 的连接和缓存放掉
+		a.ai.releaseIdle()
 		// 第一轮正常答完以后，趁后台用模型起一个短标题（起过的、用户改过标题的会自动跳过）
 		if text == "" && !stopped {
 			go a.aiAutoTitle(c)
@@ -795,6 +800,55 @@ func (a *App) aiRound(c *aiChat, ctx context.Context, base int, model string) {
 	if err != nil && !stopped {
 		text = ai.ShortErr(err)
 	}
+}
+
+// AIRelease 界面关掉 AI 助手面板时调用：AI 工具用到的概率小，不用的时候不常驻内存。
+// 把外部 MCP 服务的连接和工具、技能清单缓存、读进内存的对话都放掉；下次打开或提问时再从配置和文件里恢复、重新连。
+// 有一轮还在回答（或者等着用户点同意）时先不硬放，等这一轮收尾再放（aiRound 的收尾里调 releaseIdle）。
+func (a *App) AIRelease() {
+	a.ai.wantRelease.Store(true)
+	a.ai.releaseIdle()
+}
+
+// releaseIdle 放掉不用的 AI 工具和缓存：没有对话在回答时才放；界面还开着（又调了 AIChats/AIChatGet/AISend）就不放。
+func (h *aiHub) releaseIdle() {
+	if !h.wantRelease.Load() {
+		return
+	}
+	// 锁的顺序一直是先 aiHub 后对话。有对话在忙：外部 MCP 的工具这一轮还要用，等收尾时再来放
+	h.mu.Lock()
+	var drop []string
+	for id, c := range h.chats {
+		c.mu.Lock()
+		busy, empty := c.busy, len(c.Msgs) == 0
+		c.mu.Unlock()
+		if busy {
+			h.mu.Unlock()
+			return
+		}
+		// 说过的对话都写过盘了，读过的放掉（要用时 chat() 从文件里重新读）；空白会话还没落盘，留着
+		if !empty {
+			drop = append(drop, id)
+		}
+	}
+	h.wantRelease.Store(false)
+	for _, id := range drop {
+		delete(h.chats, id)
+	}
+	h.mu.Unlock()
+	// 技能清单下次用到时重新扫
+	h.skillsMu.Lock()
+	h.skills = nil
+	h.skillsAt = time.Time{}
+	h.skillsDirty = true
+	h.skillsMu.Unlock()
+	// 外部 MCP 服务的连接和工具：断开，下一轮提问时 mcpTools 会按当前配置重新连
+	h.mcpMu.Lock()
+	if !h.closed && h.mcp != nil {
+		h.mcp.close()
+		h.mcp = nil
+	}
+	h.mcpMu.Unlock()
 }
 
 // shutdown 收摊：停下正在给的回答、等用户点同意的、外部 MCP 服务的连接和工具服务。

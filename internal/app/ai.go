@@ -16,6 +16,7 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/wangli-dev/MsgClient/internal/ai"
@@ -284,9 +285,12 @@ type aiHub struct {
 	skills      []AISkill // 数据目录 ai-skills 下的用户技能（按文件现状缓存）
 	skillsDirty bool      // 技能文件改过或者刚保存过设置：下次用的时候重新扫描
 	skillsAt    time.Time
+	// wantRelease 界面已经关掉 AI 助手面板：AI 工具用到的概率小，不用的时候不常驻内存。
+	// 还在一轮回答里时先记着，等这一轮收尾再放（见 releaseIdle）
 	// 外部 MCP 服务的连接挂在 ctx 上：程序退出时才断，不跟着某一轮提问走
-	ctx       context.Context
-	ctxCancel context.CancelFunc
+	ctx         context.Context
+	ctxCancel   context.CancelFunc
+	wantRelease atomic.Bool
 }
 
 func newAIHub(dir string) *aiHub {

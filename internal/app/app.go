@@ -6,9 +6,11 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"math"
 	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unicode/utf8"
 
@@ -106,8 +108,10 @@ type App struct {
 	specBroken []string // 读不出来的规范文件和原因，只用在界面上提示
 	specOK     bool     // 缓存是不是有效的
 
-	memStop chan struct{} // 内存看护的停止信号（见 mem.go）
-	memOnce sync.Once
+	memStop    chan struct{} // 内存看护的停止信号（见 mem.go）
+	memOnce    sync.Once
+	uiBackdrop atomic.Bool // 界面现在不在前台（slow / paused）：内存看护每次顺手把它的工作集也清掉
+	logClean   atomic.Bool // 正在后台按大小/天数清日志，免得滚动/保存设置时同时跑好几份
 
 	upd *updater // 新版本的检查、下载和安装（见 update.go）
 
@@ -138,6 +142,9 @@ func New(host Host, dirs DataDirs) (*App, error) {
 	// 内存的回收门槛和空闲时的归还（见 mem.go）
 	initMemoryPolicy()
 	go a.watchMemory(a.memStop)
+	// 旧版本 logs/conn-<编号> 的日志目录搬到按连接名称命名的目录下，再按保留天数清掉过期的旧日志文件
+	a.migrateLogDirs()
+	a.cleanOldLogs()
 	if _, headless := host.(HeadlessHost); !headless {
 		// 新版本的定时检查（见 update.go）。命令行的录制进程没有界面，不查
 		a.initUpdates()
@@ -235,6 +242,10 @@ func (a *App) SaveConnection(conn Connection, password string) error {
 	if err := a.store.Put(conn); err != nil {
 		return err
 	}
+	// 日志目录按连接编号固定（conn-<编号>），改名不用搬目录；目录里的 connection-name.txt 跟着改成新名字
+	if hadOld && old.Name != conn.Name {
+		a.noteLogDirName(conn.ID, conn.Name)
+	}
 	// 改了这条连接用哪几份规范：它正开着的话马上按新的规范重新翻译，历史里的消息也补上
 	if hadOld && !sameSpecs(old.Specs, conn.Specs) {
 		a.applySpecs(conn.ID)
@@ -281,6 +292,7 @@ func (a *App) DeleteConnection(id string) error {
 	}
 	a.dropRecord(id)
 	a.removeHistoryFile(id)
+	_ = os.RemoveAll(a.connLogDir(id))
 	// 翻译规范是全局的，不跟着连接走，删连接不动规范库
 	if err := a.store.Remove(id); err != nil {
 		return err
@@ -472,6 +484,8 @@ func (a *App) SaveSettings(st Settings) error {
 	}
 	// “实时动态展示”的开关可能变了：打开着的连接里，各主题的频率统计跟着开或者关
 	a.applyLive()
+	// 日志保留天数可能改小了：把超期的旧日志文件清掉
+	a.cleanOldLogs()
 	return nil
 }
 
@@ -840,7 +854,7 @@ type ClearEvent struct {
 }
 
 // ClearMessages 清空一个连接的主题树和收到的历史消息，发送历史不受影响。
-// 本地历史文件也一起清掉：用户要的是全部清空，下次连接不能再把旧消息装回来。
+// 旧版本留下的本地历史文件也一起清掉（现在持久化只走按天日志，和日志一样由清理弹框里的“这条连接的日志”清）。
 func (a *App) ClearMessages(id string) error {
 	s, err := a.session(id)
 	if err != nil {
@@ -850,17 +864,10 @@ func (a *App) ClearMessages(id string) error {
 		st.Clear()
 		t.Reset()
 	})
-	// 先停存盘再清文件，清完重新开始，免得队列里剩下的消息又被写回去
+	// 旧版本残留的本地历史文件顺手清掉
 	a.detachHistory(s)
 	if err := core.ClearFile(a.historyPath(id)); err != nil {
-		s.log(LogConnect, LogWarn, "清空本地历史文件失败："+err.Error())
-	}
-	conn, _ := a.store.Get(id)
-	if keepHistory(&conn) {
-		// 刚清空过，不要再把内存里的补写回去
-		if _, err := a.attachHistoryFill(s, conn, false); err != nil {
-			s.log(LogConnect, LogWarn, "重新开始本地历史存盘失败："+err.Error())
-		}
+		s.log(LogConnect, LogWarn, "清空旧版本本地历史文件失败："+err.Error())
 	}
 	a.emit("session:clear", ClearEvent{ConnID: id, Node: 0})
 	// 树整个换掉了，原来盯着的那批节点编号都不作数了
@@ -1031,8 +1038,26 @@ func (a *App) ListMessages(id string, node uint64, limit int) ([]MessageInfo, er
 	if limit <= 0 || limit > defaultPage {
 		limit = defaultPage
 	}
-	var out []MessageInfo
-	s.pipe.Read(func(t *core.Tree, st *core.Store) { out = toInfos(st.Newest(t.LeafIDs(node), limit)) })
+	var full string
+	var list []*core.Stored
+	s.pipe.Read(func(t *core.Tree, st *core.Store) {
+		if n := t.Node(node); n != nil {
+			full = n.Full
+		}
+		list = st.Newest(t.LeafIDs(node), limit)
+	})
+	out := toInfos(list)
+	// 内存里的历史不够一页时，再往更早的方向从日志文件里接着读（2026-12-28 用户：历史消息可以从日志里拿）
+	if len(out) < limit {
+		cutoff := int64(math.MaxInt64)
+		if len(list) > 0 {
+			cutoff = list[0].RecvAt.UnixNano()
+		}
+		hits := s.readLogHitsOlder(full, cutoff, limit-len(out))
+		if len(hits) > 0 {
+			out = append(s.logHitsInfos(hits), out...)
+		}
+	}
 	return out, nil
 }
 
@@ -1061,19 +1086,38 @@ func (a *App) MatchMessages(id string, seqs []uint64, query string) ([]MessageMa
 	lower := strings.ToLower(query)
 	ascii := isASCII(query)
 	// 锁里只取引用，转字符串和匹配在锁外做：几千条大载荷拿着读锁转字符串会挡住接收
-	refs := make([]*core.Stored, 0, len(seqs))
+	refs := make(map[uint64]*core.Stored, len(seqs))
 	s.pipe.Read(func(_ *core.Tree, st *core.Store) {
 		for _, seq := range seqs {
-			if m := st.Get(seq); m != nil && !core.IsBinary(m.Payload) {
-				refs = append(refs, m)
+			if m := st.Get(seq); m != nil {
+				refs[seq] = m
 			}
 		}
 	})
+	var missing []uint64
+	for _, seq := range seqs {
+		if refs[seq] == nil {
+			missing = append(missing, seq)
+		}
+	}
+	logs := s.loadLogPayloads(missing)
 	out := make([]MessageMatch, 0)
-	for _, m := range refs {
-		snippet, ok := matchSnippet(string(m.Payload), query, lower, ascii)
+	for _, seq := range seqs {
+		var payload []byte
+		var binary bool
+		if m := refs[seq]; m != nil {
+			payload, binary = m.Payload, core.IsBinary(m.Payload)
+		} else if d, ok := logs[seq]; ok {
+			payload, binary = d.payload, d.binary || core.IsBinary(d.payload)
+		} else {
+			continue
+		}
+		if binary {
+			continue
+		}
+		snippet, ok := matchSnippet(string(payload), query, lower, ascii)
 		if ok {
-			out = append(out, MessageMatch{Seq: m.Seq, Snippet: snippet})
+			out = append(out, MessageMatch{Seq: seq, Snippet: snippet})
 		}
 	}
 	return out, nil
@@ -1147,9 +1191,25 @@ func (a *App) MessageTexts(id string, seqs []uint64, max int) ([]string, error) 
 		}
 	})
 	out := make([]string, len(seqs))
+	var missing []uint64
 	for i, st := range refs {
-		if st != nil && len(st.Payload) <= max {
-			out[i] = string(st.Payload)
+		if st != nil {
+			if len(st.Payload) <= max {
+				out[i] = string(st.Payload)
+			}
+		} else if seqs[i] != 0 {
+			missing = append(missing, seqs[i])
+		}
+	}
+	if len(missing) > 0 {
+		logs := s.loadLogPayloads(missing)
+		for i, seq := range seqs {
+			if refs[i] != nil {
+				continue
+			}
+			if d, ok := logs[seq]; ok && len(d.payload) <= max {
+				out[i] = string(d.payload)
+			}
 		}
 	}
 	return out, nil
@@ -1193,13 +1253,50 @@ func (a *App) MessagesBefore(id string, node uint64, beforeSeq uint64, limit int
 		limit = defaultPage
 	}
 	page := MessagePage{LastSeq: beforeSeq, Items: []MessageInfo{}}
+	var full string
+	var list []*core.Stored
+	var cutoffNano int64
+	var cutoffKnown bool
+	var beforeTimeNano int64
 	s.pipe.Read(func(t *core.Tree, st *core.Store) {
-		list := st.BeforeMany(t.LeafIDs(node), beforeSeq, limit)
-		page.Items = toInfos(list)
+		if n := t.Node(node); n != nil {
+			full = n.Full
+		}
+		list = st.BeforeMany(t.LeafIDs(node), beforeSeq, limit)
 		if len(list) > 0 {
-			page.LastSeq = list[0].Seq
+			cutoffNano = list[0].RecvAt.UnixNano()
+			cutoffKnown = true
+		}
+		if m := st.Get(beforeSeq); m != nil {
+			beforeTimeNano = m.RecvAt.UnixNano()
 		}
 	})
+	out := toInfos(list)
+	if len(out) < limit {
+		if !cutoffKnown {
+			if beforeSeq > 0 && s.seqBase > 0 && beforeSeq < s.seqBase {
+				// 按时间合成的流水号：毫秒 ×1000 + 微秒，还原出它对应的时刻
+				cutoffNano = int64(beforeSeq/1000)*int64(time.Millisecond) + int64(beforeSeq%1000)*int64(time.Microsecond)
+				cutoffKnown = true
+			} else if beforeTimeNano > 0 {
+				cutoffNano, cutoffKnown = beforeTimeNano, true
+			} else if beforeSeq > 0 {
+				if h, _, ok := s.findLogHeadBySeq(beforeSeq, false); ok {
+					cutoffNano, cutoffKnown = h.recvNano(), true
+				}
+			}
+		}
+		if cutoffKnown {
+			hits := s.readLogHitsOlder(full, cutoffNano, limit-len(out))
+			if len(hits) > 0 {
+				out = append(s.logHitsInfos(hits), out...)
+			}
+		}
+	}
+	page.Items = out
+	if len(out) > 0 {
+		page.LastSeq = out[0].Seq
+	}
 	return page, nil
 }
 
@@ -1216,6 +1313,17 @@ func (a *App) MessagePayload(id string, seq uint64) (MessageDetail, error) {
 			out, found = MessageDetail{Info: toInfo(m), Payload: m.Payload}, true
 		}
 	})
+	if !found {
+		// 内存里没有了就翻日志文件（2026-12-28 用户：历史消息可以从日志里拿）
+		if h, payload, ok := s.findLogHeadBySeq(seq, true); ok {
+			hit := logMsgHit{head: h, seq: seq}
+			info := s.logHitInfo(hit)
+			if info.Size == 0 && len(payload) > 0 {
+				info.Size = len(payload)
+			}
+			out, found = MessageDetail{Info: info, Payload: payload}, true
+		}
+	}
 	if !found {
 		return MessageDetail{}, fmt.Errorf("这条消息已经被淘汰出历史")
 	}

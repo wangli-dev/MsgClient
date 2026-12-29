@@ -1,5 +1,5 @@
 // 程序的主界面：顶栏（兼作窗口的标题栏、页签在这里），下面是一个页签都没打开时的连接列表页，或者当前页签的会话页面。
-import { Suspense, lazy, useEffect, useState } from 'react'
+import { Suspense, lazy, useEffect, useRef, useState } from 'react'
 import { Events, System, Window } from '@wailsio/runtime'
 import { CaptionButtons } from './components/CaptionButtons'
 import { PanelBoundary } from './components/ui'
@@ -43,10 +43,53 @@ export default function App() {
   const setEditing = useStore((s) => s.setEditing)
   const setSettingsOpen = useStore((s) => s.setSettingsOpen)
   const setSpecDialog = useStore((s) => s.setSpecDialog)
+  const initDone = useStore((s) => s.initDone)
+  const pendingRestore = useStore((s) => s.pendingRestore)
+  const resolveRestore = useStore((s) => s.resolveRestore)
+  const resumeTopic = useStore((s) => s.resumeTopic)
+  const restoreAsked = useRef<object | null>(null)
 
   useEffect(() => {
     void init()
   }, [init])
+
+  // 程序重新打开时：启动流程读到了上次关闭时的连接页签，弹框问用户要不要恢复（2026-12-28 用户）。
+  // 放在 App 里用全局确认框，和别的确认框走同一个通道；弹一次就用 restoreAsked 记住，免得连接刷新时重复弹
+  useEffect(() => {
+    if (!pendingRestore || restoreAsked.current === pendingRestore) return
+    restoreAsked.current = pendingRestore
+    const conns = useStore.getState().connections
+    const names = pendingRestore.tabs.map((t) => conns.find((c) => c.id === t.id)?.name || t.id)
+    const shown = names.slice(0, 12).join('、') + (names.length > 12 ? ` 等 ${names.length} 条` : '')
+    void askConfirm({
+      title: '恢复上次关闭时的连接？',
+      body: (
+        <>
+          上次关闭时打开了 {names.length} 条连接：{shown}。
+          <br />
+          点“恢复”会重新打开这些页签并连接；点“取消”从首页开始。
+        </>
+      ),
+      ok: '恢复',
+    }).then((ok) => void resolveRestore(ok))
+  }, [pendingRestore, resolveRestore])
+
+  // 记下当前打开的连接页签（和每个页签选中的主题）：页签、当前页签或选中的主题变了就防抖写一次；
+  // 关窗口时再立刻写一次。启动流程还没做完、或者正在问“要不要恢复”时不写，免得把刚读到的那份冲掉
+  useEffect(() => {
+    if (!initDone || pendingRestore) return
+    const t = window.setTimeout(() => saveLastTabs(), 350)
+    return () => window.clearTimeout(t)
+  }, [initDone, pendingRestore, tabs, activeTab, resumeTopic, connections])
+  useEffect(() => {
+    const flush = () => saveLastTabs()
+    window.addEventListener('pagehide', flush)
+    window.addEventListener('beforeunload', flush)
+    return () => {
+      window.removeEventListener('pagehide', flush)
+      window.removeEventListener('beforeunload', flush)
+    }
+  }, [])
 
   // Ctrl+F：把焦点送到当前面板的搜索框。面板里没有看得见的搜索框时，交给会话页面去展开主题抽屉
   useEffect(() => {
@@ -187,7 +230,19 @@ export default function App() {
       <div className="toasts">
         {toasts.map((t) => (
           <div key={t.id} className={'toast toast-' + t.kind}>
-            {t.text}
+            <span className="toast-text">{t.text}</span>
+            {t.action && (
+              <button
+                type="button"
+                className="toast-action"
+                onClick={() => {
+                  t.action?.run()
+                  useStore.getState().dismissToast(t.id)
+                }}
+              >
+                {t.action.label}
+              </button>
+            )}
           </div>
         ))}
       </div>
@@ -238,6 +293,20 @@ function Tab({ id, name, icon, color, active, onPick, onClose }: TabProps) {
   )
 }
 
+
+/** saveLastTabs 把当前打开的连接页签和每个页签选中的主题写进桌面端配置，下次启动时据此问要不要恢复。 */
+function saveLastTabs() {
+  const s = useStore.getState()
+  if (!s.initDone || s.pendingRestore) return
+  const ids = s.tabs.filter((id) => s.connections.some((c) => c.id === id))
+  void svc
+    .SaveLastSession({
+      tabs: ids.map((id) => ({ id, topic: s.resumeTopic[id] ?? '' })),
+      active: s.activeTab && ids.includes(s.activeTab) ? s.activeTab : '',
+      savedAt: Date.now(),
+    })
+    .catch(() => undefined)
+}
 
 /** 状态栏上显示的当前用户名：各协议取自己那份认证用户名，没填就不显示。 */
 function connUser(c: Connection): string {

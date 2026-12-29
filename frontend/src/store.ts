@@ -3,15 +3,16 @@ import { create } from 'zustand'
 import { dropDraft, dropPayloads, errMsg, onEvent, svc } from './api'
 import { applySyntaxColors } from './palette'
 import { dropTree } from './tree'
-import type { Connection, Layout, ProbeReport, SessionInfo, SessionStats, Settings, SpecMeta, UpdateInfo } from './types'
+import type { Connection, Layout, ProbeReport, ResumeState, SessionInfo, SessionStats, Settings, SpecMeta, UpdateInfo } from './types'
 
 export type ToastKind = 'error' | 'info'
 
-/** 一条提示消息。 */
+/** 一条提示消息。action 是跟在文字后面的小按钮（例如“打开文件夹”），有它时停留久一点。 */
 export interface Toast {
   id: number
   text: string
   kind: ToastKind
+  action?: { label: string; run: () => void }
 }
 
 /** 连接列表上一条测试结束的事件。 */
@@ -68,8 +69,14 @@ export interface StoreState {
   reloadIfIdle: () => Promise<void>
   /** 重载界面释放内存（现场先记到桌面端，重新起来之后恢复页签和选中的主题）。状态栏的按钮和超限时都走它 */
   reloadUi: () => Promise<void>
-  /** 界面重载之后：按桌面端记下的现场重新打开页签（见 restoreAfterReload 的注释） */
-  restoreAfterReload: () => Promise<void>
+  /** 界面重载之后：按桌面端记下的现场重新打开页签（见 restoreAfterReload 的注释）。返回有没有恢复现场 */
+  restoreAfterReload: () => Promise<boolean>
+  /** 程序重新打开时读到的、上次关闭时的连接页签：等着问用户要不要恢复，问完清空 */
+  pendingRestore: ResumeState | null
+  /** 启动流程做完了没有：保存“上次关闭时的页签”要等它做完，免得把刚读到的那份冲掉 */
+  initDone: boolean
+  /** 回答启动时“是否恢复上次关闭时的连接”：恢复就重新打开那些页签并连接，不恢复就从首页开始 */
+  resolveRestore: (ok: boolean) => Promise<void>
   reloaded: boolean
   /** 界面刷新的节拍（见 UiCadence）：窗口不在前台时放慢或停掉，回到前台照常（2026-12-15 用户） */
   uiCadence: UiCadence
@@ -141,7 +148,9 @@ export interface StoreState {
   openAiSettings: () => void
   /** AI 助手的设置存过了：让面板重新取一遍。 */
   bumpAiConfig: () => void
-  toast: (text: string, kind?: ToastKind) => void
+  toast: (text: string, kind?: ToastKind, action?: Toast['action']) => void
+  /** 收起一条提示（点了提示上的动作按钮之后用）。 */
+  dismissToast: (id: number) => void
   /** 开始或取消一条连接的测试。 */
   toggleTest: (id: string) => Promise<void>
   /** 记住界面某个部分的大小或位置。界面会频繁调用，真正写盘的地方做了延后。 */
@@ -277,6 +286,19 @@ function installCadenceWatcher() {
 /** 多久没操作算闲下来。界面在空闲时重载，看消息的人不会被突然闪一下 */
 const RELOAD_IDLE_MS = 5 * 60 * 1000
 
+/** restoreTabs 按记下的现场重新打开连接页签（界面重载后的恢复和启动时用户点“恢复”共用）。
+ *  state.tabs 里已经被删掉的连接不打开；选中的主题记在 resumeTopic 里，页签挂上之后主题树自己去选中。 */
+async function restoreTabs(state: ResumeState) {
+  const tabs = (state.tabs ?? []).filter((t) => useStore.getState().connections.some((c) => c.id === t.id))
+  if (tabs.length === 0) return
+  const resumeTopic: Record<string, string> = {}
+  for (const t of tabs) if (t.topic) resumeTopic[t.id] = t.topic
+  useStore.setState({ resumeTopic })
+  for (const t of tabs) await useStore.getState().openTab(t.id)
+  const active = state.active && tabs.some((t) => t.id === state.active) ? state.active : tabs[tabs.length - 1].id
+  useStore.setState({ activeTab: active })
+}
+
 export const useStore = create<StoreState>((set, get) => ({
   settings: null,
   connections: [],
@@ -286,6 +308,8 @@ export const useStore = create<StoreState>((set, get) => ({
   sessionStats: {},
   sessionUi: {},
   resumeTopic: {},
+  pendingRestore: null,
+  initDone: false,
   reloaded: false,
   uiCadence: 'active',
   recording: {},
@@ -319,7 +343,22 @@ export const useStore = create<StoreState>((set, get) => ({
     }
     get().applyTheme()
     await Promise.all([get().refreshConnections(), get().refreshSpecs()])
-    await get().restoreAfterReload()
+    // 启动流程只在第一次 init 时做：设置窗口保存后会再调一次 init 刷新设置，不能每次都弹“恢复上次关闭时的连接”
+    // （2026-12-28 用户：设置点保存怎么弹这个窗）。界面重载时 initDone 也是假，照常先走 restoreAfterReload
+    if (!get().initDone) {
+      const restored = await get().restoreAfterReload()
+      if (!restored) {
+        // 程序重新打开（不是界面内存超限重载）：读上次关闭时落盘的连接页签，有就弹框问要不要恢复
+        try {
+          const last = await svc.GetLastSession()
+          const tabs = (last?.tabs ?? []).filter((t) => get().connections.some((c) => c.id === t.id))
+          if (tabs.length > 0) set({ pendingRestore: { tabs, active: last.active ?? '', savedAt: last.savedAt ?? 0 } })
+        } catch {
+          // 读不到就不提示，照常从首页开始
+        }
+      }
+    }
+    set({ initDone: true })
     if (removeListeners.length > 0) return
     // 监听桌面端推来的会话状态和连接测试的开始、结束
     onEvent<SessionInfo>('session:state', (info) =>
@@ -361,23 +400,28 @@ export const useStore = create<StoreState>((set, get) => ({
     computeCadence()
   },
 
-  /** 界面内存超限自动重载之后：把重载前打开的页签重新打开、选中的主题记下来，各页签挂上之后自己选中它。 */
+  /** 界面内存超限自动重载之后：把重载前打开的页签重新打开、选中的主题记下来，各页签挂上之后自己选中它。
+   *  返回有没有恢复（没有时启动流程才去检查“上次关闭时的连接”的提示）。 */
   restoreAfterReload: async () => {
     let state
     try {
       state = await svc.GetResume()
     } catch {
-      return
+      return false
     }
     const tabs = (state?.tabs ?? []).filter((t) => get().connections.some((c) => c.id === t.id))
-    if (tabs.length === 0) return
-    const resumeTopic: Record<string, string> = {}
-    for (const t of tabs) if (t.topic) resumeTopic[t.id] = t.topic
-    set({ resumeTopic })
-    for (const t of tabs) await get().openTab(t.id)
-    const active = state.active && tabs.some((t) => t.id === state.active) ? state.active : tabs[tabs.length - 1].id
-    set({ activeTab: active, reloaded: true })
+    if (tabs.length === 0) return false
+    await restoreTabs({ tabs, active: state.active ?? '', savedAt: state.savedAt ?? 0 })
+    set({ reloaded: true })
     get().toast('界面内存超过了上限，刚才在你空闲时自动重载了一次：打开的页签和选中的主题已经恢复')
+    return true
+  },
+
+  resolveRestore: async (ok) => {
+    const pending = get().pendingRestore
+    if (!pending) return
+    set({ pendingRestore: null })
+    if (ok) await restoreTabs(pending)
   },
 
   reloadIfIdle: async () => {
@@ -544,12 +588,14 @@ export const useStore = create<StoreState>((set, get) => ({
   openAiSettings: () => set((s) => ({ settingsOpen: true, aiSettingsNonce: s.aiSettingsNonce + 1 })),
   bumpAiConfig: () => set((s) => ({ aiConfigStamp: s.aiConfigStamp + 1 })),
 
-  toast: (text, kind = 'info') => {
+  toast: (text, kind = 'info', action) => {
     const id = ++toastSeq
-    set((s) => ({ toasts: [...s.toasts.slice(-4), { id, text, kind }] }))
-    // 几秒后自动消失，错误提示留久一点
-    window.setTimeout(() => set((s) => ({ toasts: s.toasts.filter((t) => t.id !== id) })), kind === 'error' ? 6000 : 2500)
+    set((s) => ({ toasts: [...s.toasts.slice(-4), { id, text, kind, action }] }))
+    // 几秒后自动消失，错误提示和带按钮的提示留久一点
+    window.setTimeout(() => set((s) => ({ toasts: s.toasts.filter((t) => t.id !== id) })), action ? 8000 : kind === 'error' ? 6000 : 2500)
   },
+
+  dismissToast: (id) => set((s) => ({ toasts: s.toasts.filter((t) => t.id !== id) })),
 
   toggleTest: async (id) => {
     try {

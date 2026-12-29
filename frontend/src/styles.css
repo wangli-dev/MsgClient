@@ -405,7 +405,9 @@ pre {
   color: var(--err);
 }
 
-/* 顶栏兼作窗口的标题栏：按住顶栏的空白处拖动可以移动窗口，里面的按钮和页签不参与拖动 */
+/* 顶栏兼作窗口的标题栏：按住顶栏的空白处拖动可以移动窗口，里面的按钮和页签不参与拖动。
+   顶栏整行铺一层底色并加底边（2026-12-28 用户：页签那一行做个背景色，要不然不清晰），
+   和下面的会话画布分开，页签的淡底色落在上面也更好认 */
 .topbar {
   --wails-draggable: drag;
   flex: none;
@@ -416,6 +418,8 @@ pre {
   align-items: center;
   gap: 4px;
   padding: 0 8px;
+  background: var(--bg-1);
+  border-bottom: 1px solid var(--line);
 }
 
 .topbar > * {
@@ -1237,6 +1241,12 @@ select.input:focus {
   font-size: calc(12px * var(--font-scale));
 }
 
+/* 设置页（含采集过滤）里的说明和例子跟控件列对齐：标签列 156px + 间隔 12px = 168px */
+.settings-page .form-note,
+.settings-page .examples {
+  margin-left: 168px;
+}
+
 .example {
   height: 22px;
   padding: 0 9px;
@@ -1383,7 +1393,13 @@ select.input:focus {
 }
 
 .modal .section-title {
-  margin: 14px 0 7px;
+  margin: 16px 0 7px;
+}
+
+/* 弹框里小节标题下面的说明和接下来的字段之间留一点空，别贴着（连接编辑的“存储与过滤”等） */
+.modal .section-title + .muted.small {
+  margin-bottom: 10px;
+  line-height: 1.55;
 }
 
 /* 弹框窄了放不下时：左边那句说明自己占一行（放不下就截短），按钮整体靠右折到下一行，不会伸出去（2026-12-11 用户） */
@@ -2049,6 +2065,15 @@ select.input:focus {
   border-radius: 10px;
   box-shadow: var(--shadow);
   z-index: 20;
+}
+
+/* 菜单挂在 body 上按窗口坐标定位，不再被抽屉的 overflow 裁掉（2026-12-29 用户：这个弹出框还是展示不出来） */
+.menu-pop.menu-pop-fixed {
+  position: fixed;
+  right: auto;
+  top: auto;
+  z-index: 300;
+  max-width: calc(100vw - 16px);
 }
 
 .menu-pop button {
@@ -3914,6 +3939,22 @@ body[data-splitting] .ai-resize::before {
 
 .ai-found-row {
   margin: 4px 0;
+  display: grid;
+  grid-template-columns: auto minmax(110px, 170px) minmax(120px, 1fr) minmax(110px, 1fr) auto;
+  align-items: center;
+  gap: 6px 8px;
+}
+
+/* 本机接口那一行的路径、密钥/默认模型说明：单行省略，别把“添加”按钮挤到下一行 */
+.ai-found-row .ai-found-note {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ai-found-row .ai-found-name {
+  width: 100%;
 }
 
 .ai-found-kind {
@@ -4093,8 +4134,11 @@ body[data-splitting] .ai-resize::before {
   color: var(--fg);
 }
 
-/* 圆角的页签，选中的那一个下面有一条强调色的横线 */
+/* 圆角页签：统一用主题强调色（--tab-color 固定为 --accent，不再取每条连接自己的颜色），
+   用淡底色＋左侧竖条＋底部横线把页签区强调出来（2026-12-25 用户：顶部页签颜色强调一点、不要随机色用固定一个颜色）。 */
 .tab {
+  --tab-color: var(--accent);
+  position: relative;
   display: flex;
   align-items: center;
   gap: 6px;
@@ -4102,22 +4146,38 @@ body[data-splitting] .ai-resize::before {
   min-width: 104px;
   /* 页签高度 30 → 26，跟着顶栏收窄（2026-12-16 用户：顶部工具栏紧凑一点） */
   height: 26px;
-  padding: 0 3px 0 9px;
+  padding: 0 3px 0 12px;
+  border: 1px solid transparent;
   border-radius: 7px;
+  background: color-mix(in srgb, var(--tab-color) 10%, transparent);
   color: var(--fg-1);
   cursor: pointer;
-  transition: background 0.12s, color 0.12s;
+  transition: background 0.12s, color 0.12s, box-shadow 0.12s;
+}
+
+/* 左边的连接色竖条：未选中也看得见，一眼区分各个连接 */
+.tab::before {
+  content: '';
+  position: absolute;
+  left: 3px;
+  top: 6px;
+  bottom: 6px;
+  width: 3px;
+  border-radius: 2px;
+  background: var(--tab-color);
 }
 
 .tab:hover {
-  background: var(--bg-3);
+  background: color-mix(in srgb, var(--tab-color) 18%, transparent);
+  box-shadow: inset 0 -2px 0 color-mix(in srgb, var(--tab-color) 65%, transparent);
 }
 
 .tab.is-active {
-  background: var(--card);
-  border: 1px solid var(--line);
+  background: color-mix(in srgb, var(--tab-color) 24%, transparent);
+  border-color: color-mix(in srgb, var(--tab-color) 60%, var(--line));
   color: var(--fg);
-  box-shadow: inset 0 -2px 0 var(--accent);
+  font-weight: 600;
+  box-shadow: inset 0 -2px 0 var(--tab-color);
 }
 
 /* 页签上的红绿灯：绿=连着，黄=连接中/重连中，红=断开或出错 */
@@ -4180,6 +4240,9 @@ body[data-splitting] .ai-resize::before {
 }
 
 .toast {
+  display: flex;
+  align-items: center;
+  gap: 10px;
   max-width: 70vw;
   padding: 8px 16px;
   border-radius: 12px;
@@ -4189,6 +4252,32 @@ body[data-splitting] .ai-resize::before {
   box-shadow: var(--shadow);
   white-space: pre-wrap;
   user-select: text;
+}
+
+.toast-text {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+/* 提示上的动作按钮（例如“打开文件夹”）：提示本身不挡点击，只有这个按钮能点 */
+.toast-action {
+  flex: none;
+  height: 24px;
+  padding: 0 10px;
+  border: 1px solid color-mix(in srgb, var(--accent) 45%, var(--line));
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--accent) 12%, var(--card));
+  color: var(--accent);
+  font: inherit;
+  font-size: calc(12px * var(--font-scale));
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  pointer-events: auto;
+}
+
+.toast-action:hover {
+  background: color-mix(in srgb, var(--accent) 22%, var(--card));
 }
 
 .toast-error {

@@ -60,3 +60,60 @@ func (a *App) GetResume() ResumeState {
 	}
 	return st
 }
+
+// SaveLastSession 记下当前打开的连接页签（和每个页签选中的主题），写进配置等下次启动时问要不要恢复。
+// 只留还存在的连接和空白页签以外的页签；同一编号只留一条。前端在页签变化时调它（防抖），退出前也会再写一次。
+func (a *App) SaveLastSession(state ResumeState) error {
+	tabs := make([]ResumeTab, 0, len(state.Tabs))
+	seen := make(map[string]bool, len(state.Tabs))
+	for _, t := range state.Tabs {
+		id, topic := strings.TrimSpace(t.ID), strings.TrimSpace(t.Topic)
+		if id == "" || seen[id] {
+			continue
+		}
+		if _, ok := a.store.Get(id); !ok {
+			continue
+		}
+		seen[id] = true
+		tabs = append(tabs, ResumeTab{ID: id, Topic: topic})
+	}
+	active := strings.TrimSpace(state.Active)
+	if active != "" && !seen[active] {
+		active = ""
+	}
+	if active == "" && len(tabs) > 0 {
+		active = tabs[len(tabs)-1].ID
+	}
+	return a.store.SetLastSession(ResumeState{Tabs: tabs, Active: active, SavedAt: time.Now().UnixMilli()})
+}
+
+// GetLastSession 取出上次关闭时落盘的连接页签，给启动时的“是否恢复上次关闭时的连接”提示用。
+// 已经被删掉的连接不返回；取过不清掉：用户选完后前端会把当前的页签（恢复后的或空的）重新写回来。
+func (a *App) GetLastSession() ResumeState {
+	st := a.store.LastSession()
+	if len(st.Tabs) == 0 {
+		return ResumeState{}
+	}
+	tabs := make([]ResumeTab, 0, len(st.Tabs))
+	for _, t := range st.Tabs {
+		if _, ok := a.store.Get(t.ID); !ok {
+			continue
+		}
+		tabs = append(tabs, t)
+	}
+	if len(tabs) == 0 {
+		return ResumeState{}
+	}
+	active := st.Active
+	found := false
+	for _, t := range tabs {
+		if t.ID == active {
+			found = true
+			break
+		}
+	}
+	if !found {
+		active = ""
+	}
+	return ResumeState{Tabs: tabs, Active: active, SavedAt: st.SavedAt}
+}

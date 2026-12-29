@@ -17,6 +17,7 @@ export function HomeView() {
       <nav className="rail">
         <button type="button" className="rail-add" title="新建连接" style={{ order: orderOf('conn') + 5 }} onClick={() => setEditing(newConnection('mqtt'))}>
           <Icon name="plus" size={15} />
+          <span className="rail-label">新建</span>
         </button>
         {[
           ['tree', '主题', 'tree'],
@@ -24,6 +25,7 @@ export function HomeView() {
         ].map(([icon, label, key]) => (
           <button key={icon} type="button" className="rail-btn" title={label} style={{ order: orderOf(key) }} disabled>
             <Icon name={icon} size={20} />
+            <span className="rail-label">{label}</span>
           </button>
         ))}
         <i className="rail-sep" />
@@ -35,11 +37,13 @@ export function HomeView() {
         ].map(([icon, label, key]) => (
           <button key={icon} type="button" className="rail-btn" title={label} style={{ order: orderOf(key) }} disabled>
             <Icon name={icon} size={20} />
+            <span className="rail-label">{label}</span>
           </button>
         ))}
         <i className="rail-sep" />
         <button type="button" className="rail-btn" title="发布" style={{ order: orderOf('publish') }} disabled>
           <Icon name="send" size={20} />
+          <span className="rail-label">发布</span>
         </button>
       </nav>
       <div className="workspace">

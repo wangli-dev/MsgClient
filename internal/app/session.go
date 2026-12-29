@@ -88,9 +88,21 @@ type session struct {
 
 	logMu  sync.Mutex
 	logs   []LogEntry // 这个连接的操作日志，从旧到新
+	msgs   []LogEntry // 这个连接的消息日志（收到的和发出的），环形、有上限，从旧到新
 	server []LogEntry // 从服务器的日志追踪读回来的日志，从旧到新
-	logSeq int64      // 日志的流水号，两份日志共用
+	logSeq int64      // 日志的流水号，三份日志共用
 	dialAt time.Time  // 最近一次开始建立连接的时间，连上之后用它在日志里写用时
+	msgLog *msgLogger // 日志落盘器（按天的日志文件），关会话时停掉，重连时重新开
+	// 这次会话开始前当天日志文件已有的日期和大小：读历史日志时只读这之前的（清空日志后改成今天、0）
+	logBaseDay  string
+	logBaseSize int64
+	// 这次会话开始时当天已经滚动出来的最大分片序号：之后滚动出来的分片是这次会话写的，不再当历史读
+	logBaseSeq int
+	// 这次会话开始的时间和流水号起点（毫秒时间戳 ×1000）：日志里上一次会话的消息按时间合成更小的流水号，
+	// 本次会话的流水号都在起点之后，两边排在一起不会乱序（2026-12-28 历史消息从日志里读）
+	msgStart   time.Time
+	seqBase    uint64
+	maxPayload int
 
 	traceMu sync.Mutex
 	trace   *traceRun // 正在进行的服务器日志追踪，没有时为空
@@ -102,27 +114,29 @@ type session struct {
 func (a *App) newSession(c Connection, password string) (*session, error) {
 	storeCfg := c.Store
 	storeCfg.Normalize()
-	s := &session{app: a, conn: c, watched: make(map[uint64]watchInfo), state: StateConnecting, clients: make(map[string]*ClientInfo)}
+	now := time.Now()
+	s := &session{app: a, conn: c, watched: make(map[uint64]watchInfo), state: StateConnecting, clients: make(map[string]*ClientInfo), msgStart: now, seqBase: sessionSeqBase(now), maxPayload: storeCfg.MaxPayload}
 	s.pipe = core.NewPipeline(storeCfg)
+	// 流水号从时间起点开始分配：日志里上一次会话的消息合成的时间流水号都比它小，装回来的本地历史和新消息都在它之后
+	s.pipe.Write(func(_ *core.Tree, st *core.Store) { st.SkipTo(s.seqBase) })
 	s.pipe.SetFilter(&c.Filter)
 	// 这条连接用得上的翻译规范拆成规则装进管道：配了规则才解析载荷；进来之前先把规则装好，第一条消息就能带上翻译
 	s.pipe.SetMappings(a.connRulesFor(&c))
 	// 各主题的频率统计默认是关的：它每秒要把所有活跃的节点过一遍，消息密、主题多时开销不小。
 	// 由“频率”那项自己的开关控制，关着时后台不算（2026-12-12 用户：性能优先，关掉的功能不要后台处理）
 	s.pipe.SetRates(a.store.Settings().TreeRates)
+	// 日志落盘和消息日志的回调：接入管道每处理一条消息，在日志里记一条（同时按天写进日志文件）
+	s.startLogStore()
+	s.pipe.SetMsgLog(s.logMessage)
 	s.pipe.Start()
-	// “历史保存到本地”开着时，把上次存下的消息装回内存，并开始把新消息写进文件。
-	// 装不装得动都不影响连接：装回的条数和失败的原因写进操作日志
-	if n, err := a.attachHistory(s, c); err != nil {
-		s.log(LogConnect, LogWarn, "本地历史没有存上："+err.Error())
-	} else if n > 0 {
-		s.log(LogConnect, LogInfo, fmt.Sprintf("已从本地历史装入 %d 条消息", n))
-	}
+	// 持久化只走按天日志（2026-12-29 用户：本地保存和日志重复，合并成日志）：
+	// 重启或重连以后消息列表从 logs 里的日志文件往回翻，不再另外挂本地历史文件。
 	s.log(LogConnect, LogInfo, "开始连接："+protocolLabel(c)+" "+connAddress(c))
 	a.emit("session:state", s.info())
 	if err := a.dial(s, c, password); err != nil {
 		s.log(LogConnect, LogFault, "连接失败："+err.Error())
 		s.pipe.Stop()
+		s.stopLogStore()
 		return nil, err
 	}
 	return s, nil
@@ -276,17 +290,11 @@ func (a *App) redial(id string, s *session) error {
 	s.dialing, s.closing = true, false
 	s.state, s.errMsg, s.subErr = StateConnecting, "", false
 	s.mu.Unlock()
+	s.startLogStore()
 	s.log(LogConnect, LogInfo, "重新连接")
 	a.emit("session:state", s.info())
 
 	s.pipe.Start()
-	// 断开时存盘停了，这里接着开：装回断开期间写进文件的那一段（装完再开存盘，见 attachHistory），
-	// 并把断开期间还留在内存里的消息补写进去。原来重新连接时没有这一步，断开以后收的消息不再保存到本地
-	if n, err := a.attachHistory(s, conn); err != nil {
-		s.log(LogConnect, LogWarn, "本地历史没有接着存上："+err.Error())
-	} else if n > 0 {
-		s.log(LogConnect, LogInfo, fmt.Sprintf("已从本地历史装入 %d 条消息", n))
-	}
 	err := a.dial(s, conn, a.store.Password(id))
 	s.mu.Lock()
 	s.dialing = false
@@ -301,6 +309,7 @@ func (a *App) redial(id string, s *session) error {
 	}
 	if err != nil {
 		s.pipe.Stop()
+		s.stopLogStore()
 	}
 	a.emit("session:state", s.info())
 	return err
@@ -440,6 +449,8 @@ func (s *session) close() {
 		cancel()
 	}
 	s.pipe.Stop()
+	// 日志落盘跟着停：队列里剩下的写完、落盘、关文件。文件本身保留给下次打开时看历史日志
+	s.stopLogStore()
 	// 连接断了，之前记下的其他客户端就不作数了
 	s.forgetClients()
 	s.app.emit("session:state", s.info())

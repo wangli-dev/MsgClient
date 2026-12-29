@@ -881,7 +881,7 @@ export function ConnectionDialog({ conn, onClose }: { conn: Connection; onClose:
                   type="number"
                   min={0}
                   value={draft.store.maxBytes > 0 ? String(draft.store.maxBytes / 1048576) : ''}
-                  placeholder="64"
+                  placeholder="32"
                   onChange={(e) => setStore({ maxBytes: numOrNull(e.target.value) ? numOrNull(e.target.value) * 1048576 : 0 })}
                 />
               </Field>
@@ -892,7 +892,7 @@ export function ConnectionDialog({ conn, onClose }: { conn: Connection; onClose:
                 <input className="input" type="number" min={0} value={storeNum(draft.store.reserve)} placeholder="20" onChange={(e) => setStore({ reserve: numOrNull(e.target.value) })} />
               </Field>
               <Field label="每主题上限（条）">
-                <input className="input" type="number" min={0} value={storeNum(draft.store.perTopicMax)} placeholder="2000" onChange={(e) => setStore({ perTopicMax: numOrNull(e.target.value) })} />
+                <input className="input" type="number" min={0} value={storeNum(draft.store.perTopicMax)} placeholder="10000" onChange={(e) => setStore({ perTopicMax: numOrNull(e.target.value) })} />
               </Field>
               <Field label="单条载荷上限（KB）">
                 <input

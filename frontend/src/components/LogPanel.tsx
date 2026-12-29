@@ -15,13 +15,13 @@ interface Props {
   onOpenClients: () => void
 }
 
-/** 筛选的类别。error 是所有出了问题的记录，不分它是哪一类操作。 */
-type Kind = 'all' | 'error' | 'connect' | 'sub' | 'pub' | 'server'
+/** 筛选的类别。error 是所有出了问题的记录，不分它是哪一类操作。msg 是收发消息的日志（历史消息）。 */
+type Kind = 'all' | 'error' | 'connect' | 'sub' | 'pub' | 'msg' | 'server'
 
-/** 列表里最多留多少条，超出的从最早的丢起。 */
-const MAX_ENTRIES = 7000
+/** 列表里最多留多少条，超出的从最早的丢起（日志页只展示最新的，完整历史在日志文件里）。 */
+const MAX_ENTRIES = 400
 /** 一次最多画多少行。 */
-const MAX_ROWS = 2500
+const MAX_ROWS = 200
 /** 追踪开始后这么久还一行都没读到，就提示可能的原因。 */
 const TRACE_HINT_MS = 15000
 
@@ -35,6 +35,7 @@ const KIND_NAMES: Record<string, string> = {
   trace: '追踪',
   filter: '规则',
   error: '问题',
+  msg: '消息',
 }
 
 /** LogPanel 显示一个连接的日志。 */
@@ -42,6 +43,13 @@ export function LogPanel({ connId, onOpenClients }: Props) {
   const protocol = useStore((s) => s.connections.find((c) => c.id === connId)?.protocol ?? 'mqtt')
   const api = useStore((s) => s.connections.find((c) => c.id === connId)?.mqtt?.brokerApi)
   const toast = useStore((s) => s.toast)
+  const saveSettings = useStore((s) => s.saveSettings)
+  const logDays = useStore((s) => s.settings?.logDays || 7)
+  const [daysDraft, setDaysDraft] = useState(String(logDays))
+  useEffect(() => setDaysDraft(String(logDays)), [logDays])
+  const logMaxMB = useStore((s) => s.settings?.logMaxMB ?? 0)
+  const [maxDraft, setMaxDraft] = useState(String(logMaxMB))
+  useEffect(() => setMaxDraft(String(logMaxMB)), [logMaxMB])
   const [entries, setEntries] = useState<LogEntry[]>([])
   const [kind, setKind] = useState<Kind>('all')
   const [filter, setFilter] = useState('')
@@ -69,17 +77,26 @@ export function LogPanel({ connId, onOpenClients }: Props) {
   useEffect(() => {
     setEntries([])
     lastSeq.current = 0
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [connId, cleaned])
 
-  /** 取新的日志。after 之后的那一截接在后面。 */
+  /** 取新的日志。after 之后的那一截接在后面。消息多时一次没取完（一页 1000 条）就接着取，最多连着取几页。 */
   const poll = async () => {
     try {
-      const page = await svc.SessionLogs(connId, lastSeq.current, 500)
-      const got = page?.items ?? []
-      if (got.length > 0) {
-        lastSeq.current = got[got.length - 1].seq
+      let after = lastSeq.current
+      const merged: LogEntry[] = []
+      for (let n = 0; n < 6; n++) {
+        const page = await svc.SessionLogs(connId, after, 1000)
+        const got = page?.items ?? []
+        if (got.length === 0) break
+        merged.push(...got)
+        after = got[got.length - 1].seq
+        if (got.length < 1000) break
+      }
+      if (merged.length > 0) {
+        lastSeq.current = after
         setEntries((old) => {
-          const all = old.concat(got)
+          const all = old.concat(merged)
           return all.length > MAX_ENTRIES ? all.slice(all.length - MAX_ENTRIES) : all
         })
       }
@@ -151,8 +168,10 @@ export function LogPanel({ connId, onOpenClients }: Props) {
   }, [trace?.on])
 
   const q = filter.trim().toLowerCase()
+  // 日志页只看最新的：盘上按天存的完整日志用“打开日志文件”去看（2026-12-28 用户：不要展示所有日志）
+  const allEntries = entries
   // 文字筛同时看内容和这件事跟哪个主题有关
-  const matched = entries.filter((e) => (kind === 'all' || (kind === 'error' ? e.level === 'error' : e.kind === kind)) && (q === '' || e.text.toLowerCase().includes(q) || (e.topic ?? '').toLowerCase().includes(q)))
+  const matched = allEntries.filter((e) => (kind === 'all' || (kind === 'error' ? e.level === 'error' : e.kind === kind)) && (q === '' || e.text.toLowerCase().includes(q) || (e.topic ?? '').toLowerCase().includes(q)))
   const shown = matched.slice(-MAX_ROWS)
 
   // 开着自动滚动、又停在最下面的时候，来了新日志就跟着往下走
@@ -169,6 +188,32 @@ export function LogPanel({ connId, onOpenClients }: Props) {
     } catch (e) {
       toast(errMsg(e), 'error')
     }
+  }
+
+  const openLogFile = async () => {
+    try {
+      await svc.ShowLogFile(connId)
+    } catch (e) {
+      toast(errMsg(e), 'error')
+    }
+  }
+
+  /** 日志保留天数就在日志页里改（2026-12-29 用户）：1～365 天，回车或离开输入框时保存，保存后桌面端立刻按新天数清旧文件。 */
+  const commitDays = () => {
+    let n = Math.round(Number(daysDraft))
+    if (!Number.isFinite(n)) n = logDays
+    n = Math.min(365, Math.max(1, n))
+    setDaysDraft(String(n))
+    if (n !== logDays) void saveSettings({ logDays: n })
+  }
+
+  /** 日志总大小上限（MB，0 不限）：和保留天数一样回车或离开输入框时保存，保存后桌面端立刻按上限清最旧的日志。 */
+  const commitMax = () => {
+    let n = Math.round(Number(maxDraft))
+    if (!Number.isFinite(n) || n < 0) n = logMaxMB
+    n = Math.min(102400, Math.max(0, n))
+    setMaxDraft(String(n))
+    if (n !== logMaxMB) void saveSettings({ logMaxMB: n })
   }
 
   const startTrace = async () => {
@@ -213,8 +258,9 @@ export function LogPanel({ connId, onOpenClients }: Props) {
   const alarms = overview?.alarms ?? []
   const traceIdle = trace?.on && trace.lines === 0 && Date.now() - trace.since > TRACE_HINT_MS
   const counts = {
-    error: entries.filter((e) => e.level === 'error').length,
-    server: entries.filter((e) => e.kind === 'server').length,
+    error: allEntries.filter((e) => e.level === 'error').length,
+    server: allEntries.filter((e) => e.kind === 'server').length,
+    msg: allEntries.filter((e) => e.kind === 'msg').length,
   }
 
   return (
@@ -229,12 +275,48 @@ export function LogPanel({ connId, onOpenClients }: Props) {
             { value: 'connect', label: '连接' },
             { value: 'sub', label: '订阅' },
             { value: 'pub', label: '发布' },
+            { value: 'msg', label: counts.msg > 0 ? `消息 ${fmtNum(counts.msg)}` : '消息', title: '最近收到的和发出去的消息（按天存在日志文件里，更早的用“打开日志文件”查看）' },
             { value: 'server', label: counts.server > 0 ? `服务器 ${fmtNum(counts.server)}` : '服务器', title: '从服务器的日志追踪读回来的' },
           ]}
         />
         <div className="inline-filter grow">
           <input className="input" placeholder="筛选日志…" value={filter} onChange={(e) => setFilter(e.target.value)} />
         </div>
+        <label className="log-days" title="日志保留天数（1～365 天）。超过的按天日志文件会自动删掉；每条连接的日志按连接编号固定存在 logs 文件夹里，改名不影响日志位置">
+          <span className="muted small">保留</span>
+          <input
+            className="input input-num"
+            type="number"
+            min={1}
+            max={365}
+            value={daysDraft}
+            onChange={(e) => setDaysDraft(e.target.value)}
+            onBlur={commitDays}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') e.currentTarget.blur()
+              if (e.key === 'Escape') setDaysDraft(String(logDays))
+            }}
+          />
+          <span className="muted small">天</span>
+        </label>
+        <label className="log-days log-max" title="日志总大小上限（MB，0 表示不限）。超过后从最旧的日志文件开始删，直到不超过上限；正在写的当天文件等滚出去以后再清">
+          <span className="muted small">上限</span>
+          <input
+            className="input input-num"
+            type="number"
+            min={0}
+            max={102400}
+            value={maxDraft}
+            onChange={(e) => setMaxDraft(e.target.value)}
+            onBlur={commitMax}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') e.currentTarget.blur()
+              if (e.key === 'Escape') setMaxDraft(String(logMaxMB))
+            }}
+          />
+          <span className="muted small">MB</span>
+        </label>
+        <IconButton icon="folderOpen" title="打开日志文件（在文件夹里显示最近的日志文件）" onClick={() => void openLogFile()} />
         <IconButton icon="arrowDown" active={follow} title={follow ? '来了新日志自动滚到最下面，点一下不再自动滚' : '来了新日志不自动滚动，点一下改成自动滚到最下面'} onClick={() => setFollow((v) => !v)} />
         <IconButton icon="download" title="把日志存成文本文件" onClick={() => void save()} />
       </div>
@@ -405,20 +487,31 @@ export function LogPanel({ connId, onOpenClients }: Props) {
         )}
 
         {shown.length === 0 ? (
-          <div className="empty small">{entries.length === 0 ? '还没有日志。连接、订阅、发布这些操作都会记在这里。' : '没有符合筛选条件的日志'}</div>
+          <div className="empty small">{allEntries.length === 0 ? '还没有日志。连接、订阅、发布这些操作和收发的消息都会记在这里。' : '没有符合筛选条件的日志'}</div>
         ) : (
           <div className="log-list">
-            {matched.length > MAX_ROWS && <div className="muted small log-more">只列出了最近的 {MAX_ROWS} 条，一共 {fmtNum(matched.length)} 条。可以用上面的筛选缩小范围。</div>}
-            {shown.map((e) => (
-              <div key={e.seq} className={'log-row is-' + e.level}>
-                <span className="log-time">{fmtTime(e.at, true)}</span>
-                <span className="log-level" title={LEVEL_NAMES[e.level] ?? e.level} />
-                <span className="log-kind">{KIND_NAMES[e.kind] ?? e.kind}</span>
-                {/* 订阅、发布的记录写明是哪个主题 */}
-                {e.topic && <span className="log-topic">{e.topic}</span>}
-                <span className={'log-text' + (e.kind === 'server' ? ' is-server' : '')}>{e.text}</span>
-              </div>
-            ))}
+            {matched.length > MAX_ROWS && <div className="muted small log-more">只列出最新的 {MAX_ROWS} 条；更早的日志用上面的“打开日志文件”查看。</div>}
+            {shown.map((e, i) =>
+              e.kind === 'msg' ? (
+                // 消息日志：主题在第一行，内容换到下一行单独占一行（2026-12-29 用户：主题后换行展示一行内容）
+                <div key={`${e.seq}-${e.at}-${i}`} className={'log-row is-msg is-' + e.level + (e.dir === 'out' ? ' is-out' : '')}>
+                  <span className="log-time">{fmtTime(e.at, true)}</span>
+                  <span className="log-level" title={LEVEL_NAMES[e.level] ?? e.level} />
+                  <span className="log-kind">{e.dir === 'out' ? '发出' : '收到'}</span>
+                  <span className="log-topic">{e.topic}</span>
+                  <span className="log-msg-text" title={e.text}>{e.text}</span>
+                </div>
+              ) : (
+                <div key={`${e.seq}-${e.at}-${i}`} className={'log-row is-' + e.level}>
+                  <span className="log-time">{fmtTime(e.at, true)}</span>
+                  <span className="log-level" title={LEVEL_NAMES[e.level] ?? e.level} />
+                  <span className="log-kind">{KIND_NAMES[e.kind] ?? e.kind}</span>
+                  {/* 订阅、发布的记录写明是哪个主题 */}
+                  {e.topic && <span className="log-topic">{e.topic}</span>}
+                  <span className={'log-text' + (e.kind === 'server' ? ' is-server' : '')}>{e.text}</span>
+                </div>
+              )
+            )}
           </div>
         )}
       </div>
