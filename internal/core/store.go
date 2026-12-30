@@ -499,6 +499,78 @@ func (s *Store) Add(env *Envelope, leaf *Node, seq uint64, format string) {
 	}
 }
 
+// prepend 把一条消息插到主题环形缓冲区的最前面（最旧的一头）。调用方已经确认还有名额和字节。
+func (s *Store) prepend(r *topicRing, st *Stored) {
+	if r.count == len(r.buf) {
+		nb := make([]*Stored, r.limit)
+		for i := 0; i < r.count; i++ {
+			nb[i] = r.buf[(r.head+i)%len(r.buf)]
+		}
+		r.buf = nb
+		r.head = 0
+	}
+	r.head = (r.head - 1 + len(r.buf)) % len(r.buf)
+	r.buf[r.head] = st
+	r.count++
+	s.addBytes(r, int64(len(st.Payload)))
+	s.usedMsgs++
+	st.refs++
+}
+
+// prependRecent 把一条历史消息插到“最近消息”列表的最前面；列表已经满了就不放（保留的总是较新的那些）。
+func (s *Store) prependRecent(st *Stored) {
+	if len(s.recent) == 0 || s.recLen >= len(s.recent) {
+		return
+	}
+	s.recHead = (s.recHead - 1 + len(s.recent)) % len(s.recent)
+	s.recent[s.recHead] = st
+	s.recLen++
+	st.refs++
+}
+
+// PrependHistory 把一条以前会话的历史消息装进存储：它的流水号比当前会话的都小，插在主题缓冲的最旧一头。
+// 它不挤占当前会话已经收到的消息：条数预算、每主题上限或字节预算不够时不收（返回 false），留给消息列表从日志里按需读。
+// 调用方按从新到旧的顺序装，这样名额不够时留下的是离现在最近的那一批；调用方要已经持有写锁。
+func (s *Store) PrependHistory(env *Envelope, leaf *Node, seq uint64, format string) bool {
+	if leaf == nil || env == nil {
+		return false
+	}
+	if s.usedMsgs >= int64(s.budget) || s.usedBytes >= s.cfg.MaxBytes {
+		return false
+	}
+	r := s.topics[leaf.ID]
+	if r == nil {
+		r = s.newRing(leaf)
+	}
+	payload := env.Payload
+	truncated := false
+	if len(payload) > s.cfg.MaxPayload {
+		payload = append(make([]byte, 0, s.cfg.MaxPayload), payload[:s.cfg.MaxPayload]...)
+		truncated = true
+	}
+	if s.usedBytes+int64(len(payload)) > s.cfg.MaxBytes {
+		return false
+	}
+	if r.count >= r.limit {
+		if r.limit >= s.cfg.PerTopicMax || s.usedMsgs >= int64(s.budget) {
+			return false
+		}
+		r.limit++
+		heap.Fix(&s.limits, r.heapIdx)
+	}
+	st := &Stored{
+		Seq: seq, Topic: env.Addr, Key: env.Key, RecvAt: env.RecvAt, QoS: env.QoS, Retain: env.Retain,
+		Size: len(env.Payload), Payload: payload, Truncated: truncated, Binary: env.Binary, Out: env.Out,
+		Format: format, Trans: env.Trans,
+	}
+	s.prepend(r, st)
+	s.prependRecent(st)
+	if st.refs > 0 {
+		s.bySeq[st.Seq] = st
+	}
+	return true
+}
+
 // Latest 返回若干节点名下历史里最新的一条消息，没有消息时返回 nil。nodeIDs 是末级节点的编号。
 // 只比较每个主题的最后一条，主题再多也很快。调用方要已经持有读锁。
 func (s *Store) Latest(nodeIDs []uint64) *Stored {

@@ -25,7 +25,7 @@ export function ruleForTopic(rules: readonly MsgFieldRule[], protocol: string, t
   let best: MsgFieldRule | null = null
   let bestScore = -1
   for (const r of rules) {
-    if (r.mode !== 'off' && (r.paths ?? []).length === 0) continue
+    if (!ruleActive(r)) continue
     if (r.protocol && r.protocol !== protocol) continue
     if (!topicMatch(r.topic ?? '', topic)) continue
     const score = r.topic === topic ? 100000 : topicSpecificity(r.topic ?? '')
@@ -35,6 +35,31 @@ export function ruleForTopic(rules: readonly MsgFieldRule[], protocol: string, t
     }
   }
   return best
+}
+
+/** 一条规则的两个字段清单：只显示（include）和排除（exclude）。
+ *  旧配置的 hide 规则（Paths 里是排除字段）也按排除清单读，界面上编辑时会自动迁成新的 pick + Exclude 写法。 */
+export function ruleLists(r: MsgFieldRule): { include: string[]; exclude: string[] } {
+  if (r.mode === 'off') return { include: [], exclude: [] }
+  if (r.mode === 'hide') return { include: [], exclude: r.paths ?? [] }
+  return { include: r.paths ?? [], exclude: r.exclude ?? [] }
+}
+
+/** 规则有没有在过滤：off 是明确不过滤（也要保留，用来盖住范围更宽的规则），pick 要至少有一个字段。 */
+export function ruleActive(r: MsgFieldRule): boolean {
+  if (r.mode === 'off') return true
+  const l = ruleLists(r)
+  return l.include.length > 0 || l.exclude.length > 0
+}
+
+/** 规则清单里的一句话说明。 */
+function ruleSummary(r: MsgFieldRule): string {
+  if (r.mode === 'off') return '不过滤'
+  const { include, exclude } = ruleLists(r)
+  if (include.length > 0 && exclude.length > 0) return `显示 ${include.length} · 排除 ${exclude.length}`
+  if (include.length > 0) return `只显示 ${include.length}`
+  if (exclude.length > 0) return `排除 ${exclude.length}`
+  return '未选字段'
 }
 
 /** 规则可以针对的协议，和翻译规范那一份一致。 */
@@ -47,8 +72,6 @@ const PROTOCOLS = [
   { id: 'serial', label: '串口' },
   { id: 'modbus', label: 'Modbus' },
 ]
-
-const MODE_TEXT: Record<string, string> = { off: '不过滤', pick: '只显示', hide: '排除' }
 
 /** 读一个记在本机的开关。 */
 function pref(key: string, fallback: string): string {
@@ -86,6 +109,8 @@ export function FieldsDialog({ connId, topic, onClose }: { connId: string; topic
     return rules.length > 0 ? ruleKey(rules[rules.length - 1]) : ''
   })
   const cur = useMemo(() => rules.find((r) => ruleKey(r) === sel) ?? null, [rules, sel])
+  // 字段清单编辑哪一份：只显示（include）还是排除（exclude）
+  const [kind, setKind] = useState<'include' | 'exclude'>('include')
   // 选中的那条被删掉了（或者被后端归一化并掉了）：换成清单里的最后一条
   useEffect(() => {
     if (cur) return
@@ -98,7 +123,7 @@ export function FieldsDialog({ connId, topic, onClose }: { connId: string; topic
     void saveSettings({ msgRules: [...rules.filter((r) => r !== cur), { ...cur, ...p }] })
   }
   const addRule = () => {
-    const r: MsgFieldRule = { topic, protocol: '', mode: 'pick', paths: [] }
+    const r: MsgFieldRule = { topic, protocol: '', mode: 'pick', paths: [], exclude: [] }
     void saveSettings({ msgRules: [...rules, r] })
     setSel(ruleKey(r))
   }
@@ -176,25 +201,46 @@ export function FieldsDialog({ connId, topic, onClose }: { connId: string; topic
   )
   const allOpen = (open: boolean) => setClosed(open ? new Set() : new Set(buildFieldTree(fields).kids.map((k) => k.path).filter((p) => p !== '')))
 
-  const picked = useMemo(() => new Set(cur?.paths ?? []), [cur])
-  /** 勾选框：一组路径一起勾上或者去掉。 */
+  const lists = useMemo(() => (cur ? ruleLists(cur) : { include: [], exclude: [] }), [cur])
+  const picked = useMemo(() => new Set(kind === 'include' ? lists.include : lists.exclude), [lists, kind])
+  /** 把两个清单一起写回：当前编辑的是旧 hide 规则时顺手迁成新的 pick 写法。 */
+  const patchLists = (include: string[], exclude: string[]) => {
+    if (!cur) return
+    patch({ mode: cur.mode === 'off' ? 'off' : 'pick', paths: include, exclude })
+  }
+  /** 勾选框：一组路径一起勾上或者去掉（加到当前正在编辑的那一份清单里）。 */
   const pickPaths = (paths: string[], on: boolean) => {
     if (!cur) return
-    const set = new Set(cur.paths ?? [])
+    const set = new Set(kind === 'include' ? lists.include : lists.exclude)
     for (const p of paths) {
       if (on) set.add(p)
       else set.delete(p)
     }
-    patch({ paths: [...set] })
+    const next = [...set]
+    if (kind === 'include') patchLists(next, lists.exclude)
+    else patchLists(lists.include, next)
+  }
+  const clearPicked = () => {
+    if (!cur) return
+    if (kind === 'include') patchLists([], lists.exclude)
+    else patchLists(lists.include, [])
   }
   // 手动加上的字段（最近的消息里没见过、按路径写进来的）
-  const manual = [...picked].filter((p) => !fields.some((f) => f.path === p))
+  const curList = kind === 'include' ? lists.include : lists.exclude
+  const manual = curList.filter((p) => !fields.some((f) => f.path === p))
   const [typing, setTyping] = useState('')
   const addManual = () => {
     const p = typing.trim()
-    if (p !== '' && !picked.has(p)) patch({ paths: [...picked, p] })
+    if (p !== '' && !curList.includes(p)) {
+      if (kind === 'include') patchLists([...lists.include, p], lists.exclude)
+      else patchLists(lists.include, [...lists.exclude, p])
+    }
     setTyping('')
   }
+  // 换了规则先回到“只显示”那一栏
+  useEffect(() => {
+    setKind('include')
+  }, [sel])
   // 新建了一条空规则：字段树先全部展开，直接勾
   useEffect(() => {
     if (cur && (cur.paths ?? []).length === 0 && fields.length > 0) setClosed(new Set())
@@ -206,7 +252,7 @@ export function FieldsDialog({ connId, topic, onClose }: { connId: string; topic
       <div className="fields-page">
         <div className="muted small fields-intro">
           规则按主题匹配，是全局的：一处添加，所有连接都能用（也可以只给某种协议）。消息列表里一个主题只用管着它的那条规则，几条都匹配时用最具体的；
-          没有规则管着的主题按 设置 → 消息列表 里的默认值。
+          没有规则管着的主题按 设置 → 消息列表 里的默认值。每条规则可以同时设置“只显示的字段”和“排除的字段”：排除会从只显示的结果里再去掉。
         </div>
         <div className="fields-lib">
           <div className="fields-rules" style={pane.style}>
@@ -223,7 +269,7 @@ export function FieldsDialog({ connId, topic, onClose }: { connId: string; topic
                   <span className="mono ellipsis">{r.topic || '（所有主题）'}</span>
                   <span className="muted small nowrap">
                     {r.protocol ? `${r.protocol} · ` : ''}
-                    {MODE_TEXT[r.mode] ?? r.mode} {(r.paths ?? []).length}
+                    {ruleSummary(r)}
                   </span>
                   {/* 这个主题正被这条规则管着：标出来 */}
                   {applied && ruleKey(applied) === ruleKey(r) && <span className="tag fields-applied">管着当前主题</span>}
@@ -238,7 +284,7 @@ export function FieldsDialog({ connId, topic, onClose }: { connId: string; topic
               <div className="muted small mapping-empty">
                 <Icon name="filter" size={26} />
                 <div>左边选一条规则，右边改它管哪些主题、怎么过滤、选哪些字段。</div>
-                <div>内容是 JSON 时可以只显示选中的字段，或者把选中的字段从内容里去掉。</div>
+                <div>内容是 JSON 时可以只显示选中的字段、排除选中的字段，或者两者同时用。</div>
               </div>
             ) : (
               <>
@@ -262,11 +308,10 @@ export function FieldsDialog({ connId, topic, onClose }: { connId: string; topic
                       ))}
                     </Select>
                   </div>
-                  <div className="fields-pick-field is-narrow" title="只显示勾选的字段，或者把勾选的字段从内容里去掉">
+                  <div className="fields-pick-field is-narrow" title="过滤字段时按右边两个清单（只显示 / 排除）过滤；选“不过滤”用来盖住范围更宽的规则">
                     <span className="fields-pick-label">方式</span>
-                    <Select className="input input-sm" value={cur.mode === 'hide' ? 'hide' : cur.mode === 'off' ? 'off' : 'pick'} onChange={(v) => patch({ mode: v })}>
-                      <option value="pick">只显示选中的</option>
-                      <option value="hide">排除选中的</option>
+                    <Select className="input input-sm" value={cur.mode === 'off' ? 'off' : 'pick'} onChange={(v) => patch({ mode: v })}>
+                      <option value="pick">过滤字段</option>
                       <option value="off">不过滤（盖住范围更宽的规则）</option>
                     </Select>
                   </div>
@@ -278,14 +323,42 @@ export function FieldsDialog({ connId, topic, onClose }: { connId: string; topic
                 </div>
                 {cur.mode !== 'off' && (
                   <>
-                    <div className="stats-pick fields-pick">
+                    <div className="fields-kind-row">
+                      <SegTabs<'include' | 'exclude'>
+                        value={kind}
+                        onChange={setKind}
+                        items={[
+                          { value: 'include', label: `只显示 ${lists.include.length}`, title: '只保留勾选的字段（以及它们的下级）；一个都不勾表示不限制显示哪些字段' },
+                          { value: 'exclude', label: `排除 ${lists.exclude.length}`, title: '从结果里去掉勾选的字段（以及它们的下级）；可以和只显示同时用' },
+                        ]}
+                      />
                       <span className="stats-pick-count">
-                        已选 <b>{picked.size}</b> 个字段
+                        {kind === 'include' ? (
+                          <>
+                            已选 <b>{lists.include.length}</b> 个显示字段
+                          </>
+                        ) : (
+                          <>
+                            已排除 <b>{lists.exclude.length}</b> 个字段
+                          </>
+                        )}
                       </span>
-                      <Button disabled={fields.length === 0} onClick={() => pickPaths(fields.map((f) => f.path), true)}>
-                        全部字段
+                      <span className="muted small fields-kind-hint">
+                        {kind === 'include'
+                          ? `只显示勾选的字段（勾父字段会连下级一起保留）；不勾就是显示全部字段${lists.exclude.length > 0 ? `，另外排除 ${lists.exclude.length} 个字段` : '，也可以在“排除”里再去掉一些字段'}。`
+                          : `勾选的字段会从内容里去掉${lists.include.length > 0 ? `（在“只显示 ${lists.include.length} 个”的结果里再去掉）` : '，其余字段都保留'}。`}
+                      </span>
+                    </div>
+                    <div className="stats-pick fields-pick">
+                      <Button disabled={fields.length === 0} title="把当前清单的所有字段都勾上" onClick={() => pickPaths(fields.map((f) => f.path), true)}>
+                        全选
                       </Button>
-                      <IconButton icon="broom" title="清空勾选" disabled={picked.size === 0} onClick={() => patch({ paths: [] })} />
+                      <IconButton
+                        icon="broom"
+                        title={kind === 'include' ? '清空显示字段（清空后不限制显示哪些字段）' : '清空排除字段'}
+                        disabled={picked.size === 0}
+                        onClick={clearPicked}
+                      />
                       <i className="pick-sep" />
                       <SegTabs<'row' | 'flat'>
                         value={flat ? 'flat' : 'row'}
@@ -346,7 +419,7 @@ export function FieldsDialog({ connId, topic, onClose }: { connId: string; topic
                       <input
                         className="input input-sm mono"
                         spellCheck={false}
-                        placeholder="手动加上一个字段路径，回车添加，例如 data.state、items[].id"
+                        placeholder={`手动加一个${kind === 'include' ? '显示' : '排除'}字段路径，回车添加，例如 data.state、items[].id`}
                         value={typing}
                         onChange={(e) => setTyping(e.target.value)}
                         onKeyDown={(e) => {
@@ -358,7 +431,7 @@ export function FieldsDialog({ connId, topic, onClose }: { connId: string; topic
                         }}
                       />
                       {manual.map((p) => (
-                        <button key={p} type="button" className="field-chip" title={`${p}（手动添加的，最近的消息里还没见到；点一下去掉）`} onClick={() => pickPaths([p], false)}>
+                        <button key={p} type="button" className="field-chip" title={`${p}（手动添加的${kind === 'include' ? '显示' : '排除'}字段，最近的消息里还没见到；点一下去掉）`} onClick={() => pickPaths([p], false)}>
                           <span className="mono ellipsis">{p}</span>
                           <Icon name="close" size={11} />
                         </button>

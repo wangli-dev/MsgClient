@@ -724,12 +724,20 @@ export function Menu({ icon, label, title, chip = false, children }: { icon?: st
       const ar = anchorEl.getBoundingClientRect()
       const pr = el.getBoundingClientRect()
       const m = 8
-      // 默认和按钮右边对齐、放在按钮下面；下面放不下就翻到按钮上面，左右都限制在窗口里
+      // 默认和按钮右边对齐、放在按钮下面；下面放不下就翻到按钮上面。
+      // 先限制在所在的工具栏/面板里面（抽屉窄时不会伸到左边的主题树或右边的详情上），再限制在窗口里
       let left = ar.right - pr.width
       let top = ar.bottom + 4
       if (top + pr.height > window.innerHeight - m) {
         if (ar.top - pr.height - 4 >= m) top = ar.top - pr.height - 4
         else top = Math.max(m, window.innerHeight - m - pr.height)
+      }
+      const host = anchorEl.closest('.msg-tools, .detail-tools, .drawer-head') as HTMLElement | null
+      const hr = host?.getBoundingClientRect()
+      if (hr) {
+        const minL = hr.left + 4
+        const maxL = hr.right - 4 - pr.width
+        left = maxL >= minL ? Math.min(Math.max(left, minL), maxL) : minL
       }
       if (left + pr.width > window.innerWidth - m) left = window.innerWidth - m - pr.width
       if (left < m) left = m
@@ -1029,8 +1037,8 @@ export function useDismiss(ref: React.RefObject<HTMLElement>, open: boolean, onC
     if (!open) return
     const down = (e: MouseEvent) => {
       const t = e.target as HTMLElement
-      // 触发弹出层的按钮自己不算，否则点一下按钮会先关再开
-      if (t.closest('[data-pop-toggle]')) return
+      // 自己的触发按钮在 ref 里面，点了不关（由按钮自己切换开/关）；点别的弹出层的按钮不在 ref 里，
+      // 先把这一个关掉——以前放过了所有 data-pop-toggle，两个弹出层会同时开着叠在一起（2026-12-30 用户截图）
       const inside = !!(ref.current?.contains(t) || extra?.current?.contains(t))
       if (!inside) onClose()
     }
@@ -1133,24 +1141,34 @@ export function Popover({
       const anchorEl = ref.current
       const el = panelRef.current
       if (!anchorEl || !el) return
+      const m = 8
+      const ar = anchorEl.getBoundingClientRect()
+      // 面板挂在工具栏下面，但横向跟着触发按钮走，并限制在工具栏（抽屉）里面：
+      // 抽屉窄、面板比抽屉宽时，右对齐会把整块面板推到左边的主题树上（2026-12-30 用户截图）；
+      // 这时把面板最大宽度收到抽屉宽度以内，再左右夹在抽屉里面
+      let hostRect: DOMRect | null = null
+      if (inset) {
+        const host = anchorEl.closest('.detail-tools, .msg-tools, .drawer-head') as HTMLElement | null
+        hostRect = (host ?? anchorEl).getBoundingClientRect()
+        el.style.maxWidth = `${Math.max(180, Math.floor(hostRect.width - 8))}px`
+        el.style.minWidth = '0px'
+      }
       const pr = el.getBoundingClientRect()
       const w = pr.width
       const h = pr.height
-      const m = 8
-      const ar = anchorEl.getBoundingClientRect()
       let left = 0
       let top = 0
-      if (inset) {
-        // 面板挂在工具栏下面，但横向跟着触发按钮走（2026-12-29 用户：消息列表显示内容弹出框位置调整一下）：
-        // 按钮在面板左边时面板也靠左放在按钮下面，不再整个贴到面板右边
-        const host = anchorEl.closest('.detail-tools, .msg-tools, .drawer-head') as HTMLElement | null
-        const hr = (host ?? anchorEl).getBoundingClientRect()
-        top = hr.bottom + 2
+      if (inset && hostRect) {
+        top = hostRect.bottom + 2
+        left = right ? ar.right - w : ar.left
+        const minL = hostRect.left + 4
+        const maxL = hostRect.right - 4 - w
+        left = maxL >= minL ? Math.min(Math.max(left, minL), maxL) : minL
       } else {
         top = ar.bottom + 6
+        left = right ? ar.right - w : ar.left
       }
       // 默认右对齐按钮；右对齐会超出窗口或靠到窗口外时，先试左对齐按钮，再不行就夹进窗口
-      left = right ? ar.right - w : ar.left
       if (left < m || left + w > window.innerWidth - m) {
         const leftAligned = ar.left
         const rightAligned = ar.right - w

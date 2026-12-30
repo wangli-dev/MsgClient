@@ -55,8 +55,13 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
   const theme = useStore((s) => s.theme)
   const toast = useStore((s) => s.toast)
   const update = useStore((s) => s.update)
-  // 从 AI 助手里点“设置”打开时直接落在 AI 助手那一页
-  const [page, setPage] = useState<Page>(() => (useStore.getState().aiSettingsNonce > 0 ? 'ai' : 'look'))
+  // 从 AI 助手里点“设置”打开时直接落在 AI 助手那一页；从消息面板“更多显示设置”打开时落在消息列表页
+  const [page, setPage] = useState<Page>(() => {
+    const st = useStore.getState()
+    if (st.aiSettingsNonce > 0) return 'ai'
+    const want = st.settingsOpenPage as Page
+    return ['look', 'tree', 'messages', 'detail', 'store', 'data', 'ai', 'about'].includes(want) ? want : 'look'
+  })
   // 自定义字体名：保存着的字体不是几种预设之一时填在这里
   const [customFont, setCustomFont] = useState(() => (['default', 'yahei', 'simhei', 'kai'].includes(settings?.uiFont ?? 'default') ? '' : (settings?.uiFont ?? '')))
   const [draft, setDraft] = useState<Settings>(() => structuredClone(settings ?? ({} as Settings)))
@@ -284,14 +289,14 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
               }}
             />
           </FormRow>
-          <FormRow label="配色主题" hint="只换强调色和主题树里各个层级的颜色，底色、正文的颜色、内容的语法色都不变">
+          <FormRow label="配色主题" hint="每套按同一个色系换强调色、主题树层级色和内容的语法色；都是压低饱和度和亮度的柔色，适合长时间看，底色和正文不变">
             <div className="palette-picker">
               {PALETTES.map((p) => (
                 <button
                   key={p.id}
                   type="button"
                   className={'palette-card' + (palette === p.id ? ' is-on' : '')}
-                  title={`强调色和主题树的层级色换成“${p.name}”这一套`}
+                  title={`强调色、主题树的层级色和内容的语法色换成“${p.name}”这一套`}
                   onClick={() => pick({ palette: p.id })}
                 >
                   <span className="palette-dots">
@@ -362,6 +367,19 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
         <div className="settings-page">
           <div className="settings-intro">主题树里显示什么。这几项是以后新打开的连接的默认样子；当前这条连接上，主题抽屉右上角的“显示”里也能改。</div>
           <Switch checked={draft.treeCounts} onChange={(on) => set({ treeCounts: on })} label="消息数" hint="每个主题收到了多少条。数量本来就有，显示出来不花额外的力气" />
+          <Switch
+            checked={draft.treeTopicCounts ?? false}
+            onChange={(on) => set({ treeTopicCounts: on })}
+            disabled={!draft.treeCounts}
+            label="主题数"
+            hint="紧凑模式在消息数前面带上名下有多少个主题（2t·971m）。默认关闭"
+          />
+          <Switch
+            checked={draft.treeDotFlash ?? true}
+            onChange={(on) => set({ treeDotFlash: on })}
+            label="新消息闪烁"
+            hint="有新消息进来时在主题名后面闪一下小圆点（整棵树 2 秒内最多一次）；不闪数字，数字照常更新。默认开着"
+          />
           <Switch checked={draft.treeRates} onChange={(on) => set({ treeRates: on })} label="频率" hint="每个主题最近的速率。统计要每秒把活跃的主题都过一遍，主题多、消息密时很占处理器，看完记得关" />
           <Switch checked={draft.treeLast} onChange={(on) => set({ treeLast: on })} label="最新消息" hint="每一行下面显示名下最新的一条消息。关着时一行只有一个主题，更清爽" />
           <Switch
@@ -435,22 +453,34 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
             </Select>
           </FormRow>
           <Switch checked={draft.msgZebra ?? true} onChange={(on) => set({ msgZebra: on })} label="行间线" hint="每一条消息下面画一条细分隔线，看长列表时不容易串行" />
-          <FormRow label="内容的字段（默认值）" hint="没有规则管着的主题怎么过滤内容。一个主题匹配上规则时用那条规则（规则在消息列表的“显示方式 → 选择字段…”里管，2026-12-14 起是全局的、按主题匹配）">
+          <FormRow label="内容的字段（默认值）" hint="没有规则管着的主题怎么过滤内容。一个主题匹配上规则时用那条规则（规则在消息列表的“显示方式 → 管理字段规则…”里管，是全局的、按主题匹配）。只显示和排除可以同时用">
             <div className="settings-inline">
-              <Select className="input input-sm" value={draft.msgPickMode ?? 'off'} onChange={(v) => set({ msgPickMode: v })}>
+              <Select className="input input-sm" value={draft.msgPickMode === 'pick' || draft.msgPickMode === 'hide' ? 'pick' : 'off'} onChange={(v) => set({ msgPickMode: v })}>
                 <option value="off">不过滤</option>
-                <option value="pick">只显示选中的</option>
-                <option value="hide">排除选中的</option>
+                <option value="pick">过滤字段</option>
               </Select>
-              <input
-                className="input input-sm mono"
-                spellCheck={false}
-                title="字段路径，逗号隔开；例如 data.state, items[].id"
-                placeholder={draft.msgPickMode === 'off' ? '（模式是不过滤时不用填）' : '字段路径，逗号隔开'}
-                value={(draft.msgPick ?? []).join(', ')}
-                onChange={(e) => set({ msgPick: e.target.value.split(',').map((x) => x.trim()).filter((x) => x !== '') })}
-              />
+              <span className="muted small">{draft.msgPickMode === 'off' ? '不过滤内容里的字段' : '按下面两个清单过滤，可同时使用'}</span>
             </div>
+          </FormRow>
+          <FormRow label="只显示的字段" hint="只保留这些字段（勾父字段会连下级一起保留）；留空表示不限制显示哪些字段。例如 data.state, items[].id">
+            <input
+              className="input input-sm mono"
+              spellCheck={false}
+              disabled={draft.msgPickMode === 'off'}
+              placeholder="留空表示全部字段；多个用逗号隔开"
+              value={(draft.msgPick ?? []).join(', ')}
+              onChange={(e) => set({ msgPick: e.target.value.split(',').map((x) => x.trim()).filter((x) => x !== '') })}
+            />
+          </FormRow>
+          <FormRow label="排除的字段" hint="从结果里去掉这些字段（只显示清单里的字段也会再被排除）；可以留空。例如 timestamp, desc">
+            <input
+              className="input input-sm mono"
+              spellCheck={false}
+              disabled={draft.msgPickMode === 'off'}
+              placeholder="不排除字段；多个用逗号隔开"
+              value={(draft.msgPickExclude ?? []).join(', ')}
+              onChange={(e) => set({ msgPickExclude: e.target.value.split(',').map((x) => x.trim()).filter((x) => x !== '') })}
+            />
           </FormRow>
         </div>
       )}

@@ -25,106 +25,120 @@ export interface PaletteDef {
 }
 
 /**
- * 几套配色主题。都是蓝、青、绿、紫这一族的冷色，不用红、橙、黄这类告警色，也不用和“已连接”一样的纯绿。
- * idea、vsc、one、github 四套照 JetBrains IDEA 新 UI、VS Code（Dark+）、One Dark、GitHub（Dark/Light）的配色习惯做的，
- * 语法色沿用各家编辑器的语言高亮习惯（键是蓝、字符串是绿、数字是橙黄），没有逐色复刻。
+ * 几套配色主题（2026-12-30 用户：颜色跟主题不搭、别太亮太刺眼，适合长期盯着看，还要和翻译注释分得开）：
+ * 每套的强调色、主题树层级色和 JSON 语法色都按同一个色系配，不再是一套底色配固定的语法色。
+ * 都是蓝、青、绿、紫这一族的冷色，不用红、橙、黄这类告警色；饱和度和亮度统一压低，深色底上不再用刺眼的亮蓝和荧光绿。
+ * idea、vsc、one、github 四套照各家编辑器的语言高亮习惯（键/字符串/数字/布尔各一色），但色值统一做了哑光处理，没有逐色复刻。
  *
- * 颜色都按 WCAG 的对比度和相对亮度核对过：
- * - 深色底（#1a1e25）：每个颜色的相对亮度都在 0.34 左右，对面板底的对比度约 6:1。
- *   照编辑器原样抄来的浅色在深色底上亮度到 0.6～0.8，看着刺眼，所以统一压暗了（用户 2026-12-08 要求“不要有太亮的颜色”）。
- * - 浅色底（#ffffff）：每个颜色的对比度都不低于 5:1。
+ * 颜色按 WCAG 的对比度和相对亮度核对过：
+ * - 深色底（#14171c / 面板 #232932）：每个颜色的相对亮度约 0.29，对面板底的对比度约 4.7:1、对底色约 5.8:1，
+ *   饱和度比原来低一档（原来 0.34 亮度、接近纯色的亮蓝亮紫看久了刺眼）。
+ * - 浅色底（#ffffff / #f4f6fa）：每个颜色的相对亮度约 0.155，对白底约 5.1:1、对浅灰底约 4.6:1，颜色压深但收着饱和度。
+ * 翻译注释的灰/琥珀色单独在 session.css 的 --trans / --trans-unmapped 里定，不用语法色，和内容分得开。
  */
 export const PALETTES: PaletteDef[] = [
   {
     id: 'blue',
     name: '靛蓝',
-    accent: { dark: '#4c8dff', light: '#2358d9' },
+    accent: { dark: '#7294c8', light: '#346dc2' },
     levels: {
-      dark: ['#7da7d8', '#22a999', '#94a3e4', '#19abc0', '#62a8ca'],
-      light: ['#1d4ed8', '#115e59', '#4338ca', '#155e75', '#075985'],
+      dark: ['#7295c3', '#4ba09a', '#938bc9', '#509db0', '#8191c6'],
+      light: ['#396fb5', '#2b7974', '#6d5fc7', '#2e7789', '#4d68c4'],
+    },
+    syntax: {
+      dark: { key: '#7095c5', str: '#50a183', num: '#b68b4c', bool: '#a685c3', null: '#8b93a0', time: '#4e9eae' },
+      light: { key: '#396fb5', str: '#307b5f', num: '#8d672d', bool: '#8c54bc', null: '#5d6e8c', time: '#2f7785' },
     },
   },
   {
     id: 'teal',
     name: '青碧',
-    accent: { dark: '#24b09f', light: '#0f766e' },
+    accent: { dark: '#45a198', light: '#217a71' },
     levels: {
-      dark: ['#47b5a3', '#5d9fbf', '#7ea9da', '#6ea5aa', '#52b18b'],
-      light: ['#0f766e', '#0369a1', '#1d4ed8', '#0e7490', '#047857'],
+      dark: ['#48a198', '#6699ba', '#50a27e', '#8391c5', '#4e9eae'],
+      light: ['#297a72', '#34739d', '#2e7b5a', '#5168c2', '#2d7786'],
+    },
+    syntax: {
+      dark: { key: '#6399b9', str: '#50a279', num: '#b38c49', bool: '#a287c1', null: '#86959c', time: '#4a9fa5' },
+      light: { key: '#357498', str: '#307b56', num: '#8b682c', bool: '#8657bb', null: '#557280', time: '#2c787e' },
     },
   },
   {
     id: 'violet',
     name: '紫罗兰',
-    accent: { dark: '#a78bfa', light: '#6d28d9' },
+    accent: { dark: '#9f87c9', light: '#8153d1' },
     levels: {
-      dark: ['#a89cda', '#8794d0', '#cc91d6', '#769fcd', '#e175f1'],
-      light: ['#6d28d9', '#4338ca', '#a21caf', '#1d4ed8', '#7e22ce'],
+      dark: ['#9f88c7', '#7d92c4', '#b880b4', '#8d8dc9', '#b082bf'],
+      light: ['#8058c4', '#456ac1', '#a848a1', '#6262c8', '#9e49b8'],
+    },
+    syntax: {
+      dark: { key: '#7e92c8', str: '#53a184', num: '#b68b4c', bool: '#b281be', null: '#9590a1', time: '#519dad' },
+      light: { key: '#4969c2', str: '#327a60', num: '#8d672d', bool: '#9f4ab4', null: '#736794', time: '#317785' },
     },
   },
   {
     id: 'green',
     name: '松绿',
-    accent: { dark: '#2ab281', light: '#065f46' },
+    accent: { dark: '#49a284', light: '#217c5e' },
     levels: {
-      dark: ['#55b58f', '#41a797', '#68b685', '#60a4c5', '#71a9af'],
-      light: ['#047857', '#0f766e', '#147d3b', '#0369a1', '#1d4ed8'],
+      dark: ['#4ca285', '#4ba098', '#51a45c', '#6699ba', '#50a374'],
+      light: ['#2b7b60', '#2b7972', '#2e7d39', '#34739d', '#2e7c50'],
+    },
+    syntax: {
+      dark: { key: '#6a97bf', str: '#50a36c', num: '#b68b4c', bool: '#a586c1', null: '#849792', time: '#4f9ea7' },
+      light: { key: '#3772a5', str: '#307c49', num: '#8d672d', bool: '#8b55ba', null: '#51756c', time: '#2f7880' },
     },
   },
   {
     id: 'idea',
     name: 'IDEA',
-    accent: { dark: '#589df6', light: '#2f68d9' },
+    accent: { dark: '#6a96c8', light: '#316fb7' },
     levels: {
-      dark: ['#7da3f4', '#3ca797', '#a89bf0', '#4ea8b5', '#75a4d2'],
-      light: ['#2f68d9', '#0e726e', '#7d53ce', '#0b6e8d', '#2f5fa5'],
+      dark: ['#7295c3', '#4ba098', '#a287c6', '#549cb2', '#8390c7'],
+      light: ['#396fb5', '#2b7972', '#8555c3', '#2f768c', '#5067c5'],
     },
-    // IDEA 的语言高亮习惯：键是浅蓝、字符串是草绿、数字是琥珀
     syntax: {
-      dark: { key: '#88a5e7', str: '#83a868', num: '#bc9e63', bool: '#ac8bd5', null: '#8894a6', time: '#51afbc' },
-      light: { key: '#2f5fa5', str: '#1f7c4a', num: '#a2500e', bool: '#804fdc', null: '#656e80', time: '#0b7285' },
+      dark: { key: '#7095c5', str: '#54a36b', num: '#b38c49', bool: '#aa84c3', null: '#8d939e', time: '#519dad' },
+      light: { key: '#396fb5', str: '#337c48', num: '#8b682c', bool: '#9151bb', null: '#606e8a', time: '#317785' },
     },
   },
   {
     id: 'vsc',
     name: 'VS Code',
-    accent: { dark: '#4ea3f4', light: '#005fb8' },
+    accent: { dark: '#6397c5', light: '#2e71ad' },
     levels: {
-      dark: ['#72a8e4', '#40a892', '#bc96e4', '#59a1dd', '#75a6c1'],
-      light: ['#005fb8', '#0f766e', '#af26c0', '#0451a5', '#0c7a7a'],
+      dark: ['#6a97bf', '#4ca095', '#b581b8', '#5c9bb6', '#7f92c5'],
+      light: ['#3572a7', '#2b7a6f', '#a449aa', '#317592', '#4969c2'],
     },
-    // Dark+ 的习惯：键浅蓝、字符串橙、数字浅绿
     syntax: {
-      dark: { key: '#79adc8', str: '#cc9077', num: '#93a888', bool: '#589fda', null: '#8394af', time: '#45abe3' },
-      light: { key: '#0451a5', str: '#a31515', num: '#087d52', bool: '#0000ff', null: '#656e80', time: '#0071bd' },
+      dark: { key: '#5c9ab9', str: '#bb876e', num: '#57a266', bool: '#a685c3', null: '#8c939d', time: '#4ba09a' },
+      light: { key: '#327596', str: '#a05d3b', num: '#357c43', bool: '#8c54bc', null: '#5e6f87', time: '#2d7974' },
     },
   },
   {
     id: 'one',
     name: 'One Dark',
-    accent: { dark: '#61afef', light: '#396eb6' },
+    accent: { dark: '#6298bf', light: '#2c73a5' },
     levels: {
-      dark: ['#5eaae8', '#4da3ae', '#da85f3', '#82a667', '#ba9c62'],
-      light: ['#396eb6', '#0d7985', '#9d3fa5', '#2c7a3f', '#91650a'],
+      dark: ['#6798bb', '#4f9ea7', '#b581b8', '#51a45c', '#b68b54'],
+      light: ['#35739f', '#2d7880', '#a449aa', '#2e7d39', '#90652d'],
     },
-    // One Dark 的习惯：键紫红、字符串绿、数字橙
     syntax: {
-      dark: { key: '#ff7d87', str: '#83a868', num: '#cd9764', bool: '#ca7ae1', null: '#8894a6', time: '#52afba' },
-      light: { key: '#b5454e', str: '#2c7a3f', num: '#a2500e', bool: '#9d3fa5', null: '#656e80', time: '#0d7985' },
+      dark: { key: '#c38089', str: '#54a457', num: '#b8895a', bool: '#b281be', null: '#8e939d', time: '#4f9ea7' },
+      light: { key: '#ba4655', str: '#337c35', num: '#956332', bool: '#9f4ab4', null: '#616e89', time: '#2f7880' },
     },
   },
   {
     id: 'github',
     name: 'GitHub',
-    accent: { dark: '#6e9ef1', light: '#0969da' },
+    accent: { dark: '#7095c5', light: '#326ebc' },
     levels: {
-      dark: ['#80a5e1', '#41a5ac', '#bc96e4', '#5dad64', '#dc8e4a'],
-      light: ['#0969da', '#1a7d36', '#804fdc', '#953800', '#0550ae'],
+      dark: ['#7495c0', '#4ba09a', '#a188c2', '#54a270', '#b88961'],
+      light: ['#3b6fb2', '#2b7974', '#8457be', '#307c4c', '#976232'],
     },
-    // GitHub Dark/Light 的习惯：键灰蓝、字符串蓝、数字淡蓝
     syntax: {
-      dark: { key: '#6babe4', str: '#7ca2c2', num: '#bd9f49', bool: '#f0736b', null: '#8b93a0', time: '#46b1b8' },
-      light: { key: '#0550ae', str: '#0a3069', num: '#953800', bool: '#cf222e', null: '#676f79', time: '#1a7d36' },
+      dark: { key: '#6f96c1', str: '#639aaf', num: '#b48c50', bool: '#ac84c0', null: '#8c939d', time: '#4d9fa5' },
+      light: { key: '#3a70ae', str: '#39758b', num: '#8c672f', bool: '#9550b7', null: '#5e6f87', time: '#2e787d' },
     },
   },
 ]

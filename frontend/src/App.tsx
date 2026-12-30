@@ -265,12 +265,30 @@ function Tab({ id, name, icon, color, active, onPick, onClose }: TabProps) {
   const state = useStore((s) => s.sessionStates[id]?.state ?? 'connecting')
   const hover = useHoverAnchor(120)
   const conn = useStore((s) => s.connections.find((c) => c.id === id))
+  // 连接页签上的小图标：连着的看最近有没有消息进来（有消息亮绿色，没有消息灰色）；
+  // 连接中/重连中黄色，断开红色（2026-12-30 用户：有消息进来绿色、没有消息灰色、断开用断开的颜色，图标放到标签名称后面）
+  const lastTraffic = useStore((s) => s.traffic[id] ?? 0)
+  const [now, setNow] = useState(() => Date.now())
+  const tick = useUiInterval(1000)
+  useEffect(() => {
+    if (lastTraffic > 0) setNow(Date.now())
+  }, [lastTraffic])
+  useEffect(() => {
+    if (state !== 'connected' || tick === 0) return
+    setNow(Date.now())
+    const timer = window.setInterval(() => setNow(Date.now()), tick)
+    return () => window.clearInterval(timer)
+  }, [state, tick])
+  const hasTraffic = state === 'connected' && lastTraffic > 0 && now - lastTraffic < 4000
+  const dotState = state === 'connected' ? (hasTraffic ? 'connected' : 'idle') : state
+  const dotTitle =
+    state === 'connected' ? (hasTraffic ? '已连接，最近有消息进来' : '已连接，暂时没有新消息') : state === 'connecting' ? '连接中' : state === 'reconnecting' ? '重连中' : '已断开'
   return (
     <>
       <div className={'tab' + (active ? ' is-active' : '') + ` tab-${state}`} onClick={onPick} {...hover.bind}>
-        {/* 红绿灯：绿=连着，黄=连接中/重连中，红=断开或出错。空白页签没有连接，不点灯 */}
-        {conn && <i className={'tab-dot tab-dot-' + state} title={state === 'connected' ? '已连接' : state === 'connecting' ? '连接中' : state === 'reconnecting' ? '重连中' : '已断开'} />}
         <span className="tab-name ellipsis">{name}</span>
+        {/* 状态小图标放在标签名称后面：绿=最近有消息进来，灰=连接着但没有消息，黄=连接中/重连中，红=断开。空白页签没有连接，不点灯 */}
+        {conn && <i className={'tab-dot tab-dot-' + dotState} title={dotTitle} />}
         <button
           type="button"
           className="tab-close"

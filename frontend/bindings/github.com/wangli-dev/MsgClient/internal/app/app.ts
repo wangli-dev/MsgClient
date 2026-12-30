@@ -705,6 +705,14 @@ export function ListenClientEvents(id: string, on: boolean): $CancellablePromise
 }
 
 /**
+ * LoadClosedMessages 把本次会话开始以前的日志消息装回主题树和内存历史，返回装回的条数和主题数。
+ * 同一个会话只装一次；清空消息或清空日志后可以再装（会重新按日志里的内容来）。
+ */
+export function LoadClosedMessages(id: string): $CancellablePromise<$models.ClosedLoadResult> {
+    return $Call.ByID(3732665328, id);
+}
+
+/**
  * LogHistory 读取一条连接之前（这次会话以前）存下来的日志，从新到旧最多取 limit 条，按时间从旧到新返回。
  * before 不为 0 时只取比这个时刻（毫秒时间戳）更早的，界面点“加载更早的日志”时用。
  * more 表示还有更早的日志没有返回。

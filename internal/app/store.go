@@ -67,15 +67,16 @@ type settingsV1 struct {
 // 其中有几项默认是开着的，不补的话从旧版本升上来会被当成关着。
 type settingsV2 struct {
 	Settings struct {
-		TreeLast    *bool `json:"treeLast"`
-		MsgDesc     *bool `json:"msgDesc"`
-		MsgContent  *bool `json:"msgContent"`
-		MsgTopic    *bool `json:"msgTopic"`
-		MsgHover    *bool `json:"msgHover"`
-		MsgFont     *int  `json:"msgFont"`
-		MsgLen      *int  `json:"msgLen"`
-		MsgLines    *int  `json:"msgLines"`
-		DetailZebra *bool `json:"detailZebra"`
+		TreeLast     *bool `json:"treeLast"`
+		MsgDesc      *bool `json:"msgDesc"`
+		MsgContent   *bool `json:"msgContent"`
+		MsgTopic     *bool `json:"msgTopic"`
+		MsgHover     *bool `json:"msgHover"`
+		MsgFont      *int  `json:"msgFont"`
+		MsgLen       *int  `json:"msgLen"`
+		MsgLines     *int  `json:"msgLines"`
+		DetailZebra  *bool `json:"detailZebra"`
+		TreeDotFlash *bool `json:"treeDotFlash"`
 	} `json:"settings"`
 }
 
@@ -126,6 +127,9 @@ func migrateSettings(raw []byte, st *Settings) {
 	if v2.Settings.DetailZebra == nil {
 		st.DetailZebra = d.DetailZebra
 	}
+	if v2.Settings.TreeDotFlash == nil {
+		st.TreeDotFlash = d.TreeDotFlash
+	}
 }
 
 // normalizeSettings 把设置里不合法的取值修正为默认值。
@@ -156,18 +160,21 @@ func normalizeSettings(st *Settings) {
 		if r.Mode != "pick" && r.Mode != "hide" && r.Mode != "off" {
 			continue
 		}
-		paths := make([]string, 0, len(r.Paths))
-		for _, p := range r.Paths {
-			if p = strings.TrimSpace(p); p != "" {
-				paths = append(paths, p)
-			}
+		paths := cleanPaths(r.Paths, 200)
+		exclude := cleanPaths(r.Exclude, 200)
+		// 旧配置的 hide（排除选中的）迁成新写法：Paths 清空，原来的 Paths 并进 Exclude，模式变 pick
+		if r.Mode == "hide" {
+			exclude = cleanPaths(append(exclude, paths...), 200)
+			paths = nil
+			r.Mode = "pick"
 		}
 		// 一个字段都没选的规则也留着：规则库里刚新建、还没来得及勾字段的规则不能一存盘就没了。
-		// 它不起过滤作用（界面上匹配时跳过没有字段的规则，见前端 ruleForTopic）
+		// 它不起过滤作用（界面上匹配时跳过两个清单都空的规则，见前端 ruleForTopic）
 		r.Conn = ""
 		r.Topic = strings.TrimSpace(r.Topic)
 		r.Protocol = strings.ToLower(strings.TrimSpace(r.Protocol))
 		r.Paths = paths
+		r.Exclude = exclude
 		replaced := false
 		for i := range rules {
 			if rules[i].Topic == r.Topic && rules[i].Protocol == r.Protocol {
@@ -264,10 +271,18 @@ func normalizeSettings(st *Settings) {
 	if st.MsgPickMode != "pick" && st.MsgPickMode != "hide" {
 		st.MsgPickMode = "off"
 	}
-	// 选了“只显示”或者“排除”但一个字段都没勾时，模式照留（用户正要开始勾），只是没有字段可过滤、不起作用
+	// 选了过滤但一个字段都没勾时，模式照留（用户正要开始勾），只是没有字段可过滤、不起作用
 	st.MsgPick = cleanPaths(st.MsgPick, 100)
+	st.MsgPickExclude = cleanPaths(st.MsgPickExclude, 100)
+	// 旧配置的 hide（排除）迁成新写法：原来的 MsgPick 并进排除清单，模式变 pick
+	if st.MsgPickMode == "hide" {
+		st.MsgPickExclude = cleanPaths(append(st.MsgPickExclude, st.MsgPick...), 100)
+		st.MsgPick = nil
+		st.MsgPickMode = "pick"
+	}
 	if st.MsgPickMode == "off" {
 		st.MsgPick = nil
+		st.MsgPickExclude = nil
 	}
 
 }

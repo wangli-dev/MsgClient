@@ -405,6 +405,7 @@ export function SpecDialog({ initial, onClose }: { initial: SpecDialogState; onC
         setFieldFilter('')
         setLocateTarget({ topic: saved[pick]?.topic ?? '', field: want.field, tick: Date.now() })
       }
+      setTopicEditing(null)
       setRules(saved)
       setCurRule(pick)
       // 选中的主题范围跟着第一条规则走（换了一份规范时）
@@ -622,21 +623,52 @@ export function SpecDialog({ initial, onClose }: { initial: SpecDialogState; onC
   const [topicName, setTopicName] = useState('')
   useEffect(() => {
     // 手上的 rules 里有名字就以它为准（刚改过还没保存的也能显示）
-    const inRules = rules.find((r) => (r.topic ?? '') === ruleTopic)?.topicName
-    setTopicName((inRules ?? topicInfo?.name) ?? '')
+    const inRules = rules.find((r) => (r.topic ?? '') === ruleTopic)?.topicName || ''
+    setTopicName(inRules || topicInfo?.name || '')
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ruleTopic, editId, topicInfo?.name])
-  const commitTopicName = () => {
-    const next = topicName.trim()
-    const inRules = rules.find((r) => (r.topic ?? '') === ruleTopic)?.topicName ?? ''
-    if (!editId || next === inRules) return
-    // 手上这份 rules 跟着改：没有这个主题范围的规则时补一条只有名字的（保存时后端会留着它）
-    setRules((old) => {
-      const hit = old.some((r) => (r.topic ?? '') === ruleTopic)
-      if (!hit) return [...old, { topic: ruleTopic, topicName: next, field: '', name: '', values: {} }]
-      return old.map((r) => ((r.topic ?? '') === ruleTopic ? { ...r, topicName: next } : r))
-    })
-    void saveTopicInfo(editId, ruleTopic, next, topicInfo?.desc ?? '')
+  /** 正在第一列的那一行里改主题范围和中文名（2026-12-29 用户：上面单独的两行输入框和选中的那一行重复了，
+   *  列表也让出地方；改成双击行或点行尾的铅笔，直接在这一行里改）。null 表示没有在改。 */
+  const [topicEditing, setTopicEditing] = useState<string | null>(null)
+  const startEditTopic = (topic: string) => {
+    const inRules = rules.find((r) => (r.topic ?? '') === topic)?.topicName || ''
+    const meta = editing?.rulesList?.find((r) => r.topic === topic)?.name || ''
+    setRuleTopic(topic)
+    setTopicPath(topic)
+    setTopicName(inRules || meta)
+    setTopicEditing(topic)
+  }
+  const cancelEditTopic = () => {
+    setTopicEditing(null)
+    setTopicPath(ruleTopic)
+  }
+  /** 确定改这一行：主题范围（改了就把这个范围下的规则都搬过去）和中文名一起写进手上的规则，
+   *  中文名照旧立刻写进规范；“保存并生效”时一起把规则落盘。 */
+  const commitTopicEdit = () => {
+    if (topicEditing === null) return
+    const oldTopic = topicEditing
+    const nextTopic = topicPath.trim()
+    const nextName = topicName.trim()
+    if (nextTopic.includes('*') || nextTopic.includes('?')) {
+      toast('主题范围里有 * 或 ?。按 MQTT 的写法：+ 匹配一级，# 在末尾匹配剩下的所有级', 'error')
+      return
+    }
+    const moved = rules.filter((r) => (r.topic ?? '') === oldTopic)
+    const oldName = moved.find((r) => (r.topicName ?? '') !== '')?.topicName ?? editing?.rulesList?.find((r) => r.topic === oldTopic)?.name ?? ''
+    if (moved.length > 0) {
+      setRules((old) => old.map((r) => ((r.topic ?? '') === oldTopic ? { ...r, topic: nextTopic, topicName: nextName } : r)))
+    } else if (nextName !== '') {
+      // 手上这份 rules 里没有这个主题范围的规则时补一条只有名字的（保存时后端会留着它）
+      setRules((old) => [...old, { topic: nextTopic, topicName: nextName, field: '', name: '', values: {} }])
+    }
+    setRuleTopic(nextTopic)
+    setTopicPath(nextTopic)
+    setTopicName(nextName)
+    setTopicEditing(null)
+    if (editId && nextTopic !== '' && (nextTopic !== oldTopic || nextName !== oldName)) {
+      const desc = editing?.rulesList?.find((r) => r.topic === nextTopic)?.desc ?? editing?.rulesList?.find((r) => r.topic === oldTopic)?.desc ?? topicInfo?.desc ?? ''
+      void saveTopicInfo(editId, nextTopic, nextName, desc)
+    }
   }
 
   /** 改选中的主题范围本身（2026-12-16 用户：翻译中的主题也要能修改）。
@@ -646,35 +678,6 @@ export function SpecDialog({ initial, onClose }: { initial: SpecDialogState; onC
   useEffect(() => {
     setTopicPath(ruleTopic)
   }, [ruleTopic])
-  const commitTopicPath = () => {
-    const next = topicPath.trim()
-    if (!editId || next === ruleTopic) {
-      setTopicPath(ruleTopic)
-      return
-    }
-    if (next.includes('*') || next.includes('?')) {
-      toast('主题范围里有 * 或 ?。按 MQTT 的写法：+ 匹配一级，# 在末尾匹配剩下的所有级', 'error')
-      setTopicPath(ruleTopic)
-      return
-    }
-    const moved = rules.filter((r) => (r.topic ?? '') === ruleTopic)
-    if (moved.length === 0) {
-      setTopicPath(ruleTopic)
-      return
-    }
-    setRules((old) =>
-      old.map((r) => {
-        if ((r.topic ?? '') !== ruleTopic) return r
-        // 新范围下已经有同路径的字段时，这条就不留了（免得两条一样的）
-        return { ...r, topic: next }
-      }),
-    )
-    setRuleTopic(next)
-    setTopicPath(next)
-    // 中文名跟着走：范围改了名字还是这个名字
-    const name = moved.find((r) => (r.topicName ?? '') !== '')?.topicName ?? ''
-    if (name !== '' && next !== '') void saveTopicInfo(editId, next, name, topicInfo?.desc ?? '')
-  }
 
   // —— 规范说明 ——
   const [guide, setGuide] = useState('')
@@ -708,7 +711,7 @@ export function SpecDialog({ initial, onClose }: { initial: SpecDialogState; onC
   }
 
   return (
-    <Modal title="翻译规范" onClose={onClose} width={960} height={720} sizeKey="specs">
+    <Modal title="翻译规范" onClose={onClose} width={1080} height={760} sizeKey="specs">
       <div className="dialog-tabs spec-tabs">
         <SegTabs<Tab>
           value={tab}
@@ -963,66 +966,81 @@ export function SpecDialog({ initial, onClose }: { initial: SpecDialogState; onC
                   <ListFilter value={topicFilter} onChange={setTopicFilter} placeholder="过滤主题…" />
                   <ListSort value={topicSort} onChange={setTopicSort} />
                 </div>
-                {/* 选中的主题范围（能改，2026-12-16 用户：翻译中的主题也要能修改）和它的中文名：
-                    回车或者点到别处就写进手上的规则，点“保存并生效”一起落进规范 */}
-                <div className="mapping-topic-name is-path">
-                  <span className="muted small nowrap">主题范围</span>
-                  <input
-                    className="input input-sm mono"
-                    spellCheck={false}
-                    placeholder={ruleTopic === '' ? '（所有主题）' : '例如 thing/product/+/osd'}
-                    disabled={!editId || ruleTopics.length === 0}
-                    value={topicPath}
-                    onChange={(e) => setTopicPath(e.target.value)}
-                    onBlur={commitTopicPath}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter') commitTopicPath()
-                      if (e.key === 'Escape') setTopicPath(ruleTopic)
-                    }}
-                  />
-                </div>
-                <div className="mapping-topic-name">
-                  <span className="muted small nowrap">中文名</span>
-                  <input
-                    className="input input-sm"
-                    spellCheck={false}
-                    placeholder={ruleTopic === '' ? '先在下面选一个主题范围' : '例如 设备属性上报'}
-                    disabled={!editId || ruleTopic === ''}
-                    value={topicName}
-                    onChange={(e) => setTopicName(e.target.value)}
-                    onBlur={commitTopicName}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter') commitTopicName()
-                    }}
-                  />
-                </div>
+
                 <div className="mapping-items">
                   {rules.length === 0 && <div className="muted small mapping-empty">还没有规则。点右上角的加号添一条。</div>}
                   {rules.length > 0 && shownTopics.length === 0 && <div className="muted small mapping-empty">没有匹配的主题范围。</div>}
-                  {shownTopics.map((t, ti) => (
-                    <button
-                      key={t.value}
-                      type="button"
-                      className={'mapping-item is-topic' + (ruleTopic === t.value ? ' is-active' : '') + (ti % 2 === 1 ? ' is-odd' : '')}
-                      title={t.value || '所有主题'}
-                      onClick={() => setRuleTopic(t.value)}
-                    >
-                      {/* 左边一栏放主题范围（整条写出来、放不下自动换行，2026-12-15 用户）和它的中文名 */}
-                      <span className="mapping-topic-main">
-                        {/* 在 / 后面留一个可断点，长主题从分隔符处折行，不会把一个词切成两半 */}
-                        <span className="mono mapping-item-text">{breakable(t.label, '/')}</span>
-                        {/* 这个主题范围的中文名（topic 翻译）：起了名字才写，次要色另起一行。
-                            优先用手上 rules 里的（刚改过还没重取的马上就能看到），没有再读规范元数据（2026-12-15 用户：
-                            改了名字左列不跟着变，要重开弹框才显示） */}
-                        {(() => {
-                          const n = rules.find((r) => (r.topic ?? '') === t.value)?.topicName || editing?.rulesList?.find((r) => r.topic === t.value)?.name || ''
-                          return n !== '' ? <span className="mapping-item-name">{n}</span> : null
-                        })()}
-                      </span>
-                      {/* 右边一栏是字段数：钉在第一行最右边，每行排成一条竖线（2026-12-16 用户：字段树右对齐） */}
-                      <span className="muted small nowrap mapping-topic-count">{rules.filter((r) => (r.topic ?? '') === t.value).length} 字段</span>
-                    </button>
-                  ))}
+                  {shownTopics.map((t) =>
+                    topicEditing === t.value ? (
+                      <div key={t.value} className="mapping-item is-topic is-editing">
+                        {/* 改主题范围（回车或者点勾确认，Esc 取消）：范围改了之后这个范围下的字段都跟着过去 */}
+                        <input
+                          className="input input-sm mono"
+                          autoFocus
+                          spellCheck={false}
+                          placeholder={t.value === '' ? '（所有主题）' : '主题范围，例如 thing/product/+/osd'}
+                          title="主题范围：写法同订阅的过滤器，支持 + 和 # 通配符；留空表示所有主题"
+                          value={topicPath}
+                          onChange={(e) => setTopicPath(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter') commitTopicEdit()
+                            if (e.key === 'Escape') {
+                              e.stopPropagation()
+                              cancelEditTopic()
+                            }
+                          }}
+                        />
+                        <div className="mapping-topic-edit-row">
+                          <input
+                            className="input input-sm"
+                            spellCheck={false}
+                            placeholder="中文名，例如 设备属性上报"
+                            title="主题范围的中文名：配了之后主题树和详情里显示它"
+                            value={topicName}
+                            onChange={(e) => setTopicName(e.target.value)}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter') commitTopicEdit()
+                              if (e.key === 'Escape') {
+                                e.stopPropagation()
+                                cancelEditTopic()
+                              }
+                            }}
+                          />
+                          <IconButton icon="check" title="保存主题范围和中文名" onClick={commitTopicEdit} />
+                          <IconButton icon="close" title="不改了（Esc）" onClick={cancelEditTopic} />
+                        </div>
+                      </div>
+                    ) : (
+                      <div key={t.value} className={'mapping-item is-topic' + (ruleTopic === t.value ? ' is-active' : '')} title={(t.value || '所有主题') + '\n双击或者点行尾的铅笔改主题范围和中文名'}>
+                        <button
+                          type="button"
+                          className="mapping-item-main"
+                          onClick={() => {
+                            if (topicEditing !== null) setTopicEditing(null)
+                            setRuleTopic(t.value)
+                          }}
+                          onDoubleClick={() => startEditTopic(t.value)}
+                        >
+                          {/* 主题范围（整条写出来、放不下自动换行，2026-12-15 用户）和它的中文名 */}
+                          <span className="mapping-topic-main">
+                            {/* 在 / 后面留一个可断点，长主题从分隔符处折行，不会把一个词切成两半 */}
+                            <span className="mono mapping-item-text">{breakable(t.label, '/')}</span>
+                            {/* 这个主题范围的中文名（topic 翻译）：起了名字才写，次要色另起一行。
+                                优先用手上 rules 里的（刚改过还没重取的马上就能看到），没有再读规范元数据（2026-12-15 用户：
+                                改了名字左列不跟着变，要重开弹框才显示） */}
+                            {(() => {
+                              const n = rules.find((r) => (r.topic ?? '') === t.value)?.topicName || editing?.rulesList?.find((r) => r.topic === t.value)?.name || ''
+                              return n !== '' ? <span className="mapping-item-name">{n}</span> : null
+                            })()}
+                          </span>
+                        </button>
+                        {/* 右边一栏是字段数：钉在第一行最右边，每行排成一条竖线（2026-12-16 用户：字段树右对齐） */}
+                        <span className="muted small nowrap mapping-topic-count">{rules.filter((r) => (r.topic ?? '') === t.value).length} 字段</span>
+                        {/* 行尾的铅笔：改这个主题范围和中文名（平时淡着，悬浮/选中才显出来；双击这一行也行） */}
+                        <IconButton icon="edit" className="mapping-item-edit" title="改这个主题范围和中文名" onClick={() => startEditTopic(t.value)} />
+                      </div>
+                    ),
+                  )}
                 </div>
               </div>
               {/* 第一列和第二列的分隔条：紧跟左栏（useSplit 靠“前一个元素”找左栏） */}
@@ -1042,8 +1060,8 @@ export function SpecDialog({ initial, onClose }: { initial: SpecDialogState; onC
                 <div className="mapping-items">
                   {topicRules.length === 0 && <div className="muted small mapping-empty">{ruleTopic === '' ? '左边选一个主题范围，或者直接加字段。' : '这个主题范围下还没有字段。点右上角的加号添一个。'}</div>}
                   {topicRules.length > 0 && shownTopicRules.length === 0 && <div className="muted small mapping-empty">没有匹配的字段。</div>}
-                  {shownTopicRules.map(({ r, i }, fi) => (
-                    <div key={i} className={'mapping-item is-field' + (i === curRule ? ' is-active' : '') + (fi % 2 === 1 ? ' is-odd' : '')} title={r.field}>
+                  {shownTopicRules.map(({ r, i }) => (
+                    <div key={i} className={'mapping-item is-field' + (i === curRule ? ' is-active' : '')} title={r.field}>
                       <button type="button" className="mapping-item-main" onClick={() => setCurRule(i)}>
                         {/* 字段路径和中文名都整条写出来、自动换行（2026-12-15 用户：左面两列支持自动换行）。
                             在 . 后面留一个可断点，长路径从分隔符处折行，不会把一个词切成两半 */}

@@ -35,6 +35,7 @@ export type {
     BrokerTopicList,
     ClientInfo,
     ClientList,
+    ClosedLoadResult,
     ConfigImportResult,
     Connection,
     DataDirs,

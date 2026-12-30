@@ -9,22 +9,29 @@
   --card: #1a1e25;
   --radius: 12px;
   --shadow-soft: 0 1px 2px rgba(0, 0, 0, 0.35), 0 8px 24px rgba(0, 0, 0, 0.12);
-  --live: #ef4444;
-  --ok-text: #34d399;
+  --live: #cf6f6f;
+  --ok-text: #64ad8d;
+  /* 翻译注释用柔和的绿色（2026-12-30 用户：可以用绿色但别太亮）：比原来的亮绿压暗、降饱和，
+     对面板底 5.2:1、对底色 6.3:1；和语法色的字符串绿在明暗和饱和度上错开一档。
+     对照表里没配含义的用低饱和的砖红，提醒去补但也不刺眼 */
+  --trans: #6fa58a;
+  --trans-unmapped: #b98778;
   --shadow-float: 0 14px 36px rgba(0, 0, 0, 0.5);
   --guide: #36404e;
-  --j-brace: #25b5a3;
+  --j-brace: #5a9fa0;
 }
 
 :root[data-theme='light'] {
   --canvas: #e8ecf2;
   --card: #ffffff;
   --shadow-soft: 0 1px 2px rgba(16, 24, 40, 0.06), 0 8px 24px rgba(16, 24, 40, 0.05);
-  --live: #ef4444;
-  --ok-text: #15803d;
+  --live: #c4554d;
+  --ok-text: #2d7a55;
+  --trans: #35795b;
+  --trans-unmapped: #a65841;
   --shadow-float: 0 10px 28px rgba(15, 23, 42, 0.18);
   --guide: #d3dae4;
-  --j-brace: #0d9488;
+  --j-brace: #3a7f7f;
 }
 
 .session {
@@ -69,7 +76,7 @@
 
 /* 图标下面的功能名：字号跟界面正文的次要字号一档（2026-12-11 用户：图标大字小不协调），两个字三个字都放得下 */
 .rail-label {
-  font-size: calc(11.5px * var(--font-scale));
+  font-size: var(--fs-sm);
   line-height: 1;
   color: inherit;
   opacity: 0.95;
@@ -163,7 +170,7 @@
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  font-size: calc(12px * var(--font-scale));
+  font-size: var(--fs-sm);
 }
 
 .bar-stat b {
@@ -185,7 +192,7 @@
 .session-error {
   flex: 0 1 auto;
   color: var(--err-text);
-  font-size: calc(12px * var(--font-scale));
+  font-size: var(--fs-sm);
   max-width: 260px;
 }
 
@@ -212,30 +219,181 @@
   height: 26px;
 }
 
-/* 展开的订阅列表：从工具栏下面浮出来，宽度跟着内容走但不超过窗口 */
+/* 展开的订阅管理浮层：从工具栏下面浮出来，定宽；订阅和排除的主题分两段，排除的主题一行一个、长了省略（2026-12-29 用户：界面优化） */
 .subs-pop {
   position: absolute;
   top: calc(100% + 6px);
   left: 0;
   z-index: 60;
-  min-width: 220px;
-  max-width: 420px;
-  max-height: 320px;
+  width: 440px;
+  max-width: calc(100vw - 16px);
+  max-height: 400px;
   overflow: auto;
-  padding: 8px;
+  padding: 10px 12px 12px;
   display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 4px 6px;
+  flex-direction: column;
+  gap: 10px;
   background: var(--card);
   border: 1px solid var(--line);
-  border-radius: 10px;
+  border-radius: 12px;
   box-shadow: var(--shadow);
   white-space: normal;
 }
 
-.subs-pop > .muted.small {
-  flex: 0 0 100%;
+.subs-sec {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.subs-sec + .subs-sec {
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+}
+
+.subs-sec-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.subs-sec-title {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  color: var(--fg);
+}
+
+.subs-sec-title.is-reject {
+  color: var(--danger-soft-fg);
+}
+
+.subs-sec-count {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 6px;
+  border-radius: 9px;
+  background: var(--bg-2);
+  color: var(--fg-1);
+  font-size: var(--fs-xs);
+  font-variant-numeric: tabular-nums;
+}
+
+.subs-sec-hint {
+  flex: 1 1 auto;
+  min-width: 0;
+  text-align: right;
+  font-size: var(--fs-xs);
+  color: var(--fg-2);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.subs-sec-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 6px;
+}
+
+/* 订阅/排除两段下面的快速添加行：输入框＋“添加”按钮，回车也能加 */
+.subs-add-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.subs-add-row .input {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 26px;
+}
+
+.subs-add-btn {
+  flex: none;
+  height: 26px;
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--bg-2);
+  color: var(--fg-1);
+  font-size: var(--fs-sm);
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 0.12s, border-color 0.12s, color 0.12s;
+}
+
+.subs-add-btn:hover:not(:disabled) {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.subs-add-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.subs-reject-list {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.subs-reject-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  height: 27px;
+  padding: 0 2px 0 9px;
+  border-radius: 7px;
+  background: var(--bg-2);
+  box-shadow: inset 2px 0 0 color-mix(in srgb, var(--err) 55%, transparent);
+}
+
+.subs-reject-row:hover {
+  background: color-mix(in srgb, var(--err) 10%, var(--bg-2));
+}
+
+.subs-reject-pattern {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--fg-1);
+  font-size: var(--fs-sm);
+}
+
+.subs-reject-row:hover .subs-reject-pattern {
+  color: var(--fg);
+}
+
+.subs-reject-x {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--fg-2);
+  cursor: pointer;
+}
+
+.subs-reject-x:hover {
+  background: var(--danger-soft);
+  color: var(--err);
 }
 
 /* 状态栏最右边：界面内存 + “重载界面”按钮；窗口在后台时旁边写一句刷新已放慢/暂停（2026-12-15 用户） */
@@ -262,7 +420,7 @@
   border-radius: 999px;
   background: transparent;
   color: var(--fg-1);
-  font-size: calc(11.5px * var(--font-scale));
+  font-size: var(--fs-sm);
   cursor: pointer;
 }
 
@@ -305,13 +463,24 @@
   flex: 0 1 auto;
   min-width: 0;
   color: var(--fg-2);
-  font-size: calc(12px * var(--font-scale));
+  font-size: var(--fs-sm);
 }
 
 @container session (max-width: 1100px) {
   .bar-topic {
     max-width: 22cqw;
   }
+}
+
+/* 工具栏上的“加载关闭前消息”：强调色描边，在一排按钮里认得出来；和旁边的控件挨着排 */
+.load-closed-btn {
+  flex: none;
+  color: var(--accent);
+  border-color: color-mix(in srgb, var(--accent) 45%, transparent);
+}
+
+.load-closed-btn:hover:not(:disabled) {
+  background: var(--accent-soft);
 }
 
 /* 订阅输入框：空间多时变宽，挤不下时收窄 */
@@ -360,7 +529,7 @@
   border-radius: 13px;
   background: var(--card);
   color: var(--fg-1);
-  font-size: calc(12px * var(--font-scale));
+  font-size: var(--fs-sm);
   cursor: pointer;
   white-space: nowrap;
   transition: background 0.12s, border-color 0.12s, color 0.12s;
@@ -377,15 +546,15 @@
 }
 
 .power-btn.is-on {
-  background: #dc2626;
-  border-color: #dc2626;
-  color: #ffffff;
+  background: var(--danger-soft);
+  border-color: var(--danger-soft-line);
+  color: var(--danger-soft-fg);
 }
 
 .power-btn.is-on:hover:not(:disabled) {
-  background: #b91c1c;
-  border-color: #b91c1c;
-  color: #ffffff;
+  background: var(--danger-soft-hover);
+  border-color: color-mix(in srgb, var(--err) 60%, transparent);
+  color: color-mix(in srgb, var(--err) 55%, var(--fg));
 }
 
 /* 小的胶囊按钮，用在工具栏和各个抽屉的标题栏上 */
@@ -399,7 +568,7 @@
   border-radius: 13px;
   background: transparent;
   color: var(--fg-1);
-  font-size: calc(12px * var(--font-scale));
+  font-size: var(--fs-sm);
   cursor: pointer;
   white-space: nowrap;
   transition: background 0.12s, border-color 0.12s, color 0.12s;
@@ -435,7 +604,7 @@
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  font-size: calc(12px * var(--font-scale));
+  font-size: var(--fs-sm);
   color: var(--fg-1);
 }
 
@@ -632,7 +801,7 @@
   align-items: center;
   height: 22px;
   padding: 0 9px;
-  font-size: calc(12.5px * var(--font-scale));
+  font-size: var(--fs-sm);
 }
 
 /* 发布抽屉里的胶囊按钮统一成和主题框、“发送”按钮一样高、一样大的字（标题行的变量、定时发送，底下那行的历史、格式化、压缩，
@@ -642,17 +811,17 @@
   height: var(--ctl-h);
   padding: 0 11px;
   border-radius: calc(var(--ctl-h) / 2);
-  font-size: calc(12.5px * var(--font-scale));
+  font-size: var(--fs-sm);
 }
 
 .publish-head .check,
 .publish-head .timer-setup {
-  font-size: calc(12.5px * var(--font-scale));
+  font-size: var(--fs-sm);
 }
 
 /* 标题行里的下拉框（服务质量、帧类型）和别的控件一样高、一样大的字 */
 .publish-head .select-btn {
-  font-size: calc(12.5px * var(--font-scale));
+  font-size: var(--fs-sm);
 }
 
 .drawer-head .panel-title {
@@ -669,7 +838,7 @@
 }
 
 .panel-title {
-  font-size: calc(12.5px * var(--font-scale));
+  font-size: var(--fs-sm);
   font-weight: 650;
   letter-spacing: 0.2px;
   white-space: nowrap;
@@ -680,7 +849,7 @@
   align-items: center;
   gap: 6px;
   min-width: 0;
-  font-size: calc(12px * var(--font-scale));
+  font-size: var(--fs-sm);
   overflow: hidden;
 }
 
@@ -799,13 +968,13 @@
 }
 
 .tile-label {
-  font-size: calc(12px * var(--font-scale));
+  font-size: var(--fs-sm);
   color: var(--fg-2);
 }
 
 .tile-value {
   margin-top: 2px;
-  font-size: calc(20px * var(--font-scale));
+  font-size: var(--fs-xl);
   font-weight: 650;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
@@ -814,12 +983,12 @@
 }
 
 .tile-value.rate {
-  font-size: calc(22px * var(--font-scale));
+  font-size: var(--fs-xl);
 }
 
 .tile-value.small-num {
   margin-top: 8px;
-  font-size: calc(16px * var(--font-scale));
+  font-size: var(--fs-lg);
 }
 
 .tile-sub {
@@ -827,7 +996,7 @@
   align-items: center;
   gap: 8px;
   margin-top: 2px;
-  font-size: calc(12px * var(--font-scale));
+  font-size: var(--fs-sm);
   white-space: nowrap;
   overflow: hidden;
 }
@@ -889,7 +1058,7 @@
 }
 
 .hero-label {
-  font-size: calc(12px * var(--font-scale));
+  font-size: var(--fs-sm);
   color: var(--fg-2);
 }
 
@@ -904,7 +1073,7 @@
 .hero-path {
   flex: 0 1 auto;
   min-width: 0;
-  font-size: calc(15px * var(--font-scale));
+  font-size: var(--fs-lg);
   font-weight: 600;
   line-height: 1.6;
   word-break: break-all;
@@ -930,7 +1099,7 @@
   border-radius: 11px;
   background: var(--bg-2);
   color: var(--fg-1);
-  font-size: calc(12px * var(--font-scale));
+  font-size: var(--fs-sm);
   white-space: nowrap;
 }
 
@@ -969,7 +1138,7 @@
   padding: 10px 12px;
   border-radius: 10px;
   background: var(--bg);
-  font-size: calc(12.5px * var(--font-scale));
+  font-size: var(--fs-sm);
   line-height: 1.55;
   white-space: pre-wrap;
   word-break: break-all;
@@ -1040,7 +1209,7 @@
   gap: 8px;
   padding: 4px 8px 8px;
   background: var(--card);
-  font-size: calc(12.5px * var(--font-scale));
+  font-size: var(--fs-sm);
   font-weight: 600;
 }
 
@@ -1071,7 +1240,7 @@
 .sub-row .mono {
   flex: 1;
   min-width: 0;
-  font-size: calc(13px * var(--font-scale));
+  font-size: var(--fs-md);
   cursor: pointer;
   user-select: text;
 }
@@ -1111,7 +1280,7 @@
   border-radius: 8px;
   background: transparent;
   color: var(--fg);
-  font-size: calc(12.5px * var(--font-scale));
+  font-size: var(--fs-sm);
   text-align: left;
   cursor: pointer;
 }
@@ -1161,7 +1330,7 @@ button.topic-pop-item.is-active {
   flex: 1;
   min-width: 0;
   color: var(--fg);
-  font-size: calc(12.5px * var(--font-scale));
+  font-size: var(--fs-sm);
   user-select: text;
 }
 
@@ -1171,7 +1340,7 @@ button.topic-pop-item.is-active {
   margin: 0;
   padding: 10px 12px;
   overflow: auto;
-  font-size: calc(12px * var(--font-scale));
+  font-size: var(--fs-sm);
   line-height: 1.5;
   user-select: text;
 }
@@ -1193,7 +1362,7 @@ button.topic-pop-item.is-active {
   align-items: center;
   gap: 6px;
   min-width: 0;
-  font-size: calc(13px * var(--font-scale));
+  font-size: var(--fs-md);
   font-weight: 600;
 }
 
@@ -1207,7 +1376,7 @@ button.topic-pop-item.is-active {
   grid-template-columns: auto minmax(0, 1fr);
   gap: 5px 14px;
   align-items: baseline;
-  font-size: calc(12.5px * var(--font-scale));
+  font-size: var(--fs-sm);
 }
 
 .kv-k {
@@ -1246,7 +1415,7 @@ button.topic-pop-item.is-active {
   border-radius: 10px;
   background: var(--bg-2);
   color: var(--fg);
-  font-size: calc(11.5px * var(--font-scale));
+  font-size: var(--fs-sm);
   cursor: pointer;
   max-width: 100%;
   overflow: hidden;
@@ -1336,7 +1505,7 @@ button.topic-pop-item.is-active {
 .context-header {
   padding: 5px 10px 3px;
   color: var(--fg-2);
-  font-size: calc(12px * var(--font-scale));
+  font-size: var(--fs-sm);
 }
 
 /* ---------- 主题树 ---------- */
@@ -1356,7 +1525,7 @@ button.topic-pop-item.is-active {
   height: 26px;
   padding: 0 9px;
   gap: 5px;
-  font-size: calc(12.5px * var(--font-scale));
+  font-size: var(--fs-sm);
 }
 
 @container tree (max-width: 279px) {
@@ -1413,7 +1582,7 @@ button.topic-pop-item.is-active {
   border-radius: 11px;
   background: var(--card);
   color: var(--fg-1);
-  font-size: calc(11.5px * var(--font-scale));
+  font-size: var(--fs-sm);
   cursor: pointer;
   white-space: nowrap;
   overflow: hidden;
@@ -1448,7 +1617,7 @@ button.topic-pop-item.is-active {
   min-height: 30px;
   border-radius: 8px;
   background: var(--accent-soft);
-  font-size: calc(12.5px * var(--font-scale));
+  font-size: var(--fs-sm);
   user-select: text;
 }
 
@@ -1474,13 +1643,34 @@ button.topic-pop-item.is-active {
   outline: none;
 }
 
+/* 主题树最下面的快速订阅输入框（2026-12-30 用户：在主题树最下面加快速订阅主题输入框） */
+.tree-quick-sub {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 8px 8px;
+  border-top: 1px solid var(--line);
+  color: var(--fg-2);
+}
+
+.tree-quick-sub .input {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 26px;
+}
+
+.tree-quick-sub .input:disabled {
+  opacity: 0.55;
+}
+
 /* 收藏的标题 */
 .tree-head {
   display: flex;
   align-items: center;
   gap: 5px;
   padding: 0 10px 0 14px;
-  font-size: calc(12px * var(--font-scale));
+  font-size: var(--fs-sm);
   font-weight: 600;
   color: var(--fg-1);
 }
@@ -1519,7 +1709,8 @@ button.topic-pop-item.is-active {
   align-items: center;
   gap: 2px;
   height: var(--tree-row);
-  font-size: var(--tree-font);
+  /* 和界面其它文字一样按“界面字号”缩放；之前这里只用了 --tree-font，字号调到 15 时主题树还是 13px，看着变小 */
+  font-size: calc(var(--tree-font) * var(--font-scale));
 }
 
 /* 层级线：每一层的展开箭头正下方一条竖线，上下行连起来。箭头的中心在 24 像素处，每深一层往右 14 像素；
@@ -1557,11 +1748,14 @@ button.topic-pop-item.is-active {
   cursor: pointer;
 }
 
-.tree-dot {
+/* 自己收到过消息的主题前面的小叶子图标：和行里其它内容垂直居中，颜色按层级来（2026-12-30 用户：原来的圆点没用、没居中，还像闪烁点） */
+.tree-leaf {
   flex: none;
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 12px;
+  height: 12px;
   margin: 0 3px 0 1px;
 }
 
@@ -1578,31 +1772,68 @@ button.topic-pop-item.is-active {
   width: 48px;
   text-align: right;
   color: var(--accent);
-  font-size: calc(11px * var(--font-scale));
+  font-size: var(--fs-xs);
   font-variant-numeric: tabular-nums;
 }
 
-/* 紧凑模式跟在名字后面的数量说明：MQTT Explorer 那样的括号，(2 主题, 50 条)、(50 条) */
+/* 紧凑模式的右对齐数量：用 t/m 单个字母代替 topic/msg，少占位置；右边对齐后上下行对得齐 */
 .tree-inline-count {
   flex: none;
+  /* 不设最小宽度：数量位数变多时文字自然往左长，图标和数量之间的距离始终是行内那 1px，
+     小数量时不会多出一块空白，大数量时也不会挤到前面 */
+  text-align: right;
   color: var(--fg-2);
-  font-size: calc(11px * var(--font-scale));
+  font-size: var(--fs-xs);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
+  position: relative;
 }
+
+/* 新消息闪点：放在主题名后面、留 4px 间隔，和主题直接对应；整棵树 2 秒内最多闪一次，
+   每次快速闪一下 0.45s 就淡出，不是常驻动画（2026-12-30 用户：闪快一点，2 秒内不重复闪） */
+.tree-flash-dot {
+  flex: none;
+  width: 5px;
+  height: 5px;
+  margin-left: 4px;
+  border-radius: 50%;
+  background: var(--accent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 22%, transparent);
+  animation: tree-dot-flash 0.45s ease-out both;
+}
+
+@keyframes tree-dot-flash {
+  0% {
+    opacity: 0;
+    transform: scale(0.4);
+  }
+  25% {
+    opacity: 1;
+    transform: scale(1.35);
+  }
+  60% {
+    opacity: 0.9;
+    transform: scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(0.85);
+  }
+}
+
 
 .tree-count {
   flex: none;
-  min-width: 42px;
   height: 17px;
   display: inline-flex;
+  position: relative;
   align-items: center;
   justify-content: flex-end;
   padding: 0 5px;
   border-radius: 9px;
   background: var(--bg-2);
   color: var(--fg-1);
-  font-size: calc(11px * var(--font-scale));
+  font-size: var(--fs-xs);
   font-variant-numeric: tabular-nums;
 }
 
@@ -1641,6 +1872,27 @@ button.topic-pop-item.is-active {
   display: inline-flex;
 }
 
+/* 紧凑模式主题树行更矮：每行 19px，带最新一条消息的第二行也收一档（和 density.ts 的 treeRowHeights 对应） */
+:root[data-density='compact'] .tree-sub {
+  height: calc(16px * var(--font-scale));
+}
+
+/* 紧凑模式图标和数字之间收得更紧：星号/复制按钮缩到 16px，行内间距 1px，右侧少留白，主题名多出约 30px */
+:root[data-density='compact'] .tree-line {
+  gap: 1px;
+}
+
+:root[data-density='compact'] .tree-line .tree-pin,
+:root[data-density='compact'] .tree-line .copy-btn {
+  width: 16px;
+  height: 16px;
+}
+
+:root[data-density='compact'] .tree-row {
+  margin-right: 4px;
+  padding-right: 2px;
+}
+
 .tree-row:hover .tree-pin,
 .tree-pin:focus-visible {
   opacity: 1;
@@ -1659,10 +1911,10 @@ button.topic-pop-item.is-active {
   display: flex;
   align-items: center;
   gap: 6px;
-  height: 18px;
+  height: calc(18px * var(--font-scale));
   min-width: 0;
   padding-right: 10px;
-  font-size: calc(12px * var(--font-scale));
+  font-size: var(--fs-sm);
   color: var(--fg-1);
 }
 
@@ -1672,7 +1924,7 @@ button.topic-pop-item.is-active {
   overflow: hidden;
   text-overflow: ellipsis;
   color: var(--accent);
-  font-size: calc(11px * var(--font-scale));
+  font-size: var(--fs-xs);
 }
 
 .tree-sub-from::after {
@@ -1686,7 +1938,7 @@ button.topic-pop-item.is-active {
   overflow: hidden;
   text-overflow: ellipsis;
   font-family: var(--mono);
-  font-size: calc(11.5px * var(--font-scale));
+  font-size: var(--fs-sm);
 }
 
 .tree-preview.is-empty {
@@ -1762,21 +2014,27 @@ button.topic-pop-item.is-active {
   overflow: hidden;
   cursor: default;
   white-space: nowrap;
+  /* 行底色铺成不透明的面板底色：切换主题或滚动时复用的行换了内容，旧字不会透出来和新的叠在一起
+     （2026-12-30 用户截图：父主题切到子主题后，长主题文字和短主题文字叠在同一行） */
+  background-color: var(--card);
 }
 
-/* 行号栏：靠左贴着面板左边，数字靠左排；底色用比面板深一档的 --bg-2，右侧一条细分隔线 */
+/* 行号栏：从行顶铺到行底的一整列，数字在整行里上下居中、左右居中（2026-12-30 用户：行号没有上下居中，
+   行号列样式参考详细信息的行号列）。底色、分隔线、字号和数字的淡法都照详情的 .j-gix / .j-ln 来：
+   底色 --bg-2、分隔线用内阴影画（不占宽度）、字号 --fs-xs、数字透明度 0.7 */
 .msg-no {
   flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
   width: var(--msg-no-w, 42px);
-  padding: calc(var(--msg-pad-y) + (var(--msg-head-h, 21px) - 13px) / 2) 2px 0 4px;
   background: var(--bg-2);
-  border-right: 1px solid var(--line);
+  box-shadow: inset -1px 0 0 var(--line);
   color: var(--fg-2);
   font-family: var(--mono);
-  font-size: calc(10.5px * var(--font-scale));
-  line-height: 13px;
+  font-size: var(--fs-xs);
   font-variant-numeric: tabular-nums;
-  text-align: left;
+  opacity: 0.7;
   user-select: none;
 }
 
@@ -1803,13 +2061,14 @@ button.topic-pop-item.is-active {
 }
 
 .msg-row.is-selected {
-  background: var(--sel);
+  background-color: var(--card);
+  background-image: linear-gradient(var(--sel), var(--sel));
   box-shadow: inset 3px 0 0 var(--accent);
 }
 
-/* 选中行左边的强调条落在行号栏上（行号栏有自己的底色，会把行上的内阴影盖住） */
+/* 选中行左边的强调条落在行号栏上（行号栏有自己的底色，会把行上的内阴影盖住），右边的分隔线照旧（同详情的 .j-line.is-cur .j-gix） */
 .msg-row.is-selected .msg-no {
-  box-shadow: inset 3px 0 0 var(--accent);
+  box-shadow: inset 3px 0 0 var(--accent), inset -1px 0 0 var(--line);
 }
 
 .msg-time {
@@ -1825,7 +2084,7 @@ button.topic-pop-item.is-active {
 .msg-gap {
   flex: none;
   color: var(--fg-1);
-  font-size: calc(11px * var(--font-scale));
+  font-size: var(--fs-xs);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
@@ -1848,7 +2107,7 @@ button.topic-pop-item.is-active {
   max-width: 45%;
   margin-left: 6px;
   color: var(--fg-2);
-  font-size: calc(11.5px * var(--font-scale));
+  font-size: var(--fs-sm);
 }
 
 /* 主题这一格：放不下时截短 */
@@ -1873,6 +2132,11 @@ button.topic-pop-item.is-active {
   padding: var(--msg-main-py, 1px) 0;
   /* 行距由 MessageList 按字号和密度给（--msg-line-h），和估行高用的是同一个数 */
   line-height: var(--msg-line-h, var(--msg-lh));
+  /* 字号和字体跟里面的内容文字一致（12px 等宽）：原来这里继承界面的 14px 界面字体，
+     和里面的等宽字基线不一样，每行行盒会多出 1px，整行比估的高 2px，相邻行叠在一起把行底的分隔线盖掉了
+     （2026-12-30 用户：展示内容之后行分格线也没了） */
+  font-family: var(--mono);
+  font-size: var(--fs-sm);
   white-space: normal;
   word-break: break-all;
 }
@@ -1881,7 +2145,7 @@ button.topic-pop-item.is-active {
   color: var(--msg-text);
   /* 内容按 JSON 记号着色（MessageList 的 BodyText）：等宽字才看得出键名和值的分界，行距不变 */
   font-family: var(--mono);
-  font-size: calc(12px * var(--font-scale));
+  font-size: var(--fs-sm);
 }
 
 /* 着色只用淡一点的语法色：消息列表是扫读的地方，颜色太重反而乱。值本身仍用 --msg-text，
@@ -1920,7 +2184,7 @@ button.topic-pop-item.is-active {
 
 .msg-trans {
   margin-left: 6px;
-  color: var(--ok-text);
+  color: var(--trans);
 }
 
 /* 过滤时这一行放的是翻译里命中处那一段（内容里没有、翻译里才有，见 MessageList）：它自己就是这一行的开头，不缩进 */
@@ -1966,7 +2230,7 @@ button.topic-pop-item.is-active {
   border-radius: 11px;
   background: var(--accent);
   color: var(--accent-fg);
-  font-size: calc(11px * var(--font-scale));
+  font-size: var(--fs-xs);
   font-weight: 500;
   cursor: pointer;
   white-space: nowrap;
@@ -2025,7 +2289,7 @@ button.topic-pop-item.is-active {
   border-radius: 8px;
   background: var(--bg);
   color: var(--fg);
-  font-size: calc(12.5px * var(--font-scale));
+  font-size: var(--fs-sm);
   cursor: pointer;
   text-align: left;
 }
@@ -2056,7 +2320,7 @@ button.topic-pop-item.is-active {
   border-radius: 12px;
   background: rgba(34, 197, 94, 0.12);
   color: var(--ok-text);
-  font-size: calc(12px * var(--font-scale));
+  font-size: var(--fs-sm);
   white-space: nowrap;
 }
 
@@ -2181,7 +2445,7 @@ button.topic-pop-item.is-active {
 
 .depth-num {
   padding: 0 2px;
-  font-size: calc(12px * var(--font-scale));
+  font-size: var(--fs-sm);
   color: var(--fg-1);
   font-variant-numeric: tabular-nums;
 }
@@ -2191,7 +2455,7 @@ button.topic-pop-item.is-active {
 .depth-label {
   display: none;
   padding: 0 2px 0 4px;
-  font-size: calc(12px * var(--font-scale));
+  font-size: var(--fs-sm);
   color: var(--fg-1);
   white-space: nowrap;
 }
@@ -2209,7 +2473,7 @@ button.topic-pop-item.is-active {
   overflow: auto;
   padding: 10px 12px;
   font-family: var(--mono);
-  font-size: calc(12.5px * var(--font-scale));
+  font-size: var(--fs-sm);
   line-height: 1.6;
   user-select: text;
 }
@@ -2235,8 +2499,9 @@ button.topic-pop-item.is-active {
   cursor: pointer;
 }
 
+/* 字段名悬停只变色，不加下划线（2026-12-30 用户：详细信息中的字段鼠标悬停后有下划线，这个去掉） */
 .j-key:hover {
-  text-decoration: underline;
+  text-decoration: none;
 }
 
 .j-punct {
@@ -2268,12 +2533,12 @@ button.topic-pop-item.is-active {
 }
 
 .j-tval {
-  color: var(--ok-text);
+  color: var(--trans);
 }
 
-/* 这个取值在规范里还没配含义：琥珀色，和消息上面的翻译说明一致，提醒去补 */
+/* 这个取值在规范里还没配含义：砖红色，和消息上面的翻译说明一致，提醒去补 */
 .j-tval.is-unmapped {
-  color: var(--warn);
+  color: var(--trans-unmapped);
 }
 
 /* “时间戳格式化”开着时，换成 年-月-日 时:分:秒 的那些值 */
@@ -2298,7 +2563,7 @@ button.topic-pop-item.is-active {
   gap: 3px;
   min-width: 0;
   height: 20px;
-  font-size: calc(11.5px * var(--font-scale));
+  font-size: var(--fs-sm);
   cursor: pointer;
 }
 
@@ -2388,7 +2653,7 @@ button.topic-pop-item.is-active {
   border-radius: 11px;
   background: color-mix(in srgb, var(--accent) 10%, transparent);
   color: var(--accent);
-  font-size: calc(11.5px * var(--font-scale));
+  font-size: var(--fs-sm);
   cursor: pointer;
 }
 
@@ -2498,7 +2763,7 @@ button.topic-pop-item.is-active {
   flex: none;
   margin-top: 2px;
   color: var(--fg-2);
-  font-size: calc(12px * var(--font-scale));
+  font-size: var(--fs-sm);
   white-space: nowrap;
 }
 
@@ -2603,7 +2868,7 @@ button.topic-pop-item.is-active {
   min-width: 0;
   padding: 4px 8px;
   border-radius: 7px;
-  font-size: calc(12.5px * var(--font-scale));
+  font-size: var(--fs-sm);
   cursor: pointer;
 }
 
@@ -2678,7 +2943,7 @@ button.topic-pop-item.is-active {
   border-radius: 7px;
   background: transparent;
   color: var(--fg);
-  font-size: calc(12.5px * var(--font-scale));
+  font-size: var(--fs-sm);
   text-align: left;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -2798,7 +3063,7 @@ button.topic-pop-item.is-active {
   margin: 0;
   padding: 6px 8px;
   font-family: inherit;
-  font-size: calc(12px * var(--font-scale));
+  font-size: var(--fs-sm);
   line-height: var(--j-lh);
   letter-spacing: normal;
   tab-size: 4;
@@ -2944,7 +3209,7 @@ button.topic-pop-item.is-active {
 }
 
 .json-state {
-  font-size: calc(12px * var(--font-scale));
+  font-size: var(--fs-sm);
   white-space: nowrap;
 }
 
@@ -3030,7 +3295,7 @@ button.topic-pop-item.is-active {
 }
 
 .stats-pick-count {
-  font-size: calc(12.5px * var(--font-scale));
+  font-size: var(--fs-sm);
   white-space: nowrap;
 }
 
@@ -3064,7 +3329,7 @@ button.topic-pop-item.is-active {
 .stats-bar .seg-item,
 .detail-tools .seg-item {
   padding: 1px 7px;
-  line-height: 20px;
+  line-height: calc(20px * var(--font-scale));
 }
 
 .stats-pick-count b {
@@ -3174,7 +3439,7 @@ button.topic-pop-item.is-active {
 
 .stat-count {
   flex: none;
-  font-size: calc(12px * var(--font-scale));
+  font-size: var(--fs-sm);
   white-space: nowrap;
 }
 
@@ -3232,7 +3497,7 @@ button.topic-pop-item.is-active {
 
 .stat-val-count {
   flex: none;
-  font-size: calc(12px * var(--font-scale));
+  font-size: var(--fs-sm);
 }
 
 .stats-chart {
@@ -3253,7 +3518,7 @@ button.topic-pop-item.is-active {
   gap: 2px 10px;
   min-height: 22px;
   padding: 2px 0 4px;
-  font-size: calc(12px * var(--font-scale));
+  font-size: var(--fs-sm);
 }
 
 .trend-time {
@@ -3353,7 +3618,7 @@ button.topic-pop-item.is-active {
   display: flex;
   align-items: baseline;
   gap: 8px;
-  font-size: calc(13px * var(--font-scale));
+  font-size: var(--fs-md);
   font-weight: 650;
 }
 
@@ -3397,7 +3662,7 @@ button.topic-pop-item.is-active {
   align-items: center;
   min-height: 28px;
   padding: 0 10px;
-  font-size: calc(12.5px * var(--font-scale));
+  font-size: var(--fs-sm);
   border-top: 1px solid var(--line);
   cursor: pointer;
   user-select: text;
@@ -3410,7 +3675,7 @@ button.topic-pop-item.is-active {
 .clients-row-head {
   min-height: 26px;
   color: var(--fg-2);
-  font-size: calc(12px * var(--font-scale));
+  font-size: var(--fs-sm);
   cursor: default;
   background: var(--bg-2);
 }
@@ -3478,7 +3743,7 @@ button.topic-pop-item.is-active {
 }
 
 .record-clock {
-  font-size: calc(16px * var(--font-scale));
+  font-size: var(--fs-lg);
   font-weight: 600;
   font-variant-numeric: tabular-nums;
 }
@@ -3491,7 +3756,7 @@ button.topic-pop-item.is-active {
 }
 
 .record-nums b {
-  font-size: calc(15px * var(--font-scale));
+  font-size: var(--fs-lg);
 }
 
 .record-scope,
@@ -3590,7 +3855,7 @@ button.topic-pop-item.is-active {
 .switch-hint {
   display: block;
   color: var(--fg-2);
-  font-size: calc(12px * var(--font-scale));
+  font-size: var(--fs-sm);
 }
 
 /* 实心的红色按钮，只给做了就收不回来的操作用 */
@@ -3641,7 +3906,7 @@ button.topic-pop-item.is-active {
 }
 
 .confirm-title {
-  font-size: calc(15px * var(--font-scale));
+  font-size: var(--fs-lg);
   font-weight: 650;
   margin-bottom: 6px;
 }
@@ -3699,7 +3964,7 @@ button.topic-pop-item.is-active {
   background: transparent;
   color: var(--fg-1);
   text-align: left;
-  font-size: calc(13px * var(--font-scale));
+  font-size: var(--fs-md);
   cursor: pointer;
   white-space: nowrap;
   transition: background 0.12s, color 0.12s;
@@ -3835,7 +4100,7 @@ button.topic-pop-item.is-active {
 .font-opt-preview {
   margin-right: 8px;
   color: var(--fg-1);
-  font-size: calc(12px * var(--font-scale));
+  font-size: var(--fs-sm);
 }
 
 .font-opt-preview[data-font='yahei'] { font-family: 'Microsoft YaHei UI', 'Microsoft YaHei', sans-serif; }
@@ -3880,7 +4145,7 @@ button.topic-pop-item.is-active {
 
 /* 数据目录占用：总计和下面各文件夹的大小列表（2026-12-29 用户：希望看到数据目录的占用大小） */
 .settings-page .data-usage-total {
-  font-size: calc(13px * var(--font-scale));
+  font-size: var(--fs-md);
   font-weight: 600;
   color: var(--fg-0);
 }
@@ -3898,7 +4163,7 @@ button.topic-pop-item.is-active {
   align-items: center;
   justify-content: space-between;
   gap: 16px;
-  font-size: calc(12px * var(--font-scale));
+  font-size: var(--fs-sm);
   color: var(--fg-1);
 }
 
@@ -3930,7 +4195,7 @@ button.topic-pop-item.is-active {
 .settings-intro {
   margin-bottom: 14px;
   color: var(--fg-1);
-  font-size: calc(12.5px * var(--font-scale));
+  font-size: var(--fs-sm);
   line-height: 1.7;
   user-select: text;
 }
@@ -4065,7 +4330,7 @@ button.topic-pop-item.is-active {
 .settings-step b {
   min-width: 22px;
   text-align: center;
-  font-size: calc(12px * var(--font-scale));
+  font-size: var(--fs-sm);
   font-variant-numeric: tabular-nums;
 }
 
@@ -4139,7 +4404,7 @@ button.topic-pop-item.is-active {
   border-radius: 6px;
   background: var(--card);
   color: var(--fg-2);
-  font-size: calc(11px * var(--font-scale));
+  font-size: var(--fs-xs);
   cursor: pointer;
 }
 
@@ -4318,7 +4583,7 @@ button.topic-pop-item.is-active {
 
 .sub-chip-q {
   color: var(--fg-2);
-  font-size: calc(10.5px * var(--font-scale));
+  font-size: var(--fs-xs);
 }
 
 .sub-chip-x {
@@ -4375,15 +4640,15 @@ button.topic-pop-item.is-active {
   max-width: 60%;
   overflow: hidden;
   text-overflow: ellipsis;
-  color: var(--ok-text);
-  font-size: calc(11.5px * var(--font-scale));
+  color: var(--trans);
+  font-size: var(--fs-sm);
 }
 
 /* ---------- 概览 ---------- */
 
 .hero-trans {
   margin-top: 4px;
-  color: var(--ok-text);
+  color: var(--trans);
   user-select: text;
 }
 
@@ -4430,7 +4695,7 @@ button.topic-pop-item.is-active {
   gap: 6px;
   overflow: hidden;
   white-space: nowrap;
-  font-size: calc(12px * var(--font-scale));
+  font-size: var(--fs-sm);
 }
 
 .detail-topic .detail-meta .ellipsis {
@@ -4438,11 +4703,12 @@ button.topic-pop-item.is-active {
 }
 
 /* 实时翻译的注释：跟在格式化视图每一行的内容后面，写成 // 中文名: 含义（2026-12-11 用户）。
-   它是行内元素，和内容连成一段文字；颜色用翻译的含义那个绿色，对照表里对不上的用琥珀色。
+   它是行内元素，和内容连成一段文字；颜色用翻译专用的 --trans（柔和的绿色，不刺眼），和语法色的键蓝/串绿/数黄/布尔紫都分得开，
+   对照表里对不上的用 --trans-unmapped（低饱和砖红）。
    长注释在行尾自动折行（2026-12-28 用户：自动换行问题也处理下）：原来 nowrap 会把整行撑出面板、右边被切掉 */
 .j-trans-note {
   margin-left: 14px;
-  color: var(--ok-text);
+  color: var(--trans);
   white-space: normal;
   overflow-wrap: anywhere;
 }
@@ -4453,7 +4719,7 @@ button.topic-pop-item.is-active {
 }
 
 .j-trans-note.is-unmapped {
-  color: var(--warn);
+  color: var(--trans-unmapped);
 }
 
 /* 实时翻译的“小标签”样式（2026-12-15 用户：翻译可选、样式优化）：只写一个“译”字，悬停看完整的翻译。
@@ -4462,17 +4728,17 @@ button.topic-pop-item.is-active {
   margin-left: 8px;
   padding: 0 4px;
   border-radius: 4px;
-  background: color-mix(in srgb, var(--ok-text) 16%, transparent);
-  color: var(--ok-text);
-  font-size: calc(10.5px * var(--font-scale));
+  background: color-mix(in srgb, var(--trans) 16%, transparent);
+  color: var(--trans);
+  font-size: var(--fs-xs);
   line-height: 1.4;
   vertical-align: 1px;
   cursor: help;
 }
 
 .j-trans-tag.is-unmapped {
-  background: color-mix(in srgb, var(--warn) 18%, transparent);
-  color: var(--warn);
+  background: color-mix(in srgb, var(--trans-unmapped) 18%, transparent);
+  color: var(--trans-unmapped);
 }
 
 .trans-item {
@@ -4482,9 +4748,9 @@ button.topic-pop-item.is-active {
   height: 24px;
   padding: 0 10px;
   border-radius: 12px;
-  background: rgba(34, 197, 94, 0.13);
-  color: var(--ok-text);
-  font-size: calc(12.5px * var(--font-scale));
+  background: color-mix(in srgb, var(--trans) 14%, transparent);
+  color: var(--trans);
+  font-size: var(--fs-sm);
   user-select: text;
 }
 
@@ -4496,10 +4762,10 @@ button.topic-pop-item.is-active {
   content: '：';
 }
 
-/* 还没翻译的取值：琥珀色，提醒去补上 */
+/* 还没翻译的取值：砖红色，提醒去补上 */
 .trans-item.is-unmapped {
-  background: rgba(245, 158, 11, 0.13);
-  color: var(--warn);
+  background: color-mix(in srgb, var(--trans-unmapped) 14%, transparent);
+  color: var(--trans-unmapped);
 }
 
 /* 字段对照表：字段名、原文、含义三列。弹框里一行一个，字段多时滚动看 */
@@ -4532,7 +4798,7 @@ button.topic-pop-item.is-active {
   background: var(--card);
   /* 表头是这一列的说明，用正文色；--fg-2 在深色底上只有 3.9:1，不到 4.5 */
   color: var(--fg-1);
-  font-size: calc(11.5px * var(--font-scale));
+  font-size: var(--fs-sm);
 }
 
 .spec-table-row:hover {
@@ -4548,7 +4814,7 @@ button.topic-pop-item.is-active {
 
 .spec-table-path {
   font-family: var(--mono);
-  font-size: calc(11px * var(--font-scale));
+  font-size: var(--fs-xs);
   word-break: break-all;
 }
 
@@ -4558,12 +4824,12 @@ button.topic-pop-item.is-active {
 }
 
 .spec-table-text {
-  color: var(--ok-text);
+  color: var(--trans);
   word-break: break-word;
 }
 
 .spec-table-text.is-unmapped {
-  color: var(--warn);
+  color: var(--trans-unmapped);
 }
 
 /* 查找框 */
@@ -4608,7 +4874,7 @@ button.topic-pop-item.is-active {
   min-width: 40px;
   text-align: center;
   color: var(--fg-1);
-  font-size: calc(11.5px * var(--font-scale));
+  font-size: var(--fs-sm);
   font-variant-numeric: tabular-nums;
 }
 
@@ -4677,8 +4943,11 @@ button.topic-pop-item.is-active {
   background: var(--zebra);
 }
 
+/* 查找到的当前行：左侧强调条之外，整行铺一层清楚的强调色底，和普通行、斑马纹行都分得开
+   （2026-12-30 用户：选中的背景色不清晰、色差不大）。行号栏自己有底色，所以底色铺在行上，行号栏只画强调条 */
 .j-line.is-cur {
   box-shadow: inset 3px 0 0 var(--accent);
+  background: var(--sel-strong);
 }
 
 .j-gutter {
@@ -4702,7 +4971,7 @@ button.topic-pop-item.is-active {
   height: var(--j-lh);
   padding-right: 3px;
   text-align: right;
-  font-size: calc(11px * var(--font-scale));
+  font-size: var(--fs-xs);
   font-variant-numeric: tabular-nums;
   opacity: 0.7;
 }
@@ -4756,7 +5025,7 @@ button.topic-pop-item.is-active {
   text-indent: 0;
   margin-left: 6px;
   color: var(--fg-2);
-  font-size: calc(11.5px * var(--font-scale));
+  font-size: var(--fs-sm);
   user-select: none;
 }
 
@@ -4832,7 +5101,7 @@ button.topic-pop-item.is-active {
   border-radius: 8px;
   background: rgba(245, 158, 11, 0.1);
   color: var(--warn);
-  font-size: calc(12px * var(--font-scale));
+  font-size: var(--fs-sm);
 }
 
 /* ---------- 发布 ---------- */
@@ -4865,7 +5134,7 @@ button.topic-pop-item.is-active {
   min-height: 0;
   overflow: auto;
   padding-bottom: 6px;
-  /* 滚动条一出现就把行挤窄几像素，斑马纹行的右沿就不齐了（2026-12-16 用户：斑马纹最好等长）。
+  /* 滚动条一出现就把行挤窄几像素，行底的分隔线右沿就不齐了（2026-12-16 用户：行宽最好等长）。
      始终预留滚动条的位置：有没有滚动条，行的宽度都一样 */
   scrollbar-gutter: stable;
 }
@@ -4881,16 +5150,51 @@ button.topic-pop-item.is-active {
 
 /* 第一列的主题行：主题过滤器是等宽字，字段数靠右 */
 .mapping-item.is-topic .mono {
-  font-size: calc(12px * var(--font-scale));
+  font-size: var(--fs-sm);
 }
-/* 第一列的主题行：左边一栏文字（主题范围 + 中文名，整条写出来、放不下折行），右边一栏字段数。
-   两栏网格：字段数钉在第一行最右边、每行排成一条竖线（2026-12-16 用户：字段树右对齐）。
-   以前是 flex-wrap，字段数跟着中文名一起折行，右边那一列参差不齐 */
+/* 第一列的主题行（2026-12-29 用户：顶部单独的主题范围/中文名输入框和选中的行重复了，改成在这一行里双击或点铅笔改）：
+   主按钮（主题范围 + 中文名，整条写出来、放不下折行）＋字段数（钉在第一行最右边、每行排成一条竖线）＋行尾的铅笔。
+   原来是两栏网格，现在多了一个铅笔按钮，改成横排 */
 .mapping-item.is-topic {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  align-items: start;
-  gap: 1px 8px;
+  display: flex;
+  flex-direction: row;
+  align-items: flex-start;
+  gap: 6px;
+}
+
+.mapping-item.is-topic .mapping-item-main {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  padding: 0;
+}
+
+/* 行尾改主题范围和中文名的铅笔：平时淡着，悬浮或选中这一行才显出来（和字段行的删除叉一样） */
+.mapping-item-edit {
+  flex: none;
+  width: var(--ctl-h-sm);
+  height: var(--ctl-h-sm);
+  margin-top: -2px;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.mapping-item.is-topic:hover .mapping-item-edit,
+.mapping-item.is-topic.is-active .mapping-item-edit {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.mapping-item-edit:hover {
+  color: var(--accent);
 }
 
 .mapping-topic-main {
@@ -4989,33 +5293,21 @@ button.topic-pop-item.is-active {
   line-height: 1.3;
 }
 
-/* 第一列表头下面的“中文名”输入框：给选中的主题范围起名字 */
-.mapping-topic-name {
-  flex: none;
+/* 主题行改成行内编辑时的样子（2026-12-29 用户）：两行输入框（主题范围、中文名）＋确定/取消，铺满这一行 */
+.mapping-topic-edit-row {
   display: flex;
   align-items: center;
-  gap: 6px;
-  padding: 0 8px 6px 14px;
-  border-bottom: 1px solid var(--line);
-}
-
-/* 两行叠在一起时（主题范围、中文名），只有最后一行下面画分隔线，中间别画两条 */
-.mapping-topic-name.is-path {
-  padding-bottom: 4px;
-  border-bottom: 0;
-}
-
-.mapping-topic-name.is-path + .mapping-topic-name {
-  padding-top: 0;
-}
-
-.mapping-topic-name .input {
-  flex: 1;
+  gap: 4px;
   min-width: 0;
 }
 
-.mapping-topic-name.is-path .input {
-  font-size: calc(12px * var(--font-scale));
+.mapping-topic-edit-row .input {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.mapping-topic-edit-row .icon-btn {
+  flex: none;
 }
 
 /* 规范之间的取值冲突（2026-12-15 用户：其他 mqtt 翻译协议的相关问题）：平时收起来，只留一行提示 */
@@ -5025,7 +5317,7 @@ button.topic-pop-item.is-active {
   border-radius: 8px;
   background: var(--bg-2);
   padding: 6px 10px;
-  font-size: calc(12px * var(--font-scale));
+  font-size: var(--fs-sm);
 }
 
 .spec-conflicts > summary {
@@ -5210,20 +5502,19 @@ button.topic-pop-item.is-active {
   background: var(--bg-3);
 }
 
-/* 左侧两列隔行铺一层淡底色（2026-12-16 用户：顶部两个主题的背景宽度不够，添加斑马纹）。
-   底色跟着“显示出来的第几行”算（排序、过滤之后的位置），行少时也看得清；悬浮和选中盖在它上面。
-
-   **所有行都去掉左右 margin、改成 padding**（不能只给斑马纹行去 margin）：只给一半的行去 margin，
-   斑马纹行就比普通行宽出 2×6=12px，左沿一进一出像锯齿（2026-12-16 用户截图）。
-   现在普通行和斑马纹行一样宽，底色铺满整行，文字位置不变。
-   颜色用主题自己的斑马纹变量（深色 9% 白、浅色 10% 强调色）：纯 --bg-2 在两种主题下都和底色分不出来，
-   color-mix 8% 的强调色在深色主题下更看不见 */
+/* 左侧两列的行（2026-12-29 用户：斑马纹不好看，改成行分割线）：去圆角、铺满整行宽，
+   每行底下一条细线隔开（同消息列表 79.x 的做法）；悬浮和选中仍铺底色盖在线上方。 */
 .mapping-items > .mapping-item {
-  margin-left: 0;
-  margin-right: 0;
-  /* 原来左右各有 8px（紧凑 6px）的 margin，去掉之后把这段宽度补回内边距，文字位置不变 */
+  margin: 0;
+  border-radius: 0;
+  border-bottom: 1px solid var(--line);
+  /* 左右各 18px 内边距（原来 8px margin + 10px padding），文字位置不变 */
   padding-left: 18px;
   padding-right: 18px;
+}
+
+.mapping-items > .mapping-item:last-child {
+  border-bottom: 0;
 }
 
 /* 字段行自己不带内边距（里面是 button），同样补上左右那 8px */
@@ -5232,14 +5523,15 @@ button.topic-pop-item.is-active {
   padding-right: 8px;
 }
 
-.mapping-item.is-odd {
-  /* 和消息列表的斑马纹同一层意思，但这里行更矮、条目更密，用 --zebra（深色 4% 白、浅色 4% 黑）——
-     --msg-zebra 在深色下是 9% 白、浅色下 10% 强调色，放在这个弹框里偏艳 */
-  background: var(--zebra);
-}
-
-.mapping-item.is-odd:hover {
-  background: var(--bg-3);
+/* 第一列正在行内改主题范围和中文名的那一行：两行输入框，铺满整行 */
+.mapping-item.is-topic.is-editing {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 4px;
+  padding: 6px 8px 8px;
+  background: var(--bg-2);
+  cursor: default;
 }
 
 .mapping-item.is-active {
@@ -5251,7 +5543,7 @@ button.topic-pop-item.is-active {
 }
 
 .mapping-item-topic {
-  font-size: calc(11.5px * var(--font-scale));
+  font-size: var(--fs-sm);
 }
 
 .mapping-edit {
@@ -5298,23 +5590,39 @@ button.topic-pop-item.is-active {
 }
 
 /* 清单条目：主题范围一行，后面是“协议 · 方式 数量”和“管着当前主题”的标 */
-/* 内容字段弹框里的规则行复用 .mapping-item.is-topic 的两栏网格（2026-12-16 改成网格），
-   它的结构是“主题范围 | 方式 + 字段数 | 管着当前主题”，用 grid-column 摆位置：
-   主题范围占第一列，方式和字段数占第二列，标签另起一行占满 */
+/* 内容字段弹框里的规则行：.mapping-item.is-topic 基础是横排（2026-12-29 改成 flex 行），
+   这里单独改回两行网格——第一行主题范围整行省略，第二行左边摘要、右边“管着当前主题” */
+.fields-rules .mapping-item.is-topic {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-rows: auto auto;
+  gap: 2px 8px;
+  align-items: center;
+}
+
 .fields-rules .mapping-item.is-topic > .mono {
-  grid-column: 1;
+  grid-column: 1 / -1;
   grid-row: 1;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .fields-rules .mapping-item.is-topic > .muted.small.nowrap {
-  grid-column: 2;
-  grid-row: 1;
-  text-align: right;
+  grid-column: 1;
+  grid-row: 2;
+  min-width: 0;
+  text-align: left;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .fields-rules .mapping-item.is-topic > .fields-applied {
-  grid-column: 1 / -1;
+  grid-column: 2;
   grid-row: 2;
+  justify-self: end;
+  white-space: nowrap;
 }
 
 .fields-applied {
@@ -5356,7 +5664,7 @@ button.topic-pop-item.is-active {
 
 .fields-pick-label {
   color: var(--fg-1);
-  font-size: calc(12px * var(--font-scale));
+  font-size: var(--fs-sm);
   cursor: help;
   border-bottom: 1px dotted var(--line);
   align-self: flex-start;
@@ -5418,7 +5726,7 @@ button.topic-pop-item.is-active {
 .mapping-edit-label {
   flex: none;
   color: var(--fg-1);
-  font-size: calc(12px * var(--font-scale));
+  font-size: var(--fs-sm);
   cursor: help;
   border-bottom: 1px dotted var(--line);
 }
@@ -5436,7 +5744,7 @@ button.topic-pop-item.is-active {
 .mapping-edit-row > .mapping-edit-field {
   flex: 1 1 auto;
   min-width: 0;
-  font-size: calc(12px * var(--font-scale));
+  font-size: var(--fs-sm);
 }
 
 /* 备注在最下面，占满整行 */
@@ -5471,7 +5779,7 @@ button.topic-pop-item.is-active {
   white-space: pre-wrap;
   overflow: hidden;
   overflow-wrap: anywhere;
-  font-size: calc(12px * var(--font-scale));
+  font-size: var(--fs-sm);
   padding: 3px 6px;
 }
 
@@ -5552,7 +5860,7 @@ button.topic-pop-item.is-active {
   color: var(--fg-1);
 }
 .mapping-edit-field {
-  font-size: calc(12px * var(--font-scale));
+  font-size: var(--fs-sm);
   color: var(--fg-1);
 }
 
@@ -5607,7 +5915,7 @@ button.topic-pop-item.is-active {
 
 .mapping-values-head {
   color: var(--fg-2);
-  font-size: calc(12px * var(--font-scale));
+  font-size: var(--fs-sm);
 }
 
 /* 表头“翻译”那一列：放不下时省略，不折成两行（2026-12-16 用户截图：折行后表头比内容还高）。
@@ -5768,13 +6076,13 @@ button.topic-pop-item.is-active {
   flex: none;
   width: 108px;
   color: var(--accent);
-  font-size: calc(12px * var(--font-scale));
+  font-size: var(--fs-sm);
 }
 
 .spec-guide-text {
   min-width: 0;
   color: var(--fg-1);
-  font-size: calc(12.5px * var(--font-scale));
+  font-size: var(--fs-sm);
   line-height: 1.6;
 }
 
@@ -5783,7 +6091,7 @@ button.topic-pop-item.is-active {
   border-radius: 4px;
   background: color-mix(in srgb, var(--accent) 12%, transparent);
   color: var(--accent);
-  font-size: 0.95em;
+  font-size: var(--fs-xs);
 }
 
 .spec-guide {
@@ -5952,7 +6260,7 @@ button.topic-pop-item.is-active {
 
 .log-history-more .btn {
   height: 26px;
-  font-size: calc(12px * var(--font-scale));
+  font-size: var(--fs-sm);
 }
 
 /* 消息日志（收到的和发出的消息）：第一行是时间、方向、主题，内容换到下一行（对齐在主题下面）单独占一行。
@@ -5973,7 +6281,7 @@ button.topic-pop-item.is-active {
   grid-column: 1 / -1;
   min-width: 0;
   font-family: var(--mono);
-  font-size: calc(11.5px * var(--font-scale));
+  font-size: var(--fs-sm);
   color: var(--fg-1);
   white-space: nowrap;
   overflow: hidden;
@@ -5982,7 +6290,7 @@ button.topic-pop-item.is-active {
 
 .log-row.is-msg .log-text {
   font-family: var(--mono);
-  font-size: calc(11.5px * var(--font-scale));
+  font-size: var(--fs-sm);
   color: var(--fg-1);
 }
 
@@ -5996,7 +6304,7 @@ button.topic-pop-item.is-active {
   gap: 8px;
   padding: 2px 6px;
   border-radius: 6px;
-  font-size: calc(12px * var(--font-scale));
+  font-size: var(--fs-sm);
   line-height: 1.55;
 }
 
@@ -6008,7 +6316,7 @@ button.topic-pop-item.is-active {
   flex: none;
   color: var(--fg-2);
   font-family: var(--mono);
-  font-size: calc(11.5px * var(--font-scale));
+  font-size: var(--fs-sm);
   font-variant-numeric: tabular-nums;
 }
 
@@ -6041,7 +6349,7 @@ button.topic-pop-item.is-active {
   flex: none;
   min-width: 34px;
   color: var(--fg-2);
-  font-size: calc(11px * var(--font-scale));
+  font-size: var(--fs-xs);
 }
 
 /* 订阅、发布的记录里写着是哪个主题 */
@@ -6052,7 +6360,7 @@ button.topic-pop-item.is-active {
   text-overflow: ellipsis;
   white-space: nowrap;
   font-family: var(--mono);
-  font-size: calc(11.5px * var(--font-scale));
+  font-size: var(--fs-sm);
   color: var(--fg-1);
 }
 
@@ -6065,7 +6373,7 @@ button.topic-pop-item.is-active {
 /* 从服务器读回来的日志行是等宽的原文，可以折行 */
 .log-text.is-server {
   font-family: var(--mono);
-  font-size: calc(11.5px * var(--font-scale));
+  font-size: var(--fs-sm);
   color: var(--fg-1);
 }
 
@@ -6120,7 +6428,7 @@ button.topic-pop-item.is-active {
   align-items: center;
   gap: 6px;
   color: var(--accent);
-  font-size: calc(12px * var(--font-scale));
+  font-size: var(--fs-sm);
 }
 
 .server-live .live-dot {
@@ -6168,7 +6476,7 @@ button.topic-pop-item.is-active {
   display: flex;
   align-items: center;
   gap: 6px;
-  font-size: calc(12px * var(--font-scale));
+  font-size: var(--fs-sm);
   margin-top: 2px;
 }
 
@@ -6191,7 +6499,7 @@ button.topic-pop-item.is-active {
   display: flex;
   align-items: center;
   gap: 8px;
-  font-size: calc(12px * var(--font-scale));
+  font-size: var(--fs-sm);
   color: var(--fg-1);
 }
 
@@ -6276,7 +6584,7 @@ button.topic-pop-item.is-active {
   border-radius: 7px;
   background: transparent;
   color: var(--fg-1);
-  font-size: calc(12px * var(--font-scale));
+  font-size: var(--fs-sm);
   cursor: pointer;
   white-space: nowrap;
 }
@@ -6390,7 +6698,7 @@ button.topic-pop-item.is-active {
 .msg-foot-count {
   flex: none;
   color: var(--fg-1);
-  font-size: calc(11px * var(--font-scale));
+  font-size: var(--fs-xs);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
@@ -6411,7 +6719,7 @@ button.topic-pop-item.is-active {
   white-space: nowrap;
   text-align: center;
   color: var(--fg-2);
-  font-size: calc(11.5px * var(--font-scale));
+  font-size: var(--fs-sm);
 }
 
 .msg-foot-more {
@@ -6432,7 +6740,7 @@ button.topic-pop-item.is-active {
   background: var(--bg-1);
   color: var(--fg-1);
   font: inherit;
-  font-size: calc(11px * var(--font-scale));
+  font-size: var(--fs-xs);
   white-space: nowrap;
   cursor: pointer;
   transition:
@@ -6577,10 +6885,12 @@ button.topic-pop-item.is-active {
   pointer-events: none;
 }
 
-/* 选中的那一行盖过悬停的底色，左侧强调条在行号栏上（见 .msg-row.is-selected .msg-no） */
+/* 选中的那一行盖过悬停的底色，左侧强调条在行号栏上（见 .msg-row.is-selected .msg-no）。
+   底色用面板底色叠一层半透明选中色，保持不透明 */
 .msg-row.is-selected,
 .msg-row.is-selected:hover {
-  background: var(--sel);
+  background-color: var(--card);
+  background-image: linear-gradient(var(--sel), var(--sel));
 }
 
 /* 服务器主题窗口里的管理接口：平时收成一行（地址、版本、账号、密码存没存），点开才展开表单 */
@@ -6744,7 +7054,7 @@ body[data-splitting] * {
 .main-pane-title {
   padding-left: 4px;
   color: var(--fg-1);
-  font-size: calc(12.5px * var(--font-scale));
+  font-size: var(--fs-sm);
   font-weight: 600;
 }
 
@@ -6786,8 +7096,8 @@ body[data-splitting] * {
   padding: 3px 8px 0;
   background: var(--card);
   color: var(--fg-2);
-  font-family: var(--ui-font, -apple-system), 'Segoe UI', 'Microsoft YaHei UI', 'Microsoft YaHei', 'PingFang SC', 'Noto Sans CJK SC', sans-serif;
-  font-size: calc(11.5px * var(--font-scale));
+  font-family: var(--font-ui);
+  font-size: var(--fs-sm);
   font-weight: 600;
   user-select: none;
 }
@@ -6838,7 +7148,7 @@ body[data-splitting] * {
   padding: 24px 12px;
   color: var(--fg-1);
   text-align: center;
-  font-family: var(--ui-font, -apple-system), 'Segoe UI', 'Microsoft YaHei UI', 'Microsoft YaHei', 'PingFang SC', 'Noto Sans CJK SC', sans-serif;
+  font-family: var(--font-ui);
   user-select: none;
 }
 
@@ -6876,7 +7186,7 @@ body[data-splitting] * {
   gap: 6px;
   height: var(--cell-h);
   padding: 0 10px 0 calc(8px + var(--depth, 0) * var(--frow-level));
-  font-size: calc(12px * var(--font-scale));
+  font-size: var(--fs-sm);
 }
 
 /* 隔行铺一层淡底色（斑马纹），长清单里不容易串行 */
@@ -6908,9 +7218,11 @@ body[data-splitting] * {
   box-shadow: inset 3px 0 0 var(--accent);
 }
 
-/* 正在看明细的那个字段 */
+/* 正在看明细的那个字段：名字换成强调色、整行铺清楚的强调色底（2026-12-30 用户：选中的背景色不清晰、色差不大） */
 .frow.is-detail {
   color: var(--fg);
+  background: var(--sel-strong);
+  box-shadow: inset 3px 0 0 var(--accent);
 }
 
 /* 缩进线：每深一层一条竖线，位置在这一层展开箭头的中心上，上下行连起来（位置由界面按层数给出） */
@@ -7009,13 +7321,12 @@ body[data-splitting] * {
 
 /* 带下级的键名字重一些、用界面字体，和叶子字段分得开 */
 .frow-name:not(.mono) {
-  font-family: var(--ui-font, -apple-system), 'Segoe UI', 'Microsoft YaHei UI', 'Microsoft YaHei', 'PingFang SC', 'Noto Sans CJK SC', sans-serif;
+  font-family: var(--font-ui);
   font-weight: 600;
 }
 
 .frow-name:hover {
   color: var(--accent);
-  text-decoration: underline dotted;
 }
 
 /* 数组这一级的标记 */
@@ -7028,7 +7339,7 @@ body[data-splitting] * {
   border-radius: 8px;
   background: rgba(245, 158, 11, 0.14);
   color: var(--warn);
-  font-size: calc(10.5px * var(--font-scale));
+  font-size: var(--fs-xs);
 }
 
 /* 中文名：来自这个主题用到的翻译规范 */
@@ -7036,7 +7347,7 @@ body[data-splitting] * {
   flex: none;
   white-space: nowrap;
   color: var(--fg-1);
-  font-size: calc(12px * var(--font-scale));
+  font-size: var(--fs-sm);
 }
 
 .frow-count {
@@ -7049,7 +7360,7 @@ body[data-splitting] * {
   border-radius: 9px;
   background: var(--bg-3);
   color: var(--fg-2);
-  font-size: calc(10.5px * var(--font-scale));
+  font-size: var(--fs-xs);
   white-space: nowrap;
 }
 
@@ -7068,7 +7379,7 @@ body[data-splitting] * {
    展开箭头和勾选框对齐第一行，不随整行高度垂直居中 */
 .frow.is-json {
   font-family: var(--mono);
-  font-size: calc(12.5px * var(--font-scale));
+  font-size: var(--fs-sm);
   height: auto;
   min-height: var(--cell-h);
   padding-top: 2px;
@@ -7117,7 +7428,7 @@ body[data-splitting] * {
 }
 
 .frow-json-key:hover {
-  text-decoration: underline;
+  color: var(--accent);
 }
 
 .frow-json-val {
@@ -7242,10 +7553,13 @@ body[data-splitting] * {
 
 .frow-flat-item .frow-flat-name:hover {
   color: var(--accent);
-  text-decoration: underline dotted;
 }
 
-/* 横排里正在看明细的那个字段：名字换成强调色 */
+/* 横排里正在看明细的那个字段：整块铺清楚的强调色底，名字换成强调色 */
+.frow-flat-item.is-detail {
+  background: var(--sel-strong);
+}
+
 .frow-flat-item.is-detail .frow-flat-name {
   color: var(--accent);
   font-weight: 600;
@@ -7263,11 +7577,11 @@ body[data-splitting] * {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  color: var(--ok-text);
+  color: var(--trans);
 }
 
 .stat-val-meaning.is-unmapped {
-  color: var(--warn);
+  color: var(--trans-unmapped);
 }
 
 /* ---------- 翻译规范的窗口（全局的规范库） ---------- */
@@ -7403,7 +7717,7 @@ body[data-splitting] .split-handle::before {
 .spec-lib-name {
   flex: 1 1 auto;
   min-width: 0;
-  font-size: calc(12.5px * var(--font-scale));
+  font-size: var(--fs-sm);
 }
 
 .spec-lib-detail {
@@ -7459,7 +7773,7 @@ body[data-splitting] .split-handle::before {
   border-bottom: 1px solid var(--line);
   background: var(--bg-2);
   color: var(--fg-1);
-  font-size: calc(12px * var(--font-scale));
+  font-size: var(--fs-sm);
   font-weight: 600;
 }
 
@@ -7492,7 +7806,7 @@ body[data-splitting] .split-handle::before {
   min-height: 24px;
   padding: 2px 6px;
   border-radius: 6px;
-  font-size: calc(12px * var(--font-scale));
+  font-size: var(--fs-sm);
 }
 
 .spec-topic:hover {
@@ -7617,7 +7931,18 @@ body[data-splitting] .split-handle::before {
   align-items: center;
   flex-wrap: wrap;
   gap: 8px;
-  padding: 10px 20px 8px;
+  padding: 6px 20px 6px;
+}
+
+/* 逐条编辑的列头收紧一点，把高度多留给清单（2026-12-29 用户：内容区还是有点小） */
+.spec-edit-page .mapping-list-head {
+  min-height: 32px;
+  padding-top: 2px;
+  padding-bottom: 2px;
+}
+
+.spec-edit-page .mapping-list-tools {
+  padding-bottom: 4px;
 }
 
 .spec-edit-spec {
@@ -7647,7 +7972,7 @@ body[data-splitting] .split-handle::before {
 .switch-hint,
 .form-hint,
 .field-hint {
-  font-size: calc(11px * var(--font-scale));
+  font-size: var(--fs-xs);
   line-height: 1.45;
 }
 
@@ -7683,7 +8008,7 @@ body[data-splitting] .split-handle::before {
 
 .settings-pop .switch-hint {
   max-width: 300px;
-  font-size: calc(10.5px * var(--font-scale));
+  font-size: var(--fs-xs);
   line-height: 1.4;
 }
 
@@ -7704,7 +8029,7 @@ body[data-splitting] .split-handle::before {
 }
 
 .mapping-item-topic {
-  font-size: calc(10.5px * var(--font-scale));
+  font-size: var(--fs-xs);
   line-height: 1.3;
 }
 
@@ -7765,7 +8090,7 @@ body[data-splitting] .split-handle::before {
   flex: 1;
   min-width: 0;
   color: var(--fg-1);
-  font-size: calc(12px * var(--font-scale));
+  font-size: var(--fs-sm);
 }
 
 .spec-fold-head .btn,
@@ -7773,7 +8098,7 @@ body[data-splitting] .split-handle::before {
   flex: none;
   height: 24px;
   padding: 0 8px;
-  font-size: calc(11.5px * var(--font-scale));
+  font-size: var(--fs-sm);
 }
 
 .spec-fold-body {
@@ -7943,7 +8268,7 @@ body[data-splitting] .split-handle::before {
   height: 24px;
   padding: 0 2px 0 5px;
   text-align: right;
-  font-size: calc(11.5px * var(--font-scale));
+  font-size: var(--fs-sm);
 }
 
 .log-days.log-max .input-num {
@@ -7952,4 +8277,102 @@ body[data-splitting] .split-handle::before {
 
 .log-row.is-msg .log-msg-text {
   line-height: 1.45;
+}
+
+/* ---------- 第八十轮：内容字段规则支持只显示+排除同时用，消息列表“显示方式”和规则页样式优化 ---------- */
+
+/* 只显示 / 排除两个清单的切换和说明：单独一行，工具行不再挤成一团 */
+.fields-kind-row {
+  flex: none;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+  padding: 2px 0 6px;
+}
+
+.fields-kind-row .seg {
+  flex: none;
+}
+
+.fields-kind-hint {
+  flex: 1 1 200px;
+  min-width: 0;
+  line-height: 1.45;
+}
+
+/* “显示方式”弹层里的内容字段入口：单独一小块，别和上面的开关混在一起 */
+.msg-fields-entry {
+  margin-top: 8px;
+  padding: 9px 10px 10px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--bg);
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.msg-fields-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.msg-fields-title {
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  color: var(--fg);
+}
+
+.msg-fields-state {
+  flex: none;
+  padding: 0 6px;
+  height: 17px;
+  line-height: 17px;
+  border-radius: 9px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: var(--fs-xs);
+  white-space: nowrap;
+}
+
+.msg-fields-desc {
+  line-height: 1.45;
+  white-space: normal;
+}
+
+.msg-fields-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 2px;
+}
+
+.msg-fields-btn {
+  height: 26px;
+  padding: 0 9px;
+  font-size: var(--fs-sm);
+  white-space: nowrap;
+}
+
+.msg-fields-btn.btn-primary {
+  flex: 1 1 auto;
+  justify-content: center;
+}
+
+/* 消息行头部和内容区的层次：主题稍加粗、时间用等宽数字对齐，内容左右多留一点呼吸空间 */
+.msg-topic-cell {
+  font-weight: 500;
+}
+
+.msg-time {
+  font-family: var(--mono);
+  font-size: var(--fs-xs);
+}
+
+.msg-col {
+  padding-left: 8px;
+  padding-right: 9px;
 }

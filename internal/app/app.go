@@ -80,6 +80,7 @@ type SessionStats struct {
 	Total         uint64             `json:"total"`
 	FilterProblem string             `json:"filterProblem"` // 采集过滤里写错的项，没有时为空
 	TreeRates     bool               `json:"treeRates"`     // 各主题的频率统计是否开着
+	ClosedPending bool               `json:"closedPending"` // 日志里还有这次会话开始以前的消息没装回主题树（“加载关闭前消息”用）
 }
 
 // TestEvent 是连接列表上一条测试结束的事件。
@@ -870,9 +871,10 @@ func (a *App) ClearMessages(id string) error {
 		s.log(LogConnect, LogWarn, "清空旧版本本地历史文件失败："+err.Error())
 	}
 	a.emit("session:clear", ClearEvent{ConnID: id, Node: 0})
-	// 树整个换掉了，原来盯着的那批节点编号都不作数了
+	// 树整个换掉了，原来盯着的那批节点编号都不作数了；关闭前的日志还可以再装一次
 	s.mu.Lock()
 	s.watched = make(map[uint64]watchInfo)
+	s.closedLoaded = false
 	s.mu.Unlock()
 	// 清空是排队执行的，等那一步做完再把腾出来的内存还给系统
 	trimAfter(600 * time.Millisecond)
@@ -1144,7 +1146,9 @@ func matchSnippet(text, query, lower string, ascii bool) (string, bool) {
 	if at < 0 {
 		return "", false
 	}
-	const before, after = 80, 160
+	// 命中处前面只留一小段：消息列表一行能显示的字符不多（尤其行数设成 1 时），留 80 个字符会把命中的词挤出第一行，
+	// 看着像没命中一样（2026-12-30 用户：搜索结果展示的不对）。
+	const before, after = 16, 160
 	start, end := at-before, at+len(query)+after
 	if start < 0 {
 		start = 0
@@ -1355,6 +1359,7 @@ func (a *App) SessionStats(id string) (SessionStats, error) {
 		out.Store = st.Stats()
 		out.Leaves, out.Total = t.Leaves(), t.Root().Total
 	})
+	out.ClosedPending = s.closedPending()
 	return out, nil
 }
 

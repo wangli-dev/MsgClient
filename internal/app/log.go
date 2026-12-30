@@ -92,6 +92,13 @@ func (s *session) logMessage(env *core.Envelope, seq uint64, preview, format str
 	if env == nil {
 		return
 	}
+	// 有消息进来（不是本机发出去的）就记一下，半秒最多发一次事件给界面：连接页签上的小图标据此亮绿色
+	if !env.Out {
+		nowMs := time.Now().UnixMilli()
+		if prev := s.trafficEmit.Load(); nowMs-prev >= 500 && s.trafficEmit.CompareAndSwap(prev, nowMs) {
+			s.app.emit("session:traffic", s.conn.ID)
+		}
+	}
 	at := env.RecvAt
 	if at.IsZero() {
 		at = time.Now()
@@ -204,6 +211,9 @@ func (a *App) ClearLogs(id string) error {
 	s.logMu.Lock()
 	s.logBaseDay, s.logBaseSize, s.logBaseSeq = time.Now().Format(logDayLayout), 0, 0
 	s.logMu.Unlock()
+	s.mu.Lock()
+	s.closedLoaded = false
+	s.mu.Unlock()
 	return nil
 }
 

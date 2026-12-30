@@ -61,6 +61,9 @@ export function SessionView({ connId }: { connId: string }) {
   const treeLast = useStore((s) => s.settings?.treeLast ?? false)
   const defaultRates = useStore((s) => s.settings?.treeRates ?? false)
   const model = useTree(connId)
+  // 选主题的回调要用到树模型，放在 ref 里让回调不跟着每次渲染换新
+  const modelRef = useRef(model)
+  modelRef.current = model
   const ui = useStore((s) => s.sessionUi[connId] ?? defaultUi(s.settings?.layout))
   const protocol = conn?.protocol ?? 'mqtt'
   const [stats, setStats] = useState<SessionStats | null>(null)
@@ -80,6 +83,12 @@ export function SessionView({ connId }: { connId: string }) {
   const [bodyW, setBodyW] = useState(0)
   // 主题树按订阅范围筛着显示的过滤词：工具栏的订阅栏里点一个订阅就设置它
   const [treeScope, setTreeScope] = useState('')
+  // 消息面板点“在主题树里定位当前主题”时发给主题树的请求（nonce 每次点都换）
+  const [locateReq, setLocateReq] = useState<{ node: NodeInfo; nonce: number } | null>(null)
+  const onLocateTopic = useCallback((node: NodeInfo) => {
+    setUi(connId, { tree: true })
+    setLocateReq({ node, nonce: Date.now() })
+  }, [connId, setUi])
   // 要导出的范围；node 是主题树里选中的节点，决定“当前主题”导出哪一段
   const [exporting, setExporting] = useState<{ scope: 'topic' | 'recent'; node: NodeInfo | null } | null>(null)
   // 发给发布面板的指令：填主题，必要时连内容一起填。text 为空串表示只填主题、不动内容。
@@ -131,6 +140,41 @@ export function SessionView({ connId }: { connId: string }) {
     ro.observe(el)
     return () => ro.disconnect()
   }, [])
+
+  // 工具栏上的当前主题和消息列表的左沿对齐（2026-12-30 用户：主题还在顶部，只是跟列表对齐）。
+  // 消息抽屉开着时量出“消息面板左沿 − 主题组本来所在的左沿”，差多少往右挪多少；量不出来或者要往左挪时不挪。
+  // 抽屉的开合有 0.2 秒的宽度过渡，所以除了布局变化之外再按帧跟一小段时间，过渡走完时位置也是对的
+  const topicRef = useRef<HTMLSpanElement>(null)
+  const [topicShift, setTopicShift] = useState(0)
+  useEffect(() => {
+    const topic = topicRef.current
+    if (!ui.messages || !topic) {
+      setTopicShift(0)
+      return
+    }
+    const measure = () => {
+      const panel = bodyRef.current?.querySelector<HTMLElement>('.msg-panel')
+      if (!panel) return
+      // 先按没有外边距时它本来的位置算：量的时候把已有的挪动去掉
+      const shift = topic.style.marginLeft ? Number.parseInt(topic.style.marginLeft, 10) : 0
+      const natural = topic.getBoundingClientRect().left - shift
+      setTopicShift(Math.max(0, Math.round(panel.getBoundingClientRect().left - natural)))
+    }
+    const ro = new ResizeObserver(() => measure())
+    if (bodyRef.current) ro.observe(bodyRef.current)
+    // 布局变了（抽屉开合、拖宽）位置会跟着变：订阅 body 的尺寸，再按帧跟一小段时间等过渡走完
+    ro.observe(topic)
+    let frames = 0
+    const follow = () => {
+      measure()
+      if (++frames < 40) raf = requestAnimationFrame(follow)
+    }
+    let raf = requestAnimationFrame(follow)
+    return () => {
+      ro.disconnect()
+      cancelAnimationFrame(raf)
+    }
+  }, [ui.messages, ui.tree, treeW, msgW, bodyW])
 
   // 第一次打开时给这个会话建一条界面状态
   useEffect(() => {
@@ -223,6 +267,18 @@ export function SessionView({ connId }: { connId: string }) {
         // 拦下后面 App 里那个“找当前面板搜索框”的捕获监听，免得它又把焦点抢去消息/主题过滤框
         e.stopImmediatePropagation()
         window.dispatchEvent(new CustomEvent(DETAIL_FIND))
+        return
+      }
+      // 鼠标停在消息列表上，或者焦点在消息列表里：Ctrl+F 归消息列表的过滤框（2026-12-30 用户：消息列表支持 Ctrl+F）
+      const msgPanel = document.querySelector('.msg-panel')
+      if (msgPanel && (msgPanel.matches(':hover') || msgPanel.contains(document.activeElement))) {
+        e.preventDefault()
+        e.stopImmediatePropagation()
+        const input = msgPanel.querySelector<HTMLInputElement>('.msg-filter input')
+        if (input) {
+          input.focus()
+          input.select()
+        }
         return
       }
       e.preventDefault()
@@ -593,6 +649,29 @@ export function SessionView({ connId }: { connId: string }) {
     useStore.setState((st) => (st.resumeTopic[connId] === selectedFull ? st : { resumeTopic: { ...st.resumeTopic, [connId]: selectedFull } }))
   }, [connId, selectedFull])
 
+  /** 加载程序关闭前收到的消息：把这次会话开始以前的日志消息装回主题树和消息列表（2026-12-30 用户）。
+   *  按钮只在日志里还有关闭前的消息、而且这次会话还没装过时显示（桌面端在运行数据里带着 ClosedPending） */
+  const [closedBusy, setClosedBusy] = useState(false)
+  // 加载完关闭前的消息后加一：主题树看到它就再试着把上次选中的主题选回来（原来树里找不到它、已经放弃了的情形）
+  const [closedResumeNonce, setClosedResumeNonce] = useState(0)
+  const onLoadClosed = useCallback(async () => {
+    setClosedBusy(true)
+    try {
+      const r = await svc.LoadClosedMessages(connId)
+      if (r.already) return
+      // 装回来的消息已经算进主题树和历史：主题树从头重取一遍，消息列表、详情按新内容重来
+      modelRef.current.rewatch()
+      useStore.setState((st) => ({ clears: { ...st.clears, [connId]: (st.clears[connId] ?? 0) + 1 } }))
+      // 上次选中、现在还没选回来的主题：装完就能在树上找到它了，让主题树再试一次
+      if (useStore.getState().resumeTopic[connId] && modelRef.current.selected === 0) setClosedResumeNonce((n) => n + 1)
+      toast(r.loaded > 0 ? `已加载关闭前的 ${fmtNum(r.loaded)} 条消息（${fmtNum(r.topics)} 个主题）` : '日志里没有关闭前的消息')
+      void refreshStats()
+    } catch (e) {
+      toast(`加载关闭前的消息失败：${errMsg(e)}`, 'error')
+    } finally {
+      setClosedBusy(false)
+    }
+  }, [connId, toast, refreshStats])
   /** 在详情里自己选了要显示哪个主题：主题树里也跟着选中它。 */
   const onPickTopic = useCallback(
     async (full: string) => {
@@ -603,14 +682,14 @@ export function SessionView({ connId }: { connId: string }) {
           toast('这个主题在树上还没有出现过')
           return
         }
-        model.reveal(node.id)
-        model.select(node.id)
+        modelRef.current.reveal(node.id)
+        modelRef.current.select(node.id)
         onTreeSelect(node)
       } catch (e) {
         toast(errMsg(e), 'error')
       }
     },
-    [connId, model, onTreeSelect, toast],
+    [connId, onTreeSelect, toast],
   )
   /** 在详情里右键一个字段点了“统计这个字段”。 */
   const onStatField = useCallback(
@@ -693,6 +772,17 @@ export function SessionView({ connId }: { connId: string }) {
       <IconButton className="is-close" icon="close" title="收起这一列，改看概览" onClick={() => setUi(connId, { main: false })} />
     </span>
   )
+  // 当前选中的主题只在工具栏上写一处（原来在消息列表的标题和详情的头部各写一遍，2026-12-14 用户：重复）。
+  // 消息抽屉开着时，这一组往右挪到和下面消息列表的左沿对齐（2026-12-30 用户：顶部的主题跟消息列表左对齐，主题还在顶部）：
+  // 对齐量出来写进 marginLeft，挪出来的地方用一条竖线隔开
+  const topicFull = selected?.full ?? ''
+  const topicGroup = (
+    <span className="bar-topic" data-bar-topic="" ref={topicRef} style={ui.messages ? { marginLeft: topicShift } : undefined} title={topicFull ? `${topicFull}\n本级 ${fmtNum(selected?.own ?? 0)} 条，含下级 ${fmtNum(selected?.total ?? 0)} 条` : undefined}>
+      <TopicPicker connId={connId} current={topicFull} onPick={(full) => void onPickTopic(full)} />
+      {topicFull && barTname && <span className="bar-topic-name ellipsis" title={`${barTname}\n来自翻译规范`}>{barTname}</span>}
+      {topicFull && <CopyButton text={topicFull} />}
+    </span>
+  )
 
   return (
     <div className="session">
@@ -718,19 +808,31 @@ export function SessionView({ connId }: { connId: string }) {
       <div className="workspace">
         {/* 一行放下连接状态和常用操作。连接的名称和图标已经在页签上，这里不再重复；订阅挪进了主题抽屉 */}
         <div className="session-bar">
-          <StateBadge state={state} error={info?.error} />
+          {/* 主题树收着、消息抽屉开着时，消息列表从最左边开始：主题组排到订阅栏前面，才能往左贴齐列表的左沿；
+              其它时候保持“订阅栏 → 主题”的原有顺序（2026-12-30 用户：主题还在顶部，只是跟消息列表左对齐） */}
+          {ui.messages && !ui.tree && topicGroup}
+          {!(ui.messages && !ui.tree) && (
+            <SubsBar connId={connId} canSub={canSubscribe(protocol)} canList={canListTopics(protocol)} live={live} activeScope={treeScope} onScope={setTreeScope} onSubscribe={onSubscribe} onUnsubscribe={onUnsubscribe} onOpenTopics={() => setTopicsOpen(true)} />
+          )}
+          <i className="bar-sep" />
           {/* 录制状态、运行数据、采集过滤和清空都是这条连接的：紧跟在连接状态后面，
               中间一条细线隔开，一眼看得出这一组是给当前连接用的（以前隔着一大段空白，分不清属于谁） */}
-          <SubsBar connId={connId} canSub={canSubscribe(protocol)} canList={canListTopics(protocol)} live={live} activeScope={treeScope} onScope={setTreeScope} onSubscribe={onSubscribe} onUnsubscribe={onUnsubscribe} onOpenTopics={() => setTopicsOpen(true)} />
-          <i className="bar-sep" />
-          {/* 当前选中的主题：原来在消息列表的标题和详情的头部各写一遍，和主题树里的选中重复了，现在只在工具栏写这一处
-              （2026-12-14 用户）。点它可以搜一个主题换过去，复制按钮跟在它后面 */}
-          <span className="bar-topic" title={selected ? `${selected.full}\n本级 ${fmtNum(selected.own)} 条，含下级 ${fmtNum(selected.total)} 条` : undefined}>
-            <TopicPicker connId={connId} current={selected?.full ?? ''} onPick={(full) => void onPickTopic(full)} />
-            {selected && barTname && <span className="bar-topic-name ellipsis" title={`${barTname}\n来自翻译规范`}>{barTname}</span>}
-            {selected && <CopyButton text={selected.full} />}
-          </span>
+          {ui.messages && !ui.tree && (
+            <SubsBar connId={connId} canSub={canSubscribe(protocol)} canList={canListTopics(protocol)} live={live} activeScope={treeScope} onScope={setTreeScope} onSubscribe={onSubscribe} onUnsubscribe={onUnsubscribe} onOpenTopics={() => setTopicsOpen(true)} />
+          )}
+          {/* 当前选中的主题：一直留在工具栏上的这个位置（2026-12-30 用户：主题还在顶部，不要放到消息列表内，只是跟列表对齐）。
+              消息抽屉开着时，这一组按量出来的差值往右挪，左沿和下面消息列表的左沿对齐（见 topicShift）；
+              列表的左沿比它还靠左时（比如订阅栏很长）不挪。点它可以搜一个主题换过去，复制按钮跟在它后面 */}
+          {!(ui.messages && !ui.tree) && topicGroup}
           <i className="bar-sep" title="下面是这条连接的运行数据和操作" />
+          {/* 程序重新打开、恢复连接以后内存里还没有消息：按一下把关闭前记在日志里的消息装回来（主题树、消息列表、详情都能看） */}
+          {/* 日志里还有这次打开以前的消息、还没装回来时显示（装过就不再出现；清空日志后重新判断） */}
+          {(stats?.closedPending ?? false) && (
+            <button type="button" className="chip-btn load-closed-btn" disabled={closedBusy} title="把上次关闭前记在日志里的消息装回主题树和消息列表（最近 2000 条，更早的用消息列表底部的“加载更多”接着看）" onClick={() => void onLoadClosed()}>
+              <Icon name="history" size={13} />
+              {closedBusy ? '加载中…' : '加载关闭前消息'}
+            </button>
+          )}
           {recording && (
             <button type="button" className="chip-btn is-live" title="正在录制这条连接的消息，点击打开录制" onClick={() => setUi(connId, { main: true, pane: 'record' })}>
               <i className="live-dot" />
@@ -758,6 +860,8 @@ export function SessionView({ connId }: { connId: string }) {
               清理
             </button>
           </span>
+          {/* 连接状态（已连接/连接中/已断开）挪到后面，和断开/连接按钮挨在一起（2026-12-30 用户） */}
+          <StateBadge state={state} error={info?.error} />
           {/* 断开放在最右、贴着右边框：原来在左边，和旁边的图标离得近，容易误点 */}
           <button
             type="button"
@@ -807,6 +911,8 @@ export function SessionView({ connId }: { connId: string }) {
               onRecord={onRecord}
               onClearRetain={(topic) => void clearRetain(topic)}
               onRatesChanged={() => void refreshStats()}
+              locate={locateReq}
+              resumeNonce={closedResumeNonce}
             />
             </PanelBoundary>
           </Drawer>
@@ -821,7 +927,7 @@ export function SessionView({ connId }: { connId: string }) {
             onResize={(size) => saveLayout({ messages: clamp(size, LAYOUT_LIMITS.messages[0], LAYOUT_LIMITS.messages[1]) })}
           >
             <PanelBoundary name="消息列表">
-              <MessageList connId={connId} node={selected} selectedSeq={pinnedSeq} rates={rates} onClose={() => setUi(connId, { messages: false })} onSelect={onPickMessage} onReuse={onReuse} />
+              <MessageList connId={connId} node={selected} selectedSeq={pinnedSeq} rates={rates} onClose={() => setUi(connId, { messages: false })} onSelect={onPickMessage} onReuse={onReuse} onLocate={onLocateTopic} onLoadClosed={onLoadClosed} />
             </PanelBoundary>
           </Drawer>
 

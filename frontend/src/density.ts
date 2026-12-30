@@ -5,14 +5,22 @@ export function isCompact(density: string | undefined): boolean {
   return density === 'compact'
 }
 
-/** 主题树里一行多高。列表是按位置摆的，要在画出来之前就知道每行的高度（样式表里 .tree-line 的高度再加一行之间的 2 像素）。
- *  one 是只有主题名的一行，two 是下面还带着名下最新一条消息的行，head 是“收藏的主题”那个分组标题。 */
-export function treeRowHeights(density: string | undefined): { one: number; two: number; head: number } {
-  return isCompact(density) ? { one: 24, two: 41, head: 22 } : { one: 26, two: 43, head: 26 }
-}
-
 /** 界面正文的基准字号。设置里的“界面字号”就是围绕它缩放的，行高也按它算。 */
 export const UI_BASE_FONT = 14
+
+/** 界面字号的缩放比：13～20 磅围绕基准 14 磅缩放，和 store.ts 里写到根元素上的 --font-scale 是同一个算法。 */
+export function uiFontScale(size: number | undefined): number {
+  const s = !size || size < 13 || size > 20 ? UI_BASE_FONT : size
+  return Math.round((s / UI_BASE_FONT) * 100) / 100
+}
+
+/** 主题树里一行多高。列表是按位置摆的，要在画出来之前就知道每行的高度（样式表里 .tree-line 的高度再加一行之间的 2 像素）。
+ *  one 是只有主题名的一行，two 是下面还带着名下最新一条消息的行，head 是“收藏的主题”那个分组标题。
+ *  行高和样式表里的 --tree-row / .tree-sub 一样跟着全局字号缩放，字调大时行不会被挤在一起。 */
+export function treeRowHeights(density: string | undefined, fontScale = 1): { one: number; two: number; head: number } {
+  const k = isCompact(density) ? { one: 21, two: 36, head: 20 } : { one: 26, two: 43, head: 26 }
+  return { one: k.one * fontScale, two: k.two * fontScale, head: k.head * fontScale }
+}
 
 /** 消息列表一行的几个尺寸。虚拟列表要在一行画出来之前就知道它多高，估的必须和画出来的一样：
  *  原先头部按“字号 + 12”估、行距取整，实际是行盒的默认高度（21）和 20.3 像素，估 74、实际 69.6，

@@ -760,6 +760,26 @@ export interface ClientList {
 }
 
 /**
+ * ClosedLoadResult 是“加载关闭前消息”的结果，发给界面提示用。
+ */
+export interface ClosedLoadResult {
+    /**
+     * 这次装回来的消息条数
+     */
+    "loaded": number;
+
+    /**
+     * 涉及的主题数
+     */
+    "topics": number;
+
+    /**
+     * 这次会话已经装过了，或者正在装
+     */
+    "already": boolean;
+}
+
+/**
  * ConfigImportResult 是一次导入带回来的东西：导入的连接，和文件里 AI 助手配置导入的个数（文件里没有这一块时都是 0）。
  */
 export interface ConfigImportResult {
@@ -1585,9 +1605,10 @@ export interface ModbusPoint {
 }
 
 /**
- * MsgFieldRule 是消息列表里“内容里的字段”的一条过滤规则：mode 是 pick 时只显示 Paths 里的字段，hide 时把它们去掉。
+ * MsgFieldRule 是消息列表里“内容里的字段”的一条过滤规则：mode 是 pick 时按 Paths（只显示）和 Exclude（排除）
+ * 两个清单一起过滤（只显示留空表示不限制，排除再从结果里去掉；两者可以同时用）；off 是明确不过滤。
  * 规则是全局的（2026-12-14 用户：一处添加，所有连接都能用），按主题匹配：Topic 是主题范围，写法同订阅的过滤器（+、#），
- * 留空表示所有主题；Protocol 限定协议，留空表示不限。一个主题匹配上几条时用最具体的那条（见前端 fieldRules.ts 的 ruleForTopic）。
+ * 留空表示所有主题；Protocol 限定协议，留空表示不限。一个主题匹配上几条时用最具体的那条（见前端 FieldsDialog.tsx 的 ruleForTopic）。
  * off 是明确不过滤：盖住范围更宽的规则和全局默认值。改了立刻存盘。
  */
 export interface MsgFieldRule {
@@ -1607,14 +1628,19 @@ export interface MsgFieldRule {
     "protocol"?: string;
 
     /**
-     * pick、hide 或 off
+     * pick（过滤字段）或 off（不过滤）；旧配置的 hide 读入时迁成 pick + Exclude
      */
     "mode": string;
 
     /**
-     * 字段路径
+     * 只显示的字段路径（为空表示不限制）
      */
     "paths"?: string[] | null;
+
+    /**
+     * 排除的字段路径
+     */
+    "exclude"?: string[] | null;
 }
 
 /**
@@ -2106,6 +2132,11 @@ export interface SessionStats {
      * 各主题的频率统计是否开着
      */
     "treeRates": boolean;
+
+    /**
+     * 日志里还有这次会话开始以前的消息没装回主题树（“加载关闭前消息”用）
+     */
+    "closedPending": boolean;
 }
 
 /**
@@ -2161,6 +2192,16 @@ export interface Settings {
      * 新打开的连接是否显示各主题的消息数
      */
     "treeCounts": boolean;
+
+    /**
+     * 主题树的消息数里是否带上主题个数（紧凑模式显示成“(N topic, M msg)”）。默认关着（2026-12-30 用户：主题数给个开关，默认关闭）
+     */
+    "treeTopicCounts": boolean;
+
+    /**
+     * 主题树有新消息时在数量旁边闪一下小圆点（不闪数字）。默认开着，做成开关（2026-12-30 用户）
+     */
+    "treeDotFlash": boolean;
 
     /**
      * 新打开的连接是否统计各主题的频率
@@ -2242,14 +2283,19 @@ export interface Settings {
     "msgFields": string[] | null;
 
     /**
-     * 内容字段的显示方式：off 不过滤（默认）、pick 只显示选中的、hide 排除选中的
+     * 内容字段是否过滤：off 不过滤（默认）、pick 过滤（只显示 MsgPick 里的字段，再排除 MsgPickExclude 里的字段）
      */
     "msgPickMode": string;
 
     /**
-     * mode 是 pick 或 hide 时起作用的字段路径
+     * 只显示的字段路径（为空表示不限制显示哪些字段）
      */
     "msgPick": string[] | null;
+
+    /**
+     * 排除的字段路径（在只显示的结果里再去掉）
+     */
+    "msgPickExclude"?: string[] | null;
 
     /**
      * 内容字段的过滤按“连接 + 主题”另外记一份（2026-12-12 用户：加了要自动保存，下次打开这条连接还看得到）。上面两项是没记过的主题用的默认值

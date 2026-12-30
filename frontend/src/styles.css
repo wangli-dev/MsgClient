@@ -3,7 +3,16 @@
 :root {
   /* 界面字体和字号（设置 → 外观）。store 会把用户选的写到根元素的内联样式上，这里的默认值是没有设置时的样子 */
   --font-scale: 1;
-  --ui-font: '';
+  --ui-font: -apple-system;
+  /* 界面字体栈统一在这里拼一次，各处只用 var(--font-ui)（2026-12-30 用户：全局字体和字号统一一点） */
+  --font-ui: var(--ui-font, -apple-system), 'Segoe UI', 'Microsoft YaHei UI', 'Microsoft YaHei', 'PingFang SC', 'Noto Sans CJK SC', sans-serif;
+  /* 字号梯子：全站文字只用这六档，都按界面字号等比缩放，不再散落 9.5/10.5/11.5/12.5/13.5 这类半磅值 */
+  --fs-xs: calc(11px * var(--font-scale));
+  --fs-sm: calc(12px * var(--font-scale));
+  --fs-md: calc(13px * var(--font-scale));
+  --fs-base: calc(14px * var(--font-scale));
+  --fs-lg: calc(16px * var(--font-scale));
+  --fs-xl: calc(20px * var(--font-scale));
 }
 
 :root,
@@ -16,29 +25,40 @@
   --fg-1: #a6afbd;
   --fg-2: #727b8a;
   --line: #2b323d;
-  --accent: #4c8dff;
-  --accent-fg: #ffffff;
+  --accent: #7294c8;
+  --accent-fg: #0e1a2c;
+  /* 实底强调色按钮（连接、发送等主按钮）的填充色：深色底上把强调色压暗一档再配白字，不刺眼（2026-12-29 用户：高亮颜色优化） */
+  --accent-fill: color-mix(in srgb, var(--accent) 66%, var(--bg));
+  --accent-fill-hover: color-mix(in srgb, var(--accent) 74%, var(--bg));
+  --accent-fill-fg: #f5f8ff;
+  /* 危险操作（断开连接）的柔和提示色：淡红底、红边、柔和红字，不再用整块纯红 */
+  --danger-soft: color-mix(in srgb, var(--err) 16%, transparent);
+  --danger-soft-hover: color-mix(in srgb, var(--err) 24%, transparent);
+  --danger-soft-line: color-mix(in srgb, var(--err) 46%, transparent);
+  --danger-soft-fg: color-mix(in srgb, var(--err) 62%, var(--fg));
   /* 强调色的三个分量，不带逗号。淡底色、选中色、斑马纹都从它算出来，换配色主题时只换这一处 */
-  --accent-rgb: 76 141 255;
+  --accent-rgb: 114 148 200;
   --accent-soft-a: 0.18;
   --sel-a: 0.2;
-  --ok: #22c55e;
-  --warn: #f59e0b;
-  --err: #ef4444;
+  /* 状态色也收一档饱和度和亮度（2026-12-30 用户：不要有太亮太刺眼的颜色） */
+  --ok: #4a9f6e;
+  --warn: #c2964a;
+  --err: #c86b6b;
   /* 报错文字：比 --err 柔和一档，状态栏和工具栏上的说明用它，不刺眼（2026-12-11 用户） */
-  --err-text: #d99a9a;
-  --j-key: #7ea9da;
-  --j-string: #60ad7c;
-  --j-number: #be9f38;
-  --j-bool: #bd86c7;
-  --j-null: #a1a1aa;
-  --j-punct: #71717a;
+  --err-text: #cf9c9c;
+  /* 语法色默认是“靛蓝”那一套（2026-12-30 重新配过：低饱和、相对亮度约 0.29、对面板底 4.7:1） */
+  --j-key: #7095c5;
+  --j-string: #50a183;
+  --j-number: #b68b4c;
+  --j-bool: #a685c3;
+  --j-null: #8b93a0;
+  --j-punct: #747b87;
   /* 层级色：详情和统计里缩进线、括号按层级用的颜色，和主题树的层级色同一套（默认是“靛蓝”那一套） */
-  --lv-0: #7da7d8;
-  --lv-1: #22a999;
-  --lv-2: #94a3e4;
-  --lv-3: #19abc0;
-  --lv-4: #62a8ca;
+  --lv-0: #7295c3;
+  --lv-1: #4ba09a;
+  --lv-2: #938bc9;
+  --lv-3: #509db0;
+  --lv-4: #8191c6;
   /* 设置页左侧分类页签的图标颜色：每类一个色调，深浅两套底色上都能看清 */
   --nav-look: #e2b341;
   --nav-tree: #4ec9a0;
@@ -49,7 +69,7 @@
   --nav-ai: #e48bd4;
   --nav-about: #9aa7b8;
   /* 换算过来的时间戳：青色，和括号是一族的，但更亮一点，看得出它是从别的值换来的 */
-  --j-time: #4cafbc;
+  --j-time: #4e9eae;
   --diff-add: rgba(34, 197, 94, 0.18);
   --diff-del: rgba(239, 68, 68, 0.18);
   --shadow: 0 12px 32px rgba(0, 0, 0, 0.5);
@@ -75,26 +95,35 @@
   --fg-1: #566070;
   --fg-2: #87909e;
   --line: #e2e7ee;
-  --accent: #2358d9;
+  --accent: #346dc2;
   --accent-fg: #ffffff;
-  --accent-rgb: 35 88 217;
+  /* 浅色底上强调色本来就深，实底按钮直接用原色；悬停再压暗一点 */
+  --accent-fill: var(--accent);
+  --accent-fill-hover: color-mix(in srgb, var(--accent) 88%, #000);
+  --accent-fill-fg: #ffffff;
+  --danger-soft: color-mix(in srgb, var(--err) 9%, transparent);
+  --danger-soft-hover: color-mix(in srgb, var(--err) 16%, transparent);
+  --danger-soft-line: color-mix(in srgb, var(--err) 38%, transparent);
+  --danger-soft-fg: color-mix(in srgb, var(--err) 75%, var(--fg));
+  --accent-rgb: 52 109 194;
   --accent-soft-a: 0.1;
   --sel-a: 0.12;
-  --ok: #16a34a;
-  --warn: #d97706;
-  --err: #dc2626;
-  --err-text: #a8443a;
-  --j-key: #1d4ed8;
-  --j-string: #15803d;
-  --j-number: #b45309;
-  --j-bool: #a21caf;
-  --j-null: #71717a;
-  --j-punct: #a1a1aa;
-  --lv-0: #1d4ed8;
-  --lv-1: #115e59;
-  --lv-2: #4338ca;
-  --lv-3: #155e75;
-  --lv-4: #075985;
+  --ok: #2f7a4d;
+  --warn: #a5691f;
+  --err: #b34242;
+  --err-text: #a04a42;
+  /* 浅色语法色也是“靛蓝”那一套：相对亮度约 0.155，对白底 5.1:1、对浅灰底 4.6:1 */
+  --j-key: #396fb5;
+  --j-string: #307b5f;
+  --j-number: #8d672d;
+  --j-bool: #8c54bc;
+  --j-null: #5d6e8c;
+  --j-punct: #9096a0;
+  --lv-0: #396fb5;
+  --lv-1: #2b7974;
+  --lv-2: #6d5fc7;
+  --lv-3: #2e7789;
+  --lv-4: #4d68c4;
   /* 设置页左侧分类页签的图标颜色：浅色底上用更深的色调，保证文字对比度 */
   --nav-look: #9a6700;
   --nav-tree: #1a7f5a;
@@ -104,7 +133,7 @@
   --nav-data: #b45309;
   --nav-ai: #a21caf;
   --nav-about: #57606a;
-  --j-time: #0e7490;
+  --j-time: #2f7785;
   --diff-add: rgba(22, 163, 74, 0.16);
   --diff-del: rgba(220, 38, 38, 0.14);
   --shadow: 0 12px 32px rgba(0, 0, 0, 0.2);
@@ -122,110 +151,117 @@
 :root {
   --accent-soft: rgb(var(--accent-rgb) / var(--accent-soft-a));
   --sel: rgb(var(--accent-rgb) / var(--sel-a));
+  /* 详情里查找到的当前行、其它要一眼认出来的选中行：比 --sel 更实一档的强调色底 */
+  --sel-strong: rgb(var(--accent-rgb) / 0.34);
+}
+
+:root[data-theme='light'] {
+  --sel-strong: rgb(var(--accent-rgb) / 0.24);
 }
 
 /* ---------- 配色主题 ----------
-   每一套只换强调色（按钮、选中的行、当作文字用的强调色）和主题树的层级色；底色、正文的颜色、JSON 的语法色、图表的分类色都不变，
-   所以几套看起来是同一个风格。强调色在深色底上都够亮、在浅色底上都够深；深色底上的强调色比较亮，压在上面的字改用深色（--accent-fg）。 */
+   每一套按自己的色系同时换强调色、主题树的层级色和 JSON 语法色（2026-12-30 用户：颜色要跟主题搭、不要刺眼，适合长期看）。
+   底色、正文的颜色不变，所以几套看起来是同一个风格。色值都压低了饱和度和亮度（深色底相对亮度约 0.29、浅色底约 0.155），
+   深色底上的实底按钮用 --accent-fill（强调色混进底色再压白字），直接铺 --accent 的地方压深色字（--accent-fg）。
+   层级色在 palette.ts 的 levels 里，代码着色在 syntax 里；这里只管强调色。 */
 :root[data-palette='teal'],
 :root[data-palette='teal'][data-theme='dark'] {
-  --accent: #24b09f;
-  --accent-fg: #062a25;
-  --accent-rgb: 36 176 159;
+  --accent: #45a198;
+  --accent-fg: #08231f;
+  --accent-rgb: 69 161 152;
 }
 
 :root[data-palette='teal'][data-theme='light'] {
-  --accent: #0f766e;
+  --accent: #217a71;
   --accent-fg: #ffffff;
-  --accent-rgb: 15 118 110;
+  --accent-rgb: 33 122 113;
 }
 
 :root[data-palette='violet'],
 :root[data-palette='violet'][data-theme='dark'] {
-  --accent: #a78bfa;
-  --accent-fg: #1e1b4b;
-  --accent-rgb: 167 139 250;
+  --accent: #9f87c9;
+  --accent-fg: #1a1428;
+  --accent-rgb: 159 135 201;
 }
 
 :root[data-palette='violet'][data-theme='light'] {
-  --accent: #6d28d9;
+  --accent: #8153d1;
   --accent-fg: #ffffff;
-  --accent-rgb: 109 40 217;
+  --accent-rgb: 129 83 209;
 }
 
 :root[data-palette='green'],
 :root[data-palette='green'][data-theme='dark'] {
-  --accent: #2ab281;
-  --accent-fg: #052e1c;
-  --accent-rgb: 42 178 129;
+  --accent: #49a284;
+  --accent-fg: #082219;
+  --accent-rgb: 73 162 132;
 }
 
 :root[data-palette='green'][data-theme='light'] {
-  --accent: #065f46;
+  --accent: #217c5e;
   --accent-fg: #ffffff;
-  --accent-rgb: 6 95 70;
+  --accent-rgb: 33 124 94;
 }
 
-/* 下面四套带代码的语法色（IDEA、VS Code、One Dark、GitHub），跟着色系一起换。
-   语法色由 palette.ts 的 applySyntaxColors 按深浅写到根元素的内联样式上，这里只管强调色；
-   层级色在 palette.ts 的 levels 里，代码着色在 syntax 里，设置窗口里选上就能预览。 */
 :root[data-palette='idea'],
 :root[data-palette='idea'][data-theme='dark'] {
-  --accent: #589df6;
-  --accent-fg: #0b1f3d;
-  --accent-rgb: 88 157 246;
+  --accent: #6a96c8;
+  --accent-fg: #0c1a2c;
+  --accent-rgb: 106 150 200;
 }
 
 :root[data-palette='idea'][data-theme='light'] {
-  --accent: #2f68d9;
+  --accent: #316fb7;
   --accent-fg: #ffffff;
-  --accent-rgb: 47 104 217;
+  --accent-rgb: 49 111 183;
 }
 
 :root[data-palette='vsc'],
 :root[data-palette='vsc'][data-theme='dark'] {
-  --accent: #4ea3f4;
-  --accent-fg: #06203a;
-  --accent-rgb: 78 163 244;
+  --accent: #6397c5;
+  --accent-fg: #0a1a2b;
+  --accent-rgb: 99 151 197;
 }
 
 :root[data-palette='vsc'][data-theme='light'] {
-  --accent: #005fb8;
+  --accent: #2e71ad;
   --accent-fg: #ffffff;
-  --accent-rgb: 0 95 184;
+  --accent-rgb: 46 113 173;
 }
 
 :root[data-palette='one'],
 :root[data-palette='one'][data-theme='dark'] {
-  --accent: #61afef;
-  --accent-fg: #0d2137;
-  --accent-rgb: 97 175 239;
+  --accent: #6298bf;
+  --accent-fg: #0a1a2a;
+  --accent-rgb: 98 152 191;
 }
 
 :root[data-palette='one'][data-theme='light'] {
-  --accent: #396eb6;
+  --accent: #2c73a5;
   --accent-fg: #ffffff;
-  --accent-rgb: 57 110 182;
+  --accent-rgb: 44 115 165;
 }
 
 :root[data-palette='github'],
 :root[data-palette='github'][data-theme='dark'] {
-  --accent: #6e9ef1;
-  --accent-fg: #0d1f3d;
-  --accent-rgb: 110 158 241;
+  --accent: #7095c5;
+  --accent-fg: #0c1829;
+  --accent-rgb: 112 149 197;
 }
 
 :root[data-palette='github'][data-theme='light'] {
-  --accent: #0969da;
+  --accent: #326ebc;
   --accent-fg: #ffffff;
-  --accent-rgb: 9 105 218;
+  --accent-rgb: 50 110 188;
 }
 
 /* ---------- 布局密度 ----------
    各处行高、控件高度的基准值。默认是宽松；紧凑的一套把行压矮、字和留白收小，同样大的窗口里能多放一成左右的内容。
    界面代码里跟行高有关的常量在 src/density.ts，和这里一一对应 */
 :root {
-  --tree-row: 24px;
+  /* 全局字号规则：store.ts 按“界面字号 / 14”算出 --font-scale 写到根元素上，所有文字字号和主题树行高都用它等比缩放；
+     这里变量给的是 14 磅基准下的像素值。只有控件高度（按钮、输入框）保持固定，避免整个界面跟着挤爆 */
+  --tree-row: calc(24px * var(--font-scale));
   --tree-font: 14px;
   /* 详情和发送框一行的行高 */
   --j-lh: 21px;
@@ -243,7 +279,7 @@
 }
 
 :root[data-density='compact'] {
-  --tree-row: 22px;
+  --tree-row: calc(19px * var(--font-scale));
   --tree-font: 13px;
   --j-lh: 19px;
   --head-h: 34px;
@@ -267,8 +303,8 @@ body,
 }
 
 body {
-  font-family: var(--ui-font, -apple-system), 'Segoe UI', 'Microsoft YaHei UI', 'Microsoft YaHei', 'PingFang SC', 'Noto Sans CJK SC', sans-serif;
-  font-size: calc(14px * var(--font-scale));
+  font-family: var(--font-ui);
+  font-size: var(--fs-base);
   line-height: 1.5;
   color: var(--fg);
   background: var(--canvas);
@@ -294,7 +330,7 @@ body {
 
 .mono {
   font-family: var(--mono);
-  font-size: calc(12px * var(--font-scale));
+  font-size: var(--fs-sm);
 }
 
 input,
@@ -331,7 +367,7 @@ pre {
 }
 
 .small {
-  font-size: calc(12px * var(--font-scale));
+  font-size: var(--fs-sm);
 }
 
 .err-text {
@@ -369,7 +405,7 @@ pre {
   padding: 0 12px;
   border-top: 1px solid var(--line);
   background: var(--bg-1);
-  font-size: calc(11.5px * var(--font-scale));
+  font-size: var(--fs-sm);
   color: var(--fg-2);
   white-space: nowrap;
 }
@@ -525,7 +561,7 @@ pre {
   padding: 0 11px;
   border: 1px solid var(--line);
   border-radius: 8px;
-  font-size: calc(12.5px * var(--font-scale));
+  font-size: var(--fs-sm);
   transition: background 0.12s, border-color 0.12s, color 0.12s;
   background: var(--card);
   color: var(--fg);
@@ -567,16 +603,17 @@ summary.btn {
 }
 
 .btn-primary {
-  background: var(--accent);
-  border-color: var(--accent);
-  color: var(--accent-fg);
+  background: var(--accent-fill);
+  border-color: color-mix(in srgb, var(--accent-fill) 88%, var(--accent));
+  color: var(--accent-fill-fg);
   font-weight: 600;
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.16), 0 0 0 1px color-mix(in srgb, var(--accent) 45%, transparent);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.18);
 }
 
 .btn-primary:hover:not(:disabled) {
-  filter: brightness(1.08);
-  box-shadow: 0 3px 8px color-mix(in srgb, var(--accent) 38%, transparent), 0 0 0 1px color-mix(in srgb, var(--accent) 55%, transparent);
+  background: var(--accent-fill-hover);
+  border-color: var(--accent-fill-hover);
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.22);
 }
 
 .btn-primary:active:not(:disabled) {
@@ -875,7 +912,7 @@ select.input:focus {
   display: inline-flex;
   align-items: center;
   min-width: 0;
-  font-size: calc(12.5px * var(--font-scale));
+  font-size: var(--fs-sm);
   font-weight: 500;
   line-height: 1.35;
   color: var(--fg-1);
@@ -898,7 +935,7 @@ select.input:focus {
   margin-left: 5px;
   border: 1px solid var(--line);
   border-radius: 50%;
-  font-size: calc(9.5px * var(--font-scale));
+  font-size: var(--fs-xs);
   line-height: 1;
   color: var(--fg-2);
   cursor: help;
@@ -995,7 +1032,7 @@ select.input:focus {
   border-radius: 5px;
   background: var(--bg-3);
   color: var(--fg-1);
-  font-size: calc(11px * var(--font-scale));
+  font-size: var(--fs-xs);
 }
 
 .tag-retain {
@@ -1011,7 +1048,7 @@ select.input:focus {
   border-radius: 9px;
   background: var(--bg-3);
   color: var(--fg-1);
-  font-size: calc(11px * var(--font-scale));
+  font-size: var(--fs-xs);
   font-weight: 500;
 }
 
@@ -1087,7 +1124,7 @@ select.input:focus {
 }
 
 .palette-name {
-  font-size: calc(12.5px * var(--font-scale));
+  font-size: var(--fs-sm);
 }
 
 /* 设置里显示数据目录的几行：路径占满剩下的宽度 */
@@ -1148,7 +1185,7 @@ select.input:focus {
   flex: 1 1 300px;
   min-width: 0;
   color: var(--fg-2);
-  font-size: calc(12px * var(--font-scale));
+  font-size: var(--fs-sm);
   line-height: 1.5;
 }
 
@@ -1197,7 +1234,7 @@ select.input:focus {
   padding: 0 4px;
   border-radius: 3px;
   background: var(--bg-3);
-  font-size: calc(12px * var(--font-scale));
+  font-size: var(--fs-sm);
 }
 
 /* 提示条：黄色是警告，红色是错误 */
@@ -1209,7 +1246,7 @@ select.input:focus {
   padding: 8px 10px;
   border: 1px solid transparent;
   border-radius: 10px;
-  font-size: calc(12.5px * var(--font-scale));
+  font-size: var(--fs-sm);
   user-select: text;
 }
 
@@ -1238,7 +1275,7 @@ select.input:focus {
   gap: 6px;
   margin: 8px 0 0 136px;
   color: var(--fg-2);
-  font-size: calc(12px * var(--font-scale));
+  font-size: var(--fs-sm);
 }
 
 /* 设置页（含采集过滤）里的说明和例子跟控件列对齐：标签列 156px + 间隔 12px = 168px */
@@ -1254,7 +1291,7 @@ select.input:focus {
   border-radius: 11px;
   background: var(--card);
   color: var(--fg-1);
-  font-size: calc(12px * var(--font-scale));
+  font-size: var(--fs-sm);
   cursor: pointer;
 }
 
@@ -1296,7 +1333,7 @@ select.input:focus {
   min-height: 48px;
   padding: 0 10px 0 20px;
   border-bottom: 1px solid var(--line);
-  font-size: calc(14px * var(--font-scale));
+  font-size: var(--fs-base);
   font-weight: 650;
   line-height: 1.3;
 }
@@ -1384,7 +1421,7 @@ select.input:focus {
 }
 
 .modal .check {
-  font-size: calc(12.5px * var(--font-scale));
+  font-size: var(--fs-sm);
 }
 
 .modal .grid-2,
@@ -1604,7 +1641,7 @@ select.input:focus {
 .test-steps {
   width: 100%;
   border-collapse: collapse;
-  font-size: calc(12px * var(--font-scale));
+  font-size: var(--fs-sm);
 }
 
 .test-steps td {
@@ -1686,7 +1723,7 @@ select.input:focus {
   background: var(--bg);
   color: var(--fg-1);
   font-family: var(--mono);
-  font-size: calc(12.5px * var(--font-scale));
+  font-size: var(--fs-sm);
   cursor: pointer;
   transition: background 0.12s, color 0.12s, border-color 0.12s;
 }
@@ -1713,7 +1750,7 @@ select.input:focus {
 .point-table {
   width: 100%;
   border-collapse: collapse;
-  font-size: calc(12.5px * var(--font-scale));
+  font-size: var(--fs-sm);
 }
 
 .point-table th {
@@ -1786,7 +1823,7 @@ select.input:focus {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  font-size: calc(12px * var(--font-scale));
+  font-size: var(--fs-sm);
   color: var(--fg-1);
   white-space: nowrap;
 }
@@ -1812,7 +1849,7 @@ select.input:focus {
 .import-table {
   width: 100%;
   border-collapse: collapse;
-  font-size: calc(12px * var(--font-scale));
+  font-size: var(--fs-sm);
   margin: 8px 0;
 }
 
@@ -1959,14 +1996,14 @@ select.input:focus {
   flex: 1 1 0;
   min-width: 0;
   color: var(--fg-2);
-  font-size: calc(12px * var(--font-scale));
+  font-size: var(--fs-sm);
 }
 
 .conn-side {
   flex: none;
   display: flex;
   align-items: center;
-  font-size: calc(12px * var(--font-scale));
+  font-size: var(--fs-sm);
 }
 
 .test-mark.ok {
@@ -1991,7 +2028,7 @@ select.input:focus {
   border-radius: 8px;
   background: var(--card);
   color: var(--fg-1);
-  font-size: calc(12.5px * var(--font-scale));
+  font-size: var(--fs-sm);
   font-weight: 600;
   user-select: none;
 }
@@ -2045,7 +2082,7 @@ select.input:focus {
   flex: none;
   padding: 6px 14px;
   border-top: 1px solid var(--line);
-  font-size: calc(12px * var(--font-scale));
+  font-size: var(--fs-sm);
 }
 
 .menu {
@@ -2134,20 +2171,21 @@ select.input:focus {
   white-space: nowrap;
   /* 强调色的实底：这是顶栏上最重要的按钮，要让用户一眼看到（用户 2026-12-09 要求“高亮一点”，先给淡底后要求再加背景色）。
      字用 --accent-fg（深色主题下强调色亮、字用深色；浅色主题下字用白色），和别的实底按钮一致 */
-  background: var(--accent);
-  color: var(--accent-fg);
-  border: 1px solid var(--accent);
+  background: var(--accent-fill);
+  color: var(--accent-fill-fg);
+  border: 1px solid color-mix(in srgb, var(--accent-fill) 88%, var(--accent));
 }
 
-.conn-pop-btn:hover {
-  filter: brightness(1.12);
+.btn.conn-pop-btn:hover:not(:disabled) {
+  background: var(--accent-fill-hover);
+  border-color: var(--accent-fill-hover);
 }
 
 /* 面板展开着的时候按钮带 is-active（原意是“淡底加强调色边框”），实底不能被它盖掉 */
 .btn.conn-pop-btn.is-active {
-  background: var(--accent);
-  color: var(--accent-fg);
-  border-color: var(--accent);
+  background: var(--accent-fill);
+  color: var(--accent-fill-fg);
+  border-color: color-mix(in srgb, var(--accent-fill) 88%, var(--accent));
 }
 
 /* 顶栏右边的“新版本”提示（2026-12-20 用户：自动检测新版本并在右上角提示下载更新）。
@@ -2163,7 +2201,7 @@ select.input:focus {
   border-radius: 13px;
   background: var(--accent);
   color: var(--accent-fg);
-  font-size: calc(12px * var(--font-scale));
+  font-size: var(--fs-sm);
   white-space: nowrap;
   cursor: pointer;
 }
@@ -2197,7 +2235,7 @@ select.input:focus {
   overflow: auto;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
-  font-size: calc(12px * var(--font-scale));
+  font-size: var(--fs-sm);
   line-height: 1.6;
   color: var(--fg-1);
   user-select: text;
@@ -2226,7 +2264,7 @@ select.input:focus {
 .update-error {
   flex-basis: 100%;
   color: var(--err-text);
-  font-size: calc(12px * var(--font-scale));
+  font-size: var(--fs-sm);
 }
 
 .update-actions {
@@ -2239,7 +2277,7 @@ select.input:focus {
 .update-note {
   flex-basis: 100%;
   color: var(--fg-2);
-  font-size: calc(12px * var(--font-scale));
+  font-size: var(--fs-sm);
 }
 
 .update-actions.is-compact > .btn {
@@ -2343,7 +2381,7 @@ body[data-splitting] .ai-resize::before {
   align-items: center;
   gap: 8px;
   margin-right: 4px;
-  font-size: calc(13.5px * var(--font-scale));
+  font-size: var(--fs-md);
   font-weight: 650;
   letter-spacing: 0.01em;
   white-space: nowrap;
@@ -2371,7 +2409,7 @@ body[data-splitting] .ai-resize::before {
   background: color-mix(in srgb, var(--accent) 12%, var(--bg-1));
   color: var(--fg);
   font: inherit;
-  font-size: calc(11.5px * var(--font-scale));
+  font-size: var(--fs-sm);
   font-weight: 600;
   white-space: nowrap;
   cursor: pointer;
@@ -2416,7 +2454,7 @@ body[data-splitting] .ai-resize::before {
   border-bottom: 1px solid var(--line);
   background: color-mix(in srgb, var(--bg-1) 38%, var(--bg));
   color: var(--fg-2);
-  font-size: calc(11.5px * var(--font-scale));
+  font-size: var(--fs-sm);
   overflow: hidden;
 }
 
@@ -2502,7 +2540,7 @@ body[data-splitting] .ai-resize::before {
   border-radius: 16px 16px 4px 16px;
   background: rgb(var(--accent-rgb) / 0.15);
   color: var(--fg);
-  font-size: calc(12.5px * var(--font-scale));
+  font-size: var(--fs-sm);
   line-height: 1.6;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
@@ -2539,7 +2577,7 @@ body[data-splitting] .ai-resize::before {
   border-radius: 7px;
   background: var(--bg-1);
   color: var(--fg);
-  font-size: calc(11.5px * var(--font-scale));
+  font-size: var(--fs-sm);
 }
 
 .ai-file-chip > svg {
@@ -2561,7 +2599,7 @@ body[data-splitting] .ai-resize::before {
   border-radius: 13px;
   background: var(--bg-1);
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.12);
-  font-size: calc(12.5px * var(--font-scale));
+  font-size: var(--fs-sm);
   line-height: 1.6;
 }
 
@@ -2573,7 +2611,7 @@ body[data-splitting] .ai-resize::before {
 .ai-note,
 .ai-stopped {
   color: var(--fg-2);
-  font-size: calc(11.5px * var(--font-scale));
+  font-size: var(--fs-sm);
   line-height: 1.5;
 }
 
@@ -2590,7 +2628,7 @@ body[data-splitting] .ai-resize::before {
   border-radius: 0 8px 8px 0;
   background: color-mix(in srgb, var(--bg) 45%, var(--bg-1));
   color: var(--fg-1);
-  font-size: calc(12px * var(--font-scale));
+  font-size: var(--fs-sm);
 }
 
 .ai-reason-head {
@@ -2602,7 +2640,7 @@ body[data-splitting] .ai-resize::before {
   background: none;
   color: var(--fg-2);
   font: inherit;
-  font-size: calc(11.5px * var(--font-scale));
+  font-size: var(--fs-sm);
   cursor: pointer;
 }
 
@@ -2624,7 +2662,7 @@ body[data-splitting] .ai-resize::before {
   border: 1px solid var(--line);
   border-radius: 10px;
   background: var(--bg);
-  font-size: calc(12px * var(--font-scale));
+  font-size: var(--fs-sm);
   transition: border-color 0.12s;
 }
 
@@ -2663,7 +2701,7 @@ body[data-splitting] .ai-resize::before {
   flex: none;
   color: var(--fg);
   font-family: var(--mono);
-  font-size: calc(11.5px * var(--font-scale));
+  font-size: var(--fs-sm);
 }
 
 .ai-tool-brief {
@@ -2703,7 +2741,7 @@ body[data-splitting] .ai-resize::before {
   overflow-y: auto;
   color: var(--fg-1);
   font-family: var(--mono);
-  font-size: calc(11.5px * var(--font-scale));
+  font-size: var(--fs-sm);
   line-height: 1.5;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
@@ -2726,7 +2764,7 @@ body[data-splitting] .ai-resize::before {
   background: none;
   color: var(--accent);
   font: inherit;
-  font-size: calc(11.5px * var(--font-scale));
+  font-size: var(--fs-sm);
   cursor: pointer;
 }
 
@@ -2762,7 +2800,7 @@ body[data-splitting] .ai-resize::before {
 
 .ai-approval-text {
   color: var(--fg-1);
-  font-size: calc(12px * var(--font-scale));
+  font-size: var(--fs-sm);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
@@ -2783,7 +2821,7 @@ body[data-splitting] .ai-resize::before {
   max-width: 340px;
   padding: 28px 12px;
   color: var(--fg-1);
-  font-size: calc(12.5px * var(--font-scale));
+  font-size: var(--fs-sm);
   line-height: 1.55;
   text-align: center;
 }
@@ -2803,7 +2841,7 @@ body[data-splitting] .ai-resize::before {
 
 .ai-empty-title {
   color: var(--fg);
-  font-size: calc(15px * var(--font-scale));
+  font-size: var(--fs-lg);
   font-weight: 650;
   line-height: 1.4;
 }
@@ -2811,7 +2849,7 @@ body[data-splitting] .ai-resize::before {
 .ai-empty-sub {
   max-width: 300px;
   color: var(--fg-1);
-  font-size: calc(12px * var(--font-scale));
+  font-size: var(--fs-sm);
   line-height: 1.6;
 }
 
@@ -2833,7 +2871,7 @@ body[data-splitting] .ai-resize::before {
 .ai-tips-title {
   padding: 0 2px 1px;
   color: var(--fg-2);
-  font-size: calc(11px * var(--font-scale));
+  font-size: var(--fs-xs);
   letter-spacing: 0.02em;
 }
 
@@ -2849,7 +2887,7 @@ body[data-splitting] .ai-resize::before {
   background: var(--bg-1);
   color: var(--fg-1);
   font: inherit;
-  font-size: calc(12px * var(--font-scale));
+  font-size: var(--fs-sm);
   line-height: 1.45;
   text-align: left;
   cursor: pointer;
@@ -2896,7 +2934,7 @@ body[data-splitting] .ai-resize::before {
 
 .ai-problem {
   color: var(--err-text);
-  font-size: calc(12px * var(--font-scale));
+  font-size: var(--fs-sm);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
@@ -2941,7 +2979,7 @@ body[data-splitting] .ai-resize::before {
   outline: none;
   resize: none;
   font-family: inherit;
-  font-size: calc(12.5px * var(--font-scale));
+  font-size: var(--fs-sm);
   line-height: 1.55;
 }
 
@@ -2977,7 +3015,7 @@ body[data-splitting] .ai-resize::before {
 .ai-composer-actions .btn {
   height: 26px;
   padding: 0 8px;
-  font-size: calc(11.5px * var(--font-scale));
+  font-size: var(--fs-sm);
 }
 
 /* 胶囊按钮和从它往上弹的菜单 */
@@ -2999,7 +3037,7 @@ body[data-splitting] .ai-resize::before {
   background: color-mix(in srgb, var(--bg) 65%, var(--bg-1));
   color: var(--fg-1);
   font: inherit;
-  font-size: calc(11px * var(--font-scale));
+  font-size: var(--fs-xs);
   cursor: pointer;
   white-space: nowrap;
   transition:
@@ -3115,7 +3153,7 @@ body[data-splitting] .ai-resize::before {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: calc(12px * var(--font-scale));
+  font-size: var(--fs-sm);
   font-weight: 600;
 }
 
@@ -3125,7 +3163,7 @@ body[data-splitting] .ai-resize::before {
   border-radius: 9px;
   background: var(--bg-2);
   color: var(--fg-1);
-  font-size: calc(10.5px * var(--font-scale));
+  font-size: var(--fs-xs);
   line-height: 17px;
 }
 
@@ -3158,7 +3196,7 @@ body[data-splitting] .ai-resize::before {
   background: transparent;
   color: var(--fg);
   font: inherit;
-  font-size: calc(11.5px * var(--font-scale));
+  font-size: var(--fs-sm);
 }
 
 .ai-chip-search > input::placeholder {
@@ -3209,7 +3247,7 @@ body[data-splitting] .ai-resize::before {
   background: transparent;
   color: var(--fg);
   font: inherit;
-  font-size: calc(12px * var(--font-scale));
+  font-size: var(--fs-sm);
   text-align: left;
   cursor: pointer;
 }
@@ -3246,7 +3284,7 @@ body[data-splitting] .ai-resize::before {
 
 .ai-chip-item-desc {
   color: var(--fg-1);
-  font-size: calc(11px * var(--font-scale));
+  font-size: var(--fs-xs);
   font-weight: 400;
   line-height: 1.45;
   white-space: normal;
@@ -3267,7 +3305,7 @@ body[data-splitting] .ai-resize::before {
   border-radius: 9px;
   background: var(--bg-2);
   color: var(--fg-1);
-  font-size: calc(10.5px * var(--font-scale));
+  font-size: var(--fs-xs);
   line-height: 16px;
   text-align: center;
 }
@@ -3289,7 +3327,7 @@ body[data-splitting] .ai-resize::before {
   background: color-mix(in srgb, var(--bg-2) 35%, var(--card));
   color: var(--accent);
   font: inherit;
-  font-size: calc(11.5px * var(--font-scale));
+  font-size: var(--fs-sm);
   text-align: left;
   cursor: pointer;
 }
@@ -3371,7 +3409,7 @@ body[data-splitting] .ai-resize::before {
   background: var(--bg);
   color: var(--fg);
   font: inherit;
-  font-size: calc(11.5px * var(--font-scale));
+  font-size: var(--fs-sm);
   outline: none;
 }
 
@@ -3392,7 +3430,7 @@ body[data-splitting] .ai-resize::before {
   background: color-mix(in srgb, var(--accent) 14%, var(--card));
   color: var(--fg);
   font: inherit;
-  font-size: calc(11.5px * var(--font-scale));
+  font-size: var(--fs-sm);
   cursor: pointer;
 }
 
@@ -3423,7 +3461,7 @@ body[data-splitting] .ai-resize::before {
   border-radius: 7px;
   background: var(--bg-1);
   color: var(--fg);
-  font-size: calc(11.5px * var(--font-scale));
+  font-size: var(--fs-sm);
 }
 
 .ai-attach-chip > svg {
@@ -3484,7 +3522,7 @@ body[data-splitting] .ai-resize::before {
   border-radius: 15px;
   background: color-mix(in srgb, var(--accent) 14%, var(--bg));
   color: var(--accent);
-  font-size: calc(12.5px * var(--font-scale));
+  font-size: var(--fs-sm);
   font-weight: 600;
   pointer-events: none;
 }
@@ -3495,7 +3533,7 @@ body[data-splitting] .ai-resize::before {
   gap: 8px;
   padding: 0 2px;
   color: var(--fg-2);
-  font-size: calc(10.5px * var(--font-scale));
+  font-size: var(--fs-xs);
   line-height: 1.3;
 }
 
@@ -3540,7 +3578,7 @@ body[data-splitting] .ai-resize::before {
   height: 24px;
   padding: 0 7px;
   gap: 4px;
-  font-size: calc(11px * var(--font-scale));
+  font-size: var(--fs-xs);
 }
 
 .ai-hist-empty {
@@ -3583,7 +3621,7 @@ body[data-splitting] .ai-resize::before {
 }
 
 .ai-hist-title {
-  font-size: calc(12.5px * var(--font-scale));
+  font-size: var(--fs-sm);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -3598,7 +3636,7 @@ body[data-splitting] .ai-resize::before {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: calc(11px * var(--font-scale));
+  font-size: var(--fs-xs);
 }
 
 .ai-hist-row .icon-btn {
@@ -3630,14 +3668,14 @@ body[data-splitting] .ai-resize::before {
 .ai-md h5,
 .ai-md h6 {
   margin: 6px 0 0;
-  font-size: calc(13px * var(--font-scale));
+  font-size: var(--fs-md);
   font-weight: 650;
 }
 
 .ai-md h4,
 .ai-md h5,
 .ai-md h6 {
-  font-size: calc(12.5px * var(--font-scale));
+  font-size: var(--fs-sm);
 }
 
 .ai-md p {
@@ -3692,7 +3730,7 @@ body[data-splitting] .ai-resize::before {
   border-radius: 4px;
   background: var(--bg-2);
   font-family: var(--mono);
-  font-size: calc(11.5px * var(--font-scale));
+  font-size: var(--fs-sm);
 }
 
 .ai-codeblock {
@@ -3710,7 +3748,7 @@ body[data-splitting] .ai-resize::before {
   border-bottom: 1px solid var(--line);
   color: var(--fg-2);
   font-family: var(--mono);
-  font-size: calc(11px * var(--font-scale));
+  font-size: var(--fs-xs);
 }
 
 .ai-codeblock pre {
@@ -3722,7 +3760,7 @@ body[data-splitting] .ai-resize::before {
 
 .ai-codeblock code {
   font-family: var(--mono);
-  font-size: calc(11.5px * var(--font-scale));
+  font-size: var(--fs-sm);
   line-height: 1.5;
   white-space: pre;
 }
@@ -3736,7 +3774,7 @@ body[data-splitting] .ai-resize::before {
 .ai-table {
   min-width: 100%;
   border-collapse: collapse;
-  font-size: calc(12px * var(--font-scale));
+  font-size: var(--fs-sm);
 }
 
 .ai-table th,
@@ -3806,7 +3844,7 @@ body[data-splitting] .ai-resize::before {
   overflow: auto;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
-  font-size: calc(12px * var(--font-scale));
+  font-size: var(--fs-sm);
   border: 1px solid var(--line);
   border-radius: var(--radius);
   background: var(--bg-1);
@@ -3818,7 +3856,7 @@ body[data-splitting] .ai-resize::before {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   color: var(--fg-1);
-  font-size: calc(12px * var(--font-scale));
+  font-size: var(--fs-sm);
 }
 
 .ai-set-found {
@@ -3832,7 +3870,7 @@ body[data-splitting] .ai-resize::before {
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  font-size: calc(12.5px * var(--font-scale));
+  font-size: var(--fs-sm);
 }
 
 .ai-set-found-item[data-found='no'] > span:first-child {
@@ -3863,7 +3901,7 @@ body[data-splitting] .ai-resize::before {
   padding: 7px 10px 9px;
   border-radius: 8px 8px 0 0;
   color: var(--fg-1);
-  font-size: calc(12.5px * var(--font-scale));
+  font-size: var(--fs-sm);
   text-align: center;
 }
 
@@ -3907,7 +3945,7 @@ body[data-splitting] .ai-resize::before {
   margin-bottom: 4px;
   padding-bottom: 0;
   border-bottom: 0;
-  font-size: calc(13px * var(--font-scale));
+  font-size: var(--fs-md);
 }
 
 .ai-page .form-section > .form-section-note:first-child {
@@ -3963,7 +4001,7 @@ body[data-splitting] .ai-resize::before {
   border: 1px solid var(--line);
   border-radius: 5px;
   color: var(--fg-1);
-  font-size: calc(11.5px * var(--font-scale));
+  font-size: var(--fs-sm);
 }
 
 .ai-found-name {
@@ -3986,7 +4024,7 @@ body[data-splitting] .ai-resize::before {
   text-overflow: ellipsis;
   white-space: nowrap;
   color: var(--fg-1);
-  font-size: calc(12px * var(--font-scale));
+  font-size: var(--fs-sm);
 }
 
 /* 拉回来的模型清单（2026-12-21 用户：页面需要能显示并选择模型）：限高自己滚，按前缀分组，点一行就用它 */
@@ -4023,7 +4061,7 @@ body[data-splitting] .ai-resize::before {
 .ai-models-group {
   padding: 4px 10px 2px;
   color: var(--fg-2);
-  font-size: calc(11.5px * var(--font-scale));
+  font-size: var(--fs-sm);
   font-weight: 600;
   user-select: none;
 }
@@ -4038,7 +4076,7 @@ body[data-splitting] .ai-resize::before {
   border: 0;
   background: transparent;
   color: var(--fg);
-  font-size: calc(12.5px * var(--font-scale));
+  font-size: var(--fs-sm);
   text-align: left;
   cursor: pointer;
 }
@@ -4066,7 +4104,7 @@ body[data-splitting] .ai-resize::before {
   padding: 0 6px;
   border: 1px solid currentColor;
   border-radius: 9px;
-  font-size: 11px;
+  font-size: var(--fs-xs);
 }
 
 .ai-models-more {
@@ -4083,7 +4121,7 @@ body[data-splitting] .ai-resize::before {
 }
 
 .conn-pop-btn .conn-pop-label {
-  font-size: calc(12.5px * var(--font-scale));
+  font-size: var(--fs-sm);
 }
 
 .conn-pop {
@@ -4149,7 +4187,7 @@ body[data-splitting] .ai-resize::before {
   padding: 0 3px 0 12px;
   border: 1px solid transparent;
   border-radius: 7px;
-  background: color-mix(in srgb, var(--tab-color) 10%, transparent);
+  background: color-mix(in srgb, var(--tab-color) 7%, transparent);
   color: var(--fg-1);
   cursor: pointer;
   transition: background 0.12s, color 0.12s, box-shadow 0.12s;
@@ -4168,16 +4206,16 @@ body[data-splitting] .ai-resize::before {
 }
 
 .tab:hover {
-  background: color-mix(in srgb, var(--tab-color) 18%, transparent);
-  box-shadow: inset 0 -2px 0 color-mix(in srgb, var(--tab-color) 65%, transparent);
+  background: color-mix(in srgb, var(--tab-color) 11%, transparent);
+  box-shadow: inset 0 -2px 0 color-mix(in srgb, var(--tab-color) 45%, transparent);
 }
 
 .tab.is-active {
-  background: color-mix(in srgb, var(--tab-color) 24%, transparent);
-  border-color: color-mix(in srgb, var(--tab-color) 60%, var(--line));
+  background: color-mix(in srgb, var(--tab-color) 15%, transparent);
+  border-color: color-mix(in srgb, var(--tab-color) 32%, var(--line));
   color: var(--fg);
   font-weight: 600;
-  box-shadow: inset 0 -2px 0 var(--tab-color);
+  box-shadow: inset 0 -2px 0 color-mix(in srgb, var(--tab-color) 75%, transparent);
 }
 
 /* 页签上的红绿灯：绿=连着，黄=连接中/重连中，红=断开或出错 */
@@ -4192,6 +4230,11 @@ body[data-splitting] .ai-resize::before {
 .tab-dot-connected {
   background: var(--ok);
   box-shadow: 0 0 5px color-mix(in srgb, var(--ok) 70%, transparent);
+}
+
+/* 连接着、但没有消息进来：灰色（和连不上/断开的红色、有消息的绿色分开） */
+.tab-dot-idle {
+  background: var(--fg-2);
 }
 
 .tab-dot-connecting,
@@ -4218,7 +4261,7 @@ body[data-splitting] .ai-resize::before {
   color: var(--fg-2);
   cursor: pointer;
   line-height: 1;
-  font-size: calc(14px * var(--font-scale));
+  font-size: var(--fs-base);
 }
 
 .tab-close:hover {
@@ -4269,7 +4312,7 @@ body[data-splitting] .ai-resize::before {
   background: color-mix(in srgb, var(--accent) 12%, var(--card));
   color: var(--accent);
   font: inherit;
-  font-size: calc(12px * var(--font-scale));
+  font-size: var(--fs-sm);
   font-weight: 600;
   white-space: nowrap;
   cursor: pointer;
@@ -4328,7 +4371,7 @@ body[data-splitting] .ai-resize::before {
 }
 
 .crash-title {
-  font-size: calc(16px * var(--font-scale));
+  font-size: var(--fs-lg);
   font-weight: 600;
 }
 
@@ -4341,7 +4384,7 @@ body[data-splitting] .ai-resize::before {
   border-radius: 10px;
   background: var(--card);
   color: var(--err);
-  font-size: calc(12px * var(--font-scale));
+  font-size: var(--fs-sm);
   text-align: left;
   user-select: text;
 }
@@ -4352,8 +4395,10 @@ body[data-splitting] .ai-resize::before {
 
 /* ---------- 整体细节：滚动条、选中文字、空状态 ---------- */
 
+/* 选中文字（详情里拖选字段、复制内容时用）：原来用 --accent-soft 太淡，和底色差不了多少；
+   改用更实一档的 --sel-strong（2026-12-30 用户：选中的背景色不清晰、色差不大） */
 ::selection {
-  background: var(--accent-soft);
+  background: var(--sel-strong);
 }
 
 
@@ -4406,7 +4451,7 @@ body[data-splitting] .ai-resize::before {
 .ai-chip-heading {
   padding: 6px 8px 2px;
   color: var(--fg-2);
-  font-size: calc(10.5px * var(--font-scale));
+  font-size: var(--fs-xs);
   font-weight: 600;
   letter-spacing: 0.02em;
 }
@@ -4482,7 +4527,7 @@ body[data-splitting] .ai-resize::before {
   background: color-mix(in srgb, var(--bg) 65%, var(--bg-1));
   color: var(--fg-1);
   font: inherit;
-  font-size: calc(11px * var(--font-scale));
+  font-size: var(--fs-xs);
   white-space: nowrap;
   cursor: pointer;
   transition:
@@ -4527,7 +4572,7 @@ body[data-splitting] .ai-resize::before {
   border-radius: 8px;
   background: color-mix(in srgb, var(--warn) 9%, var(--bg-1));
   color: var(--warn);
-  font-size: calc(11.5px * var(--font-scale));
+  font-size: var(--fs-sm);
   line-height: 1.45;
 }
 
@@ -4598,7 +4643,7 @@ body[data-splitting] .ai-resize::before {
   background: transparent;
   color: var(--fg);
   font: inherit;
-  font-size: calc(12px * var(--font-scale));
+  font-size: var(--fs-sm);
   text-align: left;
   cursor: pointer;
 }
@@ -4624,7 +4669,7 @@ body[data-splitting] .ai-resize::before {
   text-overflow: ellipsis;
   white-space: nowrap;
   color: var(--fg-1);
-  font-size: calc(11px * var(--font-scale));
+  font-size: var(--fs-xs);
 }
 
 /* 设置页的快捷消息、隐私、技能一行 */
@@ -4706,7 +4751,7 @@ body[data-splitting] .ai-resize::before {
   display: flex;
   align-items: center;
   gap: 6px;
-  font-size: calc(13px * var(--font-scale));
+  font-size: var(--fs-md);
   font-weight: 650;
   color: var(--fg);
 }
@@ -4776,7 +4821,7 @@ body[data-splitting] .ai-resize::before {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: calc(12.5px * var(--font-scale));
+  font-size: var(--fs-sm);
   font-weight: 600;
 }
 
@@ -4786,7 +4831,7 @@ body[data-splitting] .ai-resize::before {
   text-overflow: ellipsis;
   white-space: nowrap;
   color: var(--fg-2);
-  font-size: calc(10.5px * var(--font-scale));
+  font-size: var(--fs-xs);
 }
 
 .ai-page .ai-found,

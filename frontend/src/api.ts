@@ -66,9 +66,9 @@ export function onEvent<T>(name: string, handler: (data: T) => void): () => void
 }
 
 /** 取回来的载荷，按“连接:流水号”缓存一小会儿。悬浮预览在同一个元素上反复进出时不用再取。
-    上限按总字节算（2MB，2026-12-29 再收紧一档）：以前只按条数清（128 条），几条大消息就能在界面里攒下几百 MB。 */
+    上限按总字节算（1MB，2026-12-30 内存再收紧一档）：以前只按条数清（128 条），几条大消息就能在界面里攒下几百 MB。 */
 const payloadCache = new Map<string, Uint8Array>()
-const PAYLOAD_CACHE_BYTES = 2 * 1024 * 1024
+const PAYLOAD_CACHE_BYTES = 1 * 1024 * 1024
 let payloadCacheBytes = 0
 
 /** 放进缓存，超了预算就从最早放进去的开始扔；最近取过的排在后面，最后才轮到它。 */
@@ -118,8 +118,8 @@ export function dropPayloads(connId: string): void {
 /** 一批消息的内容文字，按“连接:流水号”缓存。消息列表按字段筛内容时要看完整的文字（列表里带的缩略内容只有前 240 个字符），
  *  一批一次取回来，之后只取还没取过的那些。max 是每条最多取多少字节。 */
 const textCache = new Map<string, string>()
-const TEXT_CACHE_MAX = 200
-const TEXT_CACHE_BYTES = 2 * 1024 * 1024
+const TEXT_CACHE_MAX = 100
+const TEXT_CACHE_BYTES = 1 * 1024 * 1024
 let textCacheBytes = 0
 
 export async function loadTexts(connId: string, seqs: number[], max = 0): Promise<Map<number, string>> {
@@ -154,7 +154,7 @@ export async function loadTexts(connId: string, seqs: number[], max = 0): Promis
       textCache.set(key, text)
       textCacheBytes += text.length
     }
-    // 只留最近取回的 200 条，而且总量不超过 2MB：内容可能很长，不能一路攒
+    // 只留最近取回的 100 条，而且总量不超过 1MB：内容可能很长，不能一路攒
     while (textCache.size > TEXT_CACHE_MAX || textCacheBytes > TEXT_CACHE_BYTES) {
       const oldest = textCache.keys().next().value
       if (oldest === undefined) break

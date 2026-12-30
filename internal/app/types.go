@@ -248,26 +248,28 @@ var HighlightColors = func() map[string]bool {
 
 // Settings 是全局设置。
 type Settings struct {
-	Theme          string           `json:"theme"`                // system、light 或 dark
-	Language       string           `json:"language"`             // zh 或 en
-	Store          core.StoreConfig `json:"store"`                // 新连接的默认存储设置
-	HideSysTopics  bool             `json:"hideSysTopics"`        // 主题树里隐藏 $ 开头的系统主题
-	UiRefreshMs    int              `json:"uiRefreshMs"`          // 界面刷新间隔，毫秒
-	HwAccel        *bool            `json:"hwAccel"`              // 界面要不要用显卡画（硬件加速渲染）。没设置过时按平台取默认，见 App.HardwareAccel；改了要重新打开程序才生效（2026-12-14 用户：启动就占 200MB）
-	MemLimit       *int             `json:"memLimit"`             // 界面各进程（WebView2）的内存上限，单位 MB：超过它、而且用户有一阵没操作时自动重载界面（打开的页签和选中的主题会恢复）。没设置过是 mem.go 里的默认值，0 是不自动重载（2026-12-14 用户）
-	BgMode         string           `json:"bgMode,omitempty"`     // 窗口在后台（没有焦点）时界面怎么刷新：留空（默认）放慢刷新、离开 5 分钟后暂停；pause 一切到别的窗口就暂停。后台自动优化内存开着时才起作用（2026-12-15 用户：页面不聚焦时不处理前端渲染）
-	BgOptimize     *bool            `json:"bgOptimize"`           // 窗口在后台（没有焦点）时自动优化内存：界面放慢/停掉定时刷新，后台里界面内存超过上限时直接重载。没设置过是开
-	TreeCounts     bool             `json:"treeCounts"`           // 新打开的连接是否显示各主题的消息数
-	TreeRates      bool             `json:"treeRates"`            // 新打开的连接是否统计各主题的频率
-	TreeLast       bool             `json:"treeLast"`             // 主题树的每一行下面是否显示名下最新的一条消息。默认关着，关着时一行只有一个主题
-	TreeTopicNames bool             `json:"treeTopicNames"`       // 主题树里是否在主题后面显示中文名（来自翻译规范的 topic 翻译）。默认关着：名字只对起了名字的主题有用，开着时整棵树每行都多一段（2026-12-15 用户：主题树中的主题翻译需要开关，默认关闭）
-	DetailDepth    int              `json:"detailDepth"`          // 消息详情里的 JSON 默认展开到第几层，更深的层不格式化
-	DetailLinesOff bool             `json:"detailLinesOff"`       // 消息详情的格式化视图里不显示行号。行号默认是显示的，所以这一项记“不显示”
-	DetailZebra    bool             `json:"detailZebra"`          // 消息详情的格式化视图里是否隔行加深底色
-	DetailTs       bool             `json:"detailTs"`             // 消息详情里把时间戳换成年月日时分秒：秒、毫秒、微秒、纳秒的数字，以及常见写法的时间字符串
-	DetailTransOn  bool             `json:"detailTransOn"`        // 消息详情的格式化视图里显示实时翻译（每行内容后面跟着中文名和含义）。默认关着：每条消息都要解析一遍内容并逐行生成翻译，消息量大时多占 CPU 和内存，用户想用再打开（2026-12-12 用户）
-	TransStyle     string           `json:"transStyle,omitempty"` // 实时翻译的样式（2026-12-15 用户：翻译可选、翻译样式优化）：line 每行后面的注释（默认）、tag 只在有翻译的行后面跟一个小标签（悬停看全部）
-	Highlights     []Highlight      `json:"highlights"`           // 消息详情里要着色高亮的文字
+	Theme           string           `json:"theme"`                // system、light 或 dark
+	Language        string           `json:"language"`             // zh 或 en
+	Store           core.StoreConfig `json:"store"`                // 新连接的默认存储设置
+	HideSysTopics   bool             `json:"hideSysTopics"`        // 主题树里隐藏 $ 开头的系统主题
+	UiRefreshMs     int              `json:"uiRefreshMs"`          // 界面刷新间隔，毫秒
+	HwAccel         *bool            `json:"hwAccel"`              // 界面要不要用显卡画（硬件加速渲染）。没设置过时按平台取默认，见 App.HardwareAccel；改了要重新打开程序才生效（2026-12-14 用户：启动就占 200MB）
+	MemLimit        *int             `json:"memLimit"`             // 界面各进程（WebView2）的内存上限，单位 MB：超过它、而且用户有一阵没操作时自动重载界面（打开的页签和选中的主题会恢复）。没设置过是 mem.go 里的默认值，0 是不自动重载（2026-12-14 用户）
+	BgMode          string           `json:"bgMode,omitempty"`     // 窗口在后台（没有焦点）时界面怎么刷新：留空（默认）放慢刷新、离开 5 分钟后暂停；pause 一切到别的窗口就暂停。后台自动优化内存开着时才起作用（2026-12-15 用户：页面不聚焦时不处理前端渲染）
+	BgOptimize      *bool            `json:"bgOptimize"`           // 窗口在后台（没有焦点）时自动优化内存：界面放慢/停掉定时刷新，后台里界面内存超过上限时直接重载。没设置过是开
+	TreeCounts      bool             `json:"treeCounts"`           // 新打开的连接是否显示各主题的消息数
+	TreeTopicCounts bool             `json:"treeTopicCounts"`      // 主题树的消息数里是否带上主题个数（紧凑模式显示成“(N topic, M msg)”）。默认关着（2026-12-30 用户：主题数给个开关，默认关闭）
+	TreeDotFlash    bool             `json:"treeDotFlash"`         // 主题树有新消息时在数量旁边闪一下小圆点（不闪数字）。默认开着，做成开关（2026-12-30 用户）
+	TreeRates       bool             `json:"treeRates"`            // 新打开的连接是否统计各主题的频率
+	TreeLast        bool             `json:"treeLast"`             // 主题树的每一行下面是否显示名下最新的一条消息。默认关着，关着时一行只有一个主题
+	TreeTopicNames  bool             `json:"treeTopicNames"`       // 主题树里是否在主题后面显示中文名（来自翻译规范的 topic 翻译）。默认关着：名字只对起了名字的主题有用，开着时整棵树每行都多一段（2026-12-15 用户：主题树中的主题翻译需要开关，默认关闭）
+	DetailDepth     int              `json:"detailDepth"`          // 消息详情里的 JSON 默认展开到第几层，更深的层不格式化
+	DetailLinesOff  bool             `json:"detailLinesOff"`       // 消息详情的格式化视图里不显示行号。行号默认是显示的，所以这一项记“不显示”
+	DetailZebra     bool             `json:"detailZebra"`          // 消息详情的格式化视图里是否隔行加深底色
+	DetailTs        bool             `json:"detailTs"`             // 消息详情里把时间戳换成年月日时分秒：秒、毫秒、微秒、纳秒的数字，以及常见写法的时间字符串
+	DetailTransOn   bool             `json:"detailTransOn"`        // 消息详情的格式化视图里显示实时翻译（每行内容后面跟着中文名和含义）。默认关着：每条消息都要解析一遍内容并逐行生成翻译，消息量大时多占 CPU 和内存，用户想用再打开（2026-12-12 用户）
+	TransStyle      string           `json:"transStyle,omitempty"` // 实时翻译的样式（2026-12-15 用户：翻译可选、翻译样式优化）：line 每行后面的注释（默认）、tag 只在有翻译的行后面跟一个小标签（悬停看全部）
+	Highlights      []Highlight      `json:"highlights"`           // 消息详情里要着色高亮的文字
 	// 消息列表的显示方式
 	MsgDesc    bool  `json:"msgDesc"`    // 最新的排在最上面（时间倒序）；关着时最新的在下面
 	MsgContent bool  `json:"msgContent"` // 每一行是否显示消息内容
@@ -277,9 +279,10 @@ type Settings struct {
 	// 消息列表的字段显示。列表一行能拆出来的“字段”有两类：界面上画的那些格子（时间、间隔、主题、标签、摘要、翻译），
 	// 以及内容是 JSON 时里面的字段。Fields 记界面上不显示哪些，Pick/Hide 记内容只展示或者要排除哪些（mode 是 pick 时只显示 Pick 里的，
 	// mode 是 hide 时把 Hide 里的去掉），都是字段路径的列表，例如 BatteryInfo.cellTemp。
-	MsgFields   []string `json:"msgFields"`   // 界面上不显示的字段：time、gap、topic、tags、digest、trans 的一个子集
-	MsgPickMode string   `json:"msgPickMode"` // 内容字段的显示方式：off 不过滤（默认）、pick 只显示选中的、hide 排除选中的
-	MsgPick     []string `json:"msgPick"`     // mode 是 pick 或 hide 时起作用的字段路径
+	MsgFields      []string `json:"msgFields"`                // 界面上不显示的字段：time、gap、topic、tags、digest、trans 的一个子集
+	MsgPickMode    string   `json:"msgPickMode"`              // 内容字段是否过滤：off 不过滤（默认）、pick 过滤（只显示 MsgPick 里的字段，再排除 MsgPickExclude 里的字段）
+	MsgPick        []string `json:"msgPick"`                  // 只显示的字段路径（为空表示不限制显示哪些字段）
+	MsgPickExclude []string `json:"msgPickExclude,omitempty"` // 排除的字段路径（在只显示的结果里再去掉）
 	// 内容字段的过滤按“连接 + 主题”另外记一份（2026-12-12 用户：加了要自动保存，下次打开这条连接还看得到）。上面两项是没记过的主题用的默认值
 	MsgRules     []MsgFieldRule `json:"msgRules,omitempty"`
 	MsgFont      int            `json:"msgFont"`      // 消息列表的字号，磅
@@ -299,16 +302,18 @@ type Settings struct {
 	LogMaxMB     int            `json:"logMaxMB"`     // 日志总大小上限（MB，0 表示不限）：超过后从最旧的日志文件开始删（2026-12-29 用户：日志要支持天数和总大小上限）
 }
 
-// MsgFieldRule 是消息列表里“内容里的字段”的一条过滤规则：mode 是 pick 时只显示 Paths 里的字段，hide 时把它们去掉。
+// MsgFieldRule 是消息列表里“内容里的字段”的一条过滤规则：mode 是 pick 时按 Paths（只显示）和 Exclude（排除）
+// 两个清单一起过滤（只显示留空表示不限制，排除再从结果里去掉；两者可以同时用）；off 是明确不过滤。
 // 规则是全局的（2026-12-14 用户：一处添加，所有连接都能用），按主题匹配：Topic 是主题范围，写法同订阅的过滤器（+、#），
-// 留空表示所有主题；Protocol 限定协议，留空表示不限。一个主题匹配上几条时用最具体的那条（见前端 fieldRules.ts 的 ruleForTopic）。
+// 留空表示所有主题；Protocol 限定协议，留空表示不限。一个主题匹配上几条时用最具体的那条（见前端 FieldsDialog.tsx 的 ruleForTopic）。
 // off 是明确不过滤：盖住范围更宽的规则和全局默认值。改了立刻存盘。
 type MsgFieldRule struct {
 	Conn     string   `json:"conn,omitempty"`     // 旧版本按连接记规则时留下的连接编号。读到就清掉，规则现在是全局的
 	Topic    string   `json:"topic"`              // 主题范围，可以写通配符；空串表示所有主题
 	Protocol string   `json:"protocol,omitempty"` // 协议（mqtt、ws…），空串表示不限
-	Mode     string   `json:"mode"`               // pick、hide 或 off
-	Paths    []string `json:"paths,omitempty"`    // 字段路径
+	Mode     string   `json:"mode"`               // pick（过滤字段）或 off（不过滤）；旧配置的 hide 读入时迁成 pick + Exclude
+	Paths    []string `json:"paths,omitempty"`    // 只显示的字段路径（为空表示不限制）
+	Exclude  []string `json:"exclude,omitempty"`  // 排除的字段路径
 }
 
 // Layout 是界面上各个部分的大小和位置。关闭程序时记下来，下次打开时恢复；为零值的项用默认值。
@@ -348,7 +353,7 @@ func DefaultSettings() Settings {
 	return Settings{
 		Theme: "system", Language: "zh", Store: core.DefaultStoreConfig(), HideSysTopics: false, UiRefreshMs: 250,
 		// 各主题的消息数本来就有，显示出来不额外花力气；频率要每秒扫一遍活跃节点，默认关着
-		TreeCounts: true, TreeRates: false, TreeLast: false, TreeTopicNames: false, DetailDepth: 3,
+		TreeCounts: true, TreeTopicCounts: false, TreeDotFlash: true, TreeRates: false, TreeLast: false, TreeTopicNames: false, DetailDepth: 3,
 		// 消息列表默认最新的在上面、显示内容、标出主题；悬浮卡片也开着，嫌它挡东西可以在消息抽屉里关掉。
 		// 桌面端的缩略内容最多留 240 个字符，所以内容的长度最多也设到 240
 		MsgDesc: true, MsgContent: true, MsgTopic: true, MsgFont: 13, MsgLen: 120, MsgLines: 2, MsgHover: true, MsgGap: boolPtr(true),

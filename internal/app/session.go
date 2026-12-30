@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/wangli-dev/MsgClient/internal/adapter"
@@ -100,9 +101,14 @@ type session struct {
 	logBaseSeq int
 	// 这次会话开始的时间和流水号起点（毫秒时间戳 ×1000）：日志里上一次会话的消息按时间合成更小的流水号，
 	// 本次会话的流水号都在起点之后，两边排在一起不会乱序（2026-12-28 历史消息从日志里读）
-	msgStart   time.Time
-	seqBase    uint64
-	maxPayload int
+	msgStart      time.Time
+	seqBase       uint64
+	maxPayload    int
+	closedLoaded  bool // 已经按过“加载关闭前消息”（用 mu 保护）：同一会话只装一次
+	closedLoading bool // 正在从日志里装关闭前的消息
+	// 最近一次发给界面的“有消息进来”事件的时间（毫秒时间戳，0 还没有发过）：logMessage 每条消息都会走到，
+	// 只有隔了半秒以上才发一次，给页签上的绿色小图标用（2026-12-30 用户）
+	trafficEmit atomic.Int64
 
 	traceMu sync.Mutex
 	trace   *traceRun // 正在进行的服务器日志追踪，没有时为空

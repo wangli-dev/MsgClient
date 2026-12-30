@@ -213,6 +213,61 @@ func (t *Tree) Add(addr string, retain bool, size int, preview, trans string, at
 	return n
 }
 
+// AddHistory 把一条以前会话（从日志里读回来）的消息计入主题树：计数和普通消息一样，
+// 但名下最新消息只在它的流水号比已有的新时才更新——装回来的旧消息不能把当前会话刚收到的新消息盖掉。
+// 不计入活跃列表，免得频率统计把一次补历史当成突发流量。返回末级节点。调用方要已经持有写锁。
+func (t *Tree) AddHistory(addr string, retain bool, size int, preview, trans string, at time.Time, seq uint64) *Node {
+	if addr == "" {
+		return nil
+	}
+	t.root.Total++
+	t.root.Mod++
+	t.rev++
+	n := t.root
+	a := 0
+	for {
+		b := strings.IndexByte(addr[a:], '/')
+		if b < 0 {
+			b = len(addr)
+		} else {
+			b += a
+		}
+		c := n.children.find(addr, a, b)
+		if c == nil {
+			c = t.newNode(addr[a:b], addr[:b], n)
+			n.children.add(c)
+		}
+		c.Total++
+		c.Mod++
+		n = c
+		if b == len(addr) {
+			break
+		}
+		a = b + 1
+	}
+	n.Own++
+	if n.Own == 1 {
+		for p := n; p != nil; p = p.Parent {
+			p.Leaves++
+		}
+		t.leaves++
+	}
+	if seq > n.ownSeq {
+		n.Preview = preview
+		n.Trans = trans
+		n.LastAt = at
+		n.LastSize = size
+		n.Retain = retain
+		n.ownSeq = seq
+	}
+	for p := n; p != nil; p = p.Parent {
+		if p.last == nil || seq > p.lastSeq {
+			p.last, p.lastSeq = n, seq
+		}
+	}
+	return n
+}
+
 // Touch 让一个地址出现在树上，但不记任何消息：它的计数是 0，也没有最新消息。
 // 用在结构和消息分开来的协议上，例如 Kafka 的主题和分区在建连时就都知道了，不用等到第一条消息才冒出来。
 // 返回末级的节点，地址为空时返回 nil。调用方要已经持有写锁。

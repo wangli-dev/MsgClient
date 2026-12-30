@@ -59,6 +59,8 @@ export interface StoreState {
   activeTab: string | null
   /** 每个连接的会话状态。 */
   sessionStates: Record<string, SessionInfo>
+  /** 每个连接最近一次收到消息的时间（毫秒时间戳，桌面端发来一次记一次）：页签上的小图标据此变绿 */
+  traffic: Record<string, number>
   /** 每个打开的连接最近一次运行数据（速率、收到、存储占用）。会话页每秒取一次写进来，底部状态栏读它。 */
   sessionStats: Record<string, SessionStats>
   /** 每个打开的连接在界面上的状态：哪几列开着。 */
@@ -104,12 +106,16 @@ export interface StoreState {
   /** 正在新建或编辑的连接，为空表示没有打开编辑窗口。 */
   editing: Connection | null
   settingsOpen: boolean
+  /** 打开设置窗口时先停在哪一页（空表示默认的外观页）；由 openSettings(page) 设 */
+  settingsOpenPage: string
   /** AI 助手的面板开着没有（顶栏右边的按钮开关它）。 */
   aiOpen: boolean
   /** AI 助手的设置存过几次：面板看着它重新取供应商、本地 agent 和默认模型。 */
   aiConfigStamp: number
   /** “打开设置并停在 AI 助手那一页”按过几次：设置窗口每次打开时看它一眼。 */
   aiSettingsNonce: number
+  /** 打开设置窗口并停到指定页（例如消息列表的“更多显示设置”）。 */
+  openSettings: (page: string) => void
   /** 界面实际使用的主题，system 会按系统设置换算成 dark 或 light。 */
   theme: 'dark' | 'light'
   /** 布局密度，设置里的 density 换算好的：compact 紧凑，cozy 宽松。在设置窗口里预览时也会跟着变 */
@@ -305,6 +311,7 @@ export const useStore = create<StoreState>((set, get) => ({
   tabs: [],
   activeTab: null,
   sessionStates: {},
+  traffic: {},
   sessionStats: {},
   sessionUi: {},
   resumeTopic: {},
@@ -324,6 +331,7 @@ export const useStore = create<StoreState>((set, get) => ({
   revealConn: null,
   editing: null,
   settingsOpen: false,
+  settingsOpenPage: '',
   aiOpen: false,
   aiConfigStamp: 0,
   aiSettingsNonce: 0,
@@ -364,6 +372,7 @@ export const useStore = create<StoreState>((set, get) => ({
     onEvent<SessionInfo>('session:state', (info) =>
       set((s) => ({ sessionStates: { ...s.sessionStates, [info.connId]: info } })),
     )
+    onEvent<string>('session:traffic', (connId) => set((s) => ({ traffic: { ...s.traffic, [connId]: Date.now() } }))),
     onEvent<{ connId: string; node: number }>('session:clear', (ev) =>
       set((s) => ({ clears: { ...s.clears, [ev.connId]: (s.clears[ev.connId] ?? 0) + 1 } })),
     )
@@ -480,7 +489,7 @@ export const useStore = create<StoreState>((set, get) => ({
     document.documentElement.dataset.theme = theme
     // 界面字体和字号：字号是基准磅数，样式表里所有文字按它等比缩放；字体认识几种预设，其它的当作用户填的字体名
     const font = st?.uiFont ?? 'default'
-    const family = font === 'default' ? '' : font === 'yahei' ? "'Microsoft YaHei UI'" : font === 'simhei' ? 'SimHei' : font === 'kai' ? 'KaiTi' : `"${font}"`
+    const family = font === 'default' ? '-apple-system' : font === 'yahei' ? "'Microsoft YaHei UI'" : font === 'simhei' ? 'SimHei' : font === 'kai' ? 'KaiTi' : `"${font}"`
     document.documentElement.style.setProperty('--ui-font', family)
     // 字号没有存过（旧配置）或者非法时按 14 算，不能按 0 算——那样整个界面的文字都是 0px
     const size = !st?.uiFontSize || st.uiFontSize < 13 || st.uiFontSize > 20 ? 14 : st.uiFontSize
@@ -498,7 +507,7 @@ export const useStore = create<StoreState>((set, get) => ({
   previewLook: (patch) => {
     if (patch.uiFont !== undefined || patch.uiFontSize !== undefined) {
       const font = patch.uiFont ?? 'default'
-      const family = font === 'default' ? '' : font === 'yahei' ? "'Microsoft YaHei UI'" : font === 'simhei' ? 'SimHei' : font === 'kai' ? 'KaiTi' : `"${font}"`
+      const family = font === 'default' ? '-apple-system' : font === 'yahei' ? "'Microsoft YaHei UI'" : font === 'simhei' ? 'SimHei' : font === 'kai' ? 'KaiTi' : `"${font}"`
       document.documentElement.style.setProperty('--ui-font', family)
       const size2 = !patch.uiFontSize || patch.uiFontSize < 13 || patch.uiFontSize > 20 ? 14 : patch.uiFontSize
       document.documentElement.style.setProperty('--font-scale', String(Math.round((size2 / 14) * 100) / 100))
@@ -566,9 +575,11 @@ export const useStore = create<StoreState>((set, get) => ({
       delete clears[id]
       const sessionStats = { ...s.sessionStats }
       delete sessionStats[id]
+      const traffic = { ...s.traffic }
+      delete traffic[id]
       const cleaned = { ...s.cleaned }
       delete cleaned[id]
-      return { tabs, sessionUi, recording, clears, cleaned, sessionStats, activeTab: s.activeTab === id ? (tabs[tabs.length - 1] ?? null) : s.activeTab }
+      return { tabs, sessionUi, recording, clears, cleaned, sessionStats, traffic, activeTab: s.activeTab === id ? (tabs[tabs.length - 1] ?? null) : s.activeTab }
     })
     if (blank) return
     try {
@@ -583,7 +594,8 @@ export const useStore = create<StoreState>((set, get) => ({
   setEditing: (conn) => set({ editing: conn }),
 
   // 从别处打开设置窗口落在第一页：把“直接落到 AI 助手那一页”的记号清掉
-  setSettingsOpen: (open) => set((s) => (open ? { settingsOpen: true, aiSettingsNonce: 0 } : { settingsOpen: false })),
+  setSettingsOpen: (open) => set((s) => (open ? { settingsOpen: true, aiSettingsNonce: 0, settingsOpenPage: '' } : { settingsOpen: false })),
+  openSettings: (page) => set({ settingsOpen: true, aiSettingsNonce: 0, settingsOpenPage: page }),
   setAiOpen: (open) => set({ aiOpen: open }),
   openAiSettings: () => set((s) => ({ settingsOpen: true, aiSettingsNonce: s.aiSettingsNonce + 1 })),
   bumpAiConfig: () => set((s) => ({ aiConfigStamp: s.aiConfigStamp + 1 })),
